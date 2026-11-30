@@ -27,7 +27,9 @@ OrchestrationV2TurnPerformance contract.
 - Details: a compact grid instead of one row per metric. The provider
   icon, model, effort and speed head it as badges; short labels from the
   catalog (TTFT, Avg, Out, Hit%, ...) group timing, speed and tokens in
-  three columns with compact numbers (332k, 1.8k); context is one bar.
+  three columns, or two in the narrower Thread details card, with compact
+  numbers (332k, 1.8k, 2h 45m); context is one bar. A cell too narrow
+  shortens its label, never its number.
   Each cell opens its full name, exact value and how it was measured on
   hover, click, tap or keyboard.
 - Both follow the composer and per-reply settings and the hidden metric
@@ -37,9 +39,9 @@ OrchestrationV2TurnPerformance contract.
  .../web/src/components/chat/ComposerStats.tsx |  63 +-
  .../components/chat/TimelineAssistantRows.tsx |  83 +-
  .../chat/TurnPerformance.catalog.ts           | 120 +++
- .../chat/TurnPerformance.logic.test.ts        | 795 ++++++++++++++++
- .../components/chat/TurnPerformance.logic.ts  | 863 ++++++++++++++++++
- .../src/components/chat/TurnPerformance.tsx   | 601 ++++++++++++
+ .../chat/TurnPerformance.logic.test.ts        | 806 ++++++++++++++++
+ .../components/chat/TurnPerformance.logic.ts  | 872 ++++++++++++++++++
+ .../src/components/chat/TurnPerformance.tsx   | 602 ++++++++++++
  apps/web/src/i18n/translations/de.json        |  74 +-
  apps/web/src/i18n/translations/en.json        |  74 +-
  apps/web/src/i18n/translations/es.json        |  74 +-
@@ -51,7 +53,7 @@ OrchestrationV2TurnPerformance contract.
  apps/web/src/i18n/translations/sv.json        |  74 +-
  apps/web/src/i18n/translations/zh.json        |  74 +-
  apps/web/src/state/entities.ts                |   5 +
- 18 files changed, 3375 insertions(+), 170 deletions(-)
+ 18 files changed, 3396 insertions(+), 170 deletions(-)
  create mode 100644 apps/web/src/components/chat/TurnPerformance.catalog.ts
  create mode 100644 apps/web/src/components/chat/TurnPerformance.logic.test.ts
  create mode 100644 apps/web/src/components/chat/TurnPerformance.logic.ts
@@ -762,10 +764,10 @@ index 0000000000..eee613334e
 +export const LEGACY_RESPONSE_RATE_LABEL = msg("Response rate");
 diff --git a/apps/web/src/components/chat/TurnPerformance.logic.test.ts b/apps/web/src/components/chat/TurnPerformance.logic.test.ts
 new file mode 100644
-index 0000000000..dc408d0e4d
+index 0000000000..839f462aa7
 --- /dev/null
 +++ b/apps/web/src/components/chat/TurnPerformance.logic.test.ts
-@@ -0,0 +1,795 @@
+@@ -0,0 +1,806 @@
 +import {
 +  NodeId,
 +  ProviderInstanceId,
@@ -1560,13 +1562,24 @@ index 0000000000..dc408d0e4d
 +    expect(compactMetricText(rate)).toBe("108");
 +    expect(compactMetricText({ ...rate, value: 9.46 })).toBe("9.5");
 +  });
++
++  it("drops the seconds of a duration past an hour and keeps them below it", () => {
++    const rows = metrics({ turn: turn({}) });
++    const turnTime = { ...byId(rows, "turnTime"), precision: "exact" as const };
++    expect(compactMetricText({ ...turnTime, text: "2h 45m 12s" })).toBe("2h 45m");
++    expect(compactMetricText({ ...turnTime, text: "2h 5s" })).toBe("2h");
++    expect(compactMetricText({ ...turnTime, text: "45m 12s" })).toBe("45m 12s");
++    expect(compactMetricText({ ...turnTime, precision: "estimated", text: "1h 2m 3s" })).toBe(
++      "≈1h 2m",
++    );
++  });
 +});
 diff --git a/apps/web/src/components/chat/TurnPerformance.logic.ts b/apps/web/src/components/chat/TurnPerformance.logic.ts
 new file mode 100644
-index 0000000000..7afe2629a6
+index 0000000000..b1910eeae7
 --- /dev/null
 +++ b/apps/web/src/components/chat/TurnPerformance.logic.ts
-@@ -0,0 +1,863 @@
+@@ -0,0 +1,872 @@
 +import type {
 +  ModelSelection,
 +  OrchestrationV2ProviderTurn,
@@ -2256,6 +2269,12 @@ index 0000000000..7afe2629a6
 +  "reasoningTokens",
 +  "cachedTokens",
 +]);
++const COMPACT_DURATION_METRICS = new Set<TurnPerformanceMetricId>([
++  "ttft",
++  "ttfa",
++  "toolTime",
++  "turnTime",
++]);
 +const COMPACT_RATE_METRICS = new Set<TurnPerformanceMetricId>(["liveTps", "avgTps", "peakTps"]);
 +
 +/** A cell's value: counts and rates shortened, units the label implies dropped, ≈ and — kept. */
@@ -2273,6 +2292,9 @@ index 0000000000..7afe2629a6
 +    const digits = metric.value < 10 ? 1 : 0;
 +    return `${prefix}${metric.value.toFixed(digits)}`;
 +  }
++  // Past an hour the seconds go, so "2h 45m 12s" reads as "2h 45m"; the tooltip keeps them.
++  const hours = /^(\d+h(?: \d+m)?) \d+s$/.exec(metric.text);
++  if (hours !== null && COMPACT_DURATION_METRICS.has(metric.id)) return `${prefix}${hours[1]}`;
 +  // "4.1 s" and "820 ms" read as "4.1s" and "820ms" in a cell.
 +  return `${prefix}${metric.text.replace(/ (ms|s)$/, "$1")}`;
 +}
@@ -2432,10 +2454,10 @@ index 0000000000..7afe2629a6
 +}
 diff --git a/apps/web/src/components/chat/TurnPerformance.tsx b/apps/web/src/components/chat/TurnPerformance.tsx
 new file mode 100644
-index 0000000000..126dea3e6b
+index 0000000000..3bbae55220
 --- /dev/null
 +++ b/apps/web/src/components/chat/TurnPerformance.tsx
-@@ -0,0 +1,601 @@
+@@ -0,0 +1,602 @@
 +import type { ProviderTurnId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 +import { ProviderDriverKind } from "@t3tools/contracts";
 +import { msg, useGT, useMessages } from "gt-react";
@@ -2622,9 +2644,9 @@ index 0000000000..126dea3e6b
 +          metric.display
 +        ) : (
 +          <>
-+            <span className="shrink-0 text-muted-foreground">{abbr}</span>
++            <span className="min-w-0 truncate text-muted-foreground">{abbr}</span>
 +            <span
-+              className={`truncate tabular-nums ${metric.precision === "estimated" ? "text-foreground/70" : "text-foreground/85"}`}
++              className={`shrink-0 whitespace-nowrap tabular-nums ${metric.precision === "estimated" ? "text-foreground/70" : "text-foreground/85"}`}
 +            >
 +              {compactMetricText(metric)}
 +              {metric.partial && !unavailable ? (
@@ -2680,7 +2702,8 @@ index 0000000000..126dea3e6b
 +      ? Math.max(0, Math.min(100, (usage.usedTokens / usage.maxTokens) * 100))
 +      : null;
 +  return (
-+    <div className="flex flex-col gap-2 text-xs">
++    // Three columns where the popover fits them, two in the narrower thread details card.
++    <div className="@container flex flex-col gap-2 text-xs">
 +      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
 +        {live && (
 +          <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-success" />
@@ -2712,7 +2735,7 @@ index 0000000000..126dea3e6b
 +          <div
 +            key={group.id}
 +            data-metric-group={group.id}
-+            className="grid grid-cols-3 gap-x-3 gap-y-0.5"
++            className="grid grid-cols-2 gap-x-5 gap-y-0.5 @min-[17rem]:grid-cols-3 @min-[17rem]:gap-x-3"
 +          >
 +            {cells.map((metric) => (
 +              <MetricCell key={metric.id} metric={metric} />

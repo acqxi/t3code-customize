@@ -39,10 +39,10 @@ Subject: [PATCH 09/15] Stats for nerds: thread and per-model turn performance
  create mode 100644 apps/web/src/components/chat/TurnPerformanceScope.logic.ts
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index bc4e437c2c..fb31fb29b8 100644
+index 8b12ff6415..8f74f791f5 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -383,6 +383,7 @@ import {
+@@ -384,6 +384,7 @@ import {
    selectComposerPerformanceTurns,
    type TurnPerformanceSource,
  } from "./chat/TurnPerformance.logic";
@@ -50,7 +50,7 @@ index bc4e437c2c..fb31fb29b8 100644
  import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
  import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
  import { ComposerSurface } from "./chat/ComposerSurface";
-@@ -1715,6 +1716,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1718,6 +1719,7 @@ export default function ChatView(props: ChatViewProps) {
      const latest = {
        current: current === null ? null : sourceOf(current),
        previous: previous === null ? null : sourceOf(previous),
@@ -58,7 +58,7 @@ index bc4e437c2c..fb31fb29b8 100644
      };
      const composer = settings.statsForNerdsShowInComposer ? latest : null;
      const threadDetails = resolveThreadDetailsVisibility(settings).performance
-@@ -4280,6 +4282,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4283,6 +4285,7 @@ export default function ChatView(props: ChatViewProps) {
                                  threadRef={routeThreadDetailRef}
                                  current={turnPerformance.composer.current}
                                  previous={turnPerformance.composer.previous}
@@ -67,7 +67,7 @@ index bc4e437c2c..fb31fb29b8 100644
                                />
                              ) : null
 diff --git a/apps/web/src/components/chat/TurnPerformance.tsx b/apps/web/src/components/chat/TurnPerformance.tsx
-index 03caaf8c89..75cffc411c 100644
+index 48a1137c62..dad677220e 100644
 --- a/apps/web/src/components/chat/TurnPerformance.tsx
 +++ b/apps/web/src/components/chat/TurnPerformance.tsx
 @@ -3,8 +3,14 @@ import { ProviderDriverKind } from "@t3tools/contracts";
@@ -117,7 +117,7 @@ index 03caaf8c89..75cffc411c 100644
    const byId = new Map(metrics.map((metric) => [metric.id, metric]));
    const badges = TURN_PERFORMANCE_LAYOUT.header.flatMap((id) => {
      const metric = byId.get(id);
-@@ -265,6 +284,11 @@ export function TurnPerformanceGrid({
+@@ -266,6 +285,11 @@ export function TurnPerformanceGrid({
          {badges.map((metric) => (
            <MetricCell key={metric.id} metric={metric} badge />
          ))}
@@ -129,7 +129,7 @@ index 03caaf8c89..75cffc411c 100644
        </div>
        {TURN_PERFORMANCE_LAYOUT.groups.map((group) => {
          const cells = group.metrics.flatMap((id) => {
-@@ -320,17 +344,29 @@ export function TurnPerformanceBreakdown({
+@@ -321,17 +345,29 @@ export function TurnPerformanceBreakdown({
    source,
    metrics,
    live = false,
@@ -161,7 +161,7 @@ index 03caaf8c89..75cffc411c 100644
        <p className="text-2xs text-muted-foreground">
          {gt(
            "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-@@ -349,6 +385,7 @@ function TurnPerformanceSummary({
+@@ -350,6 +386,7 @@ function TurnPerformanceSummary({
    source,
    ariaLabel,
    className,
@@ -169,7 +169,7 @@ index 03caaf8c89..75cffc411c 100644
  }: {
    label: ReactNode;
    live: boolean;
-@@ -358,6 +395,8 @@ function TurnPerformanceSummary({
+@@ -359,6 +396,8 @@ function TurnPerformanceSummary({
    source: TurnPerformanceSource;
    ariaLabel: string;
    className?: string;
@@ -178,7 +178,7 @@ index 03caaf8c89..75cffc411c 100644
  }) {
    return (
      <Popover>
-@@ -383,7 +422,9 @@ function TurnPerformanceSummary({
+@@ -384,7 +423,9 @@ function TurnPerformanceSummary({
          <InlineMetrics metrics={inline} />
        </PopoverTrigger>
        <PopoverPopup {...composerFloatingLayerProps} side="top" align="start" width="md">
@@ -189,7 +189,7 @@ index 03caaf8c89..75cffc411c 100644
        </PopoverPopup>
      </Popover>
    );
-@@ -442,9 +483,11 @@ function CurrentTurnSummary({
+@@ -443,9 +484,11 @@ function CurrentTurnSummary({
  
  function PreviousTurnSummary({
    source,
@@ -201,7 +201,7 @@ index 03caaf8c89..75cffc411c 100644
    hidden: ReadonlySet<string>;
  }) {
    const metrics = filterVisibleMetrics(
-@@ -456,6 +499,7 @@ function PreviousTurnSummary({
+@@ -457,6 +500,7 @@ function PreviousTurnSummary({
      }),
      hidden,
    );
@@ -209,7 +209,7 @@ index 03caaf8c89..75cffc411c 100644
    const inline = pickInlineMetrics(metrics, COMPOSER_INLINE_PRIORITY.previous);
    if (inline.length === 0 && metrics.length === 0) return null;
    return (
-@@ -464,10 +508,20 @@ function PreviousTurnSummary({
+@@ -465,10 +509,20 @@ function PreviousTurnSummary({
        live={false}
        metrics={metrics}
        inline={inline}
@@ -231,7 +231,7 @@ index 03caaf8c89..75cffc411c 100644
      />
    );
  }
-@@ -481,11 +535,14 @@ export function ComposerTurnPerformance({
+@@ -482,11 +536,14 @@ export function ComposerTurnPerformance({
    threadRef,
    current,
    previous,
@@ -246,7 +246,7 @@ index 03caaf8c89..75cffc411c 100644
    hiddenMetrics: ReadonlySet<string>;
  }) {
    if (current === null && previous === null) return null;
-@@ -508,6 +565,7 @@ export function ComposerTurnPerformance({
+@@ -509,6 +566,7 @@ export function ComposerTurnPerformance({
          <PreviousTurnSummary
            key={`${threadKey}:${previous.turn.id}`}
            source={previous}
@@ -254,7 +254,7 @@ index 03caaf8c89..75cffc411c 100644
            hidden={hiddenMetrics}
          />
        )}
-@@ -519,6 +577,7 @@ export interface ThreadDetailsPerformanceInput {
+@@ -520,6 +578,7 @@ export interface ThreadDetailsPerformanceInput {
    readonly threadRef: ScopedThreadRef | null;
    readonly current: TurnPerformanceSource | null;
    readonly previous: TurnPerformanceSource | null;
@@ -262,7 +262,7 @@ index 03caaf8c89..75cffc411c 100644
    readonly hiddenMetrics: ReadonlySet<string>;
  }
  
-@@ -527,6 +586,7 @@ export function ThreadDetailsTurnPerformance({
+@@ -528,6 +587,7 @@ export function ThreadDetailsTurnPerformance({
    threadRef,
    current,
    previous,
@@ -270,7 +270,7 @@ index 03caaf8c89..75cffc411c 100644
    hiddenMetrics,
  }: ThreadDetailsPerformanceInput) {
    const source = current ?? previous;
-@@ -537,6 +597,7 @@ export function ThreadDetailsTurnPerformance({
+@@ -538,6 +598,7 @@ export function ThreadDetailsTurnPerformance({
        key={`${threadKey}:${source.turn.id}`}
        threadRef={threadRef}
        source={source}
@@ -278,7 +278,7 @@ index 03caaf8c89..75cffc411c 100644
        hidden={hiddenMetrics}
      />
    );
-@@ -545,15 +606,20 @@ export function ThreadDetailsTurnPerformance({
+@@ -546,15 +607,20 @@ export function ThreadDetailsTurnPerformance({
  function ThreadDetailsTurnPerformanceRows({
    threadRef,
    source,
@@ -299,7 +299,7 @@ index 03caaf8c89..75cffc411c 100644
    return (
      <ThreadDetailsSection
        headingId="thread-details-performance-heading"
-@@ -561,15 +627,169 @@ function ThreadDetailsTurnPerformanceRows({
+@@ -562,15 +628,169 @@ function ThreadDetailsTurnPerformanceRows({
        showHeading={false}
      >
        <div data-thread-details-performance={source.turn.id} className="space-y-1.5 px-2.5">
@@ -1114,10 +1114,10 @@ index afe51f0f69..0b1f30809e 100644
            "h-6 min-w-0 rounded-md px-2.5 text-xs before:rounded-[calc(var(--radius-md)-1px)]",
          sm: "h-8 min-w-8 px-[calc(--spacing(1.5)-1px)] sm:h-7 sm:min-w-7",
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 3d076694e1..b2954355c4 100644
+index 70ea9f9edb..2700971029 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13135,5 +13135,11 @@
+@@ -13139,5 +13139,11 @@
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
    "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
    "8ea44c7f1633179e": "Show metrics",
@@ -1131,10 +1131,10 @@ index 3d076694e1..b2954355c4 100644
 +  "a98c794077c44086": "Turns to show"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index abf34c64ba..fefe88c8df 100644
+index d186ba5dbd..b9bbe3c42d 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -13144,5 +13144,11 @@
+@@ -13148,5 +13148,11 @@
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
    "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
    "8ea44c7f1633179e": "Show metrics",
@@ -1148,94 +1148,9 @@ index abf34c64ba..fefe88c8df 100644
 +  "a98c794077c44086": "Turns to show"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 92a63988a6..c852c57e29 100644
+index 6d92d14c76..0f20a35079 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -13130,5 +13130,11 @@
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
-   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
-   "8ea44c7f1633179e": "Show metrics",
--  "4a4030032575944d": "Metrics"
-+  "4a4030032575944d": "Metrics",
-+  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
-+  "0fdf303b060c2739": "This thread",
-+  "6ff57d72f5d4ddc6": "Now",
-+  "00e3530c6a6565a0": "Last",
-+  "af145731ba0e2fcd": "Thread",
-+  "a98c794077c44086": "Turns to show"
- }
-diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 33f44e877d..28e6eae855 100644
---- a/apps/web/src/i18n/translations/fr.json
-+++ b/apps/web/src/i18n/translations/fr.json
-@@ -13135,5 +13135,11 @@
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
-   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
-   "8ea44c7f1633179e": "Show metrics",
--  "4a4030032575944d": "Metrics"
-+  "4a4030032575944d": "Metrics",
-+  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
-+  "0fdf303b060c2739": "This thread",
-+  "6ff57d72f5d4ddc6": "Now",
-+  "00e3530c6a6565a0": "Last",
-+  "af145731ba0e2fcd": "Thread",
-+  "a98c794077c44086": "Turns to show"
- }
-diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 251763793a..d278ad2b2d 100644
---- a/apps/web/src/i18n/translations/ja.json
-+++ b/apps/web/src/i18n/translations/ja.json
-@@ -13071,5 +13071,11 @@
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
-   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
-   "8ea44c7f1633179e": "Show metrics",
--  "4a4030032575944d": "Metrics"
-+  "4a4030032575944d": "Metrics",
-+  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
-+  "0fdf303b060c2739": "This thread",
-+  "6ff57d72f5d4ddc6": "Now",
-+  "00e3530c6a6565a0": "Last",
-+  "af145731ba0e2fcd": "Thread",
-+  "a98c794077c44086": "Turns to show"
- }
-diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 94ee4d8cd0..3ce54f03d4 100644
---- a/apps/web/src/i18n/translations/ko.json
-+++ b/apps/web/src/i18n/translations/ko.json
-@@ -13068,5 +13068,11 @@
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
-   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
-   "8ea44c7f1633179e": "Show metrics",
--  "4a4030032575944d": "Metrics"
-+  "4a4030032575944d": "Metrics",
-+  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
-+  "0fdf303b060c2739": "This thread",
-+  "6ff57d72f5d4ddc6": "Now",
-+  "00e3530c6a6565a0": "Last",
-+  "af145731ba0e2fcd": "Thread",
-+  "a98c794077c44086": "Turns to show"
- }
-diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index bd165b28f1..adce15a502 100644
---- a/apps/web/src/i18n/translations/pt-BR.json
-+++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -13135,5 +13135,11 @@
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
-   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
-   "8ea44c7f1633179e": "Show metrics",
--  "4a4030032575944d": "Metrics"
-+  "4a4030032575944d": "Metrics",
-+  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
-+  "0fdf303b060c2739": "This thread",
-+  "6ff57d72f5d4ddc6": "Now",
-+  "00e3530c6a6565a0": "Last",
-+  "af145731ba0e2fcd": "Thread",
-+  "a98c794077c44086": "Turns to show"
- }
-diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 7ebc7cba9c..47ad67c860 100644
---- a/apps/web/src/i18n/translations/ru.json
-+++ b/apps/web/src/i18n/translations/ru.json
 @@ -13134,5 +13134,11 @@
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
    "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
@@ -1249,11 +1164,96 @@ index 7ebc7cba9c..47ad67c860 100644
 +  "af145731ba0e2fcd": "Thread",
 +  "a98c794077c44086": "Turns to show"
  }
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 137beb607d..d810fc76da 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -13139,5 +13139,11 @@
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "8ea44c7f1633179e": "Show metrics",
+-  "4a4030032575944d": "Metrics"
++  "4a4030032575944d": "Metrics",
++  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
++  "0fdf303b060c2739": "This thread",
++  "6ff57d72f5d4ddc6": "Now",
++  "00e3530c6a6565a0": "Last",
++  "af145731ba0e2fcd": "Thread",
++  "a98c794077c44086": "Turns to show"
+ }
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 28e4da3fb7..fbd72b3e43 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -13075,5 +13075,11 @@
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "8ea44c7f1633179e": "Show metrics",
+-  "4a4030032575944d": "Metrics"
++  "4a4030032575944d": "Metrics",
++  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
++  "0fdf303b060c2739": "This thread",
++  "6ff57d72f5d4ddc6": "Now",
++  "00e3530c6a6565a0": "Last",
++  "af145731ba0e2fcd": "Thread",
++  "a98c794077c44086": "Turns to show"
+ }
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index e54de82202..0245797a2d 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -13072,5 +13072,11 @@
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "8ea44c7f1633179e": "Show metrics",
+-  "4a4030032575944d": "Metrics"
++  "4a4030032575944d": "Metrics",
++  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
++  "0fdf303b060c2739": "This thread",
++  "6ff57d72f5d4ddc6": "Now",
++  "00e3530c6a6565a0": "Last",
++  "af145731ba0e2fcd": "Thread",
++  "a98c794077c44086": "Turns to show"
+ }
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index d5d39e4a56..67ebd3fdc7 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -13139,5 +13139,11 @@
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "8ea44c7f1633179e": "Show metrics",
+-  "4a4030032575944d": "Metrics"
++  "4a4030032575944d": "Metrics",
++  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
++  "0fdf303b060c2739": "This thread",
++  "6ff57d72f5d4ddc6": "Now",
++  "00e3530c6a6565a0": "Last",
++  "af145731ba0e2fcd": "Thread",
++  "a98c794077c44086": "Turns to show"
+ }
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 1d28e23d33..4253523f39 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -13138,5 +13138,11 @@
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+   "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "8ea44c7f1633179e": "Show metrics",
+-  "4a4030032575944d": "Metrics"
++  "4a4030032575944d": "Metrics",
++  "190425a90c39d8a4": "{count, plural, one {# turn} other {# turns}}",
++  "0fdf303b060c2739": "This thread",
++  "6ff57d72f5d4ddc6": "Now",
++  "00e3530c6a6565a0": "Last",
++  "af145731ba0e2fcd": "Thread",
++  "a98c794077c44086": "Turns to show"
+ }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 707bfcf807..870dfb4e55 100644
+index c614ecef36..e70b90588d 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -13142,5 +13142,11 @@
+@@ -13146,5 +13146,11 @@
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
    "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
    "8ea44c7f1633179e": "Show metrics",
@@ -1267,10 +1267,10 @@ index 707bfcf807..870dfb4e55 100644
 +  "a98c794077c44086": "Turns to show"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 30430d30dd..309d24d81f 100644
+index 5231e490b2..7b0938546a 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -13149,5 +13149,11 @@
+@@ -13153,5 +13153,11 @@
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
    "6132dc8503a72c50": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
    "8ea44c7f1633179e": "Show metrics",

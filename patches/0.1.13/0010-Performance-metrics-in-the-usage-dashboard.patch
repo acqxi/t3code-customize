@@ -747,10 +747,10 @@ index 0000000000..539a05b338
 +  );
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index b2954355c4..3149378aea 100644
+index 2700971029..76d62ec9bc 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13141,5 +13141,14 @@
+@@ -13145,5 +13145,14 @@
    "6ff57d72f5d4ddc6": "Now",
    "00e3530c6a6565a0": "Last",
    "af145731ba0e2fcd": "Thread",
@@ -767,10 +767,10 @@ index b2954355c4..3149378aea 100644
 +  "77c569c8dfc00af2": "Turns"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index fefe88c8df..c3b00b52da 100644
+index b9bbe3c42d..bf5a747fe5 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -13150,5 +13150,14 @@
+@@ -13154,5 +13154,14 @@
    "6ff57d72f5d4ddc6": "Now",
    "00e3530c6a6565a0": "Last",
    "af145731ba0e2fcd": "Thread",
@@ -787,109 +787,9 @@ index fefe88c8df..c3b00b52da 100644
 +  "77c569c8dfc00af2": "Turns"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index c852c57e29..8e05aaba0d 100644
+index 0f20a35079..325070a668 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -13136,5 +13136,14 @@
-   "6ff57d72f5d4ddc6": "Now",
-   "00e3530c6a6565a0": "Last",
-   "af145731ba0e2fcd": "Thread",
--  "a98c794077c44086": "Turns to show"
-+  "a98c794077c44086": "Turns to show",
-+  "770f553514942ef6": "p90 {time}",
-+  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
-+  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
-+  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
-+  "7a15f16be748869a": "T3 turns with performance measured in this window",
-+  "5559571021fbc6c7": "tok/s",
-+  "6bc9093ea4cb76ba": "TTFT",
-+  "2979e55ecb170657": "TTFA",
-+  "77c569c8dfc00af2": "Turns"
- }
-diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 28e6eae855..989c0ebef6 100644
---- a/apps/web/src/i18n/translations/fr.json
-+++ b/apps/web/src/i18n/translations/fr.json
-@@ -13141,5 +13141,14 @@
-   "6ff57d72f5d4ddc6": "Now",
-   "00e3530c6a6565a0": "Last",
-   "af145731ba0e2fcd": "Thread",
--  "a98c794077c44086": "Turns to show"
-+  "a98c794077c44086": "Turns to show",
-+  "770f553514942ef6": "p90 {time}",
-+  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
-+  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
-+  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
-+  "7a15f16be748869a": "T3 turns with performance measured in this window",
-+  "5559571021fbc6c7": "tok/s",
-+  "6bc9093ea4cb76ba": "TTFT",
-+  "2979e55ecb170657": "TTFA",
-+  "77c569c8dfc00af2": "Turns"
- }
-diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index d278ad2b2d..dd6f4e0bf3 100644
---- a/apps/web/src/i18n/translations/ja.json
-+++ b/apps/web/src/i18n/translations/ja.json
-@@ -13077,5 +13077,14 @@
-   "6ff57d72f5d4ddc6": "Now",
-   "00e3530c6a6565a0": "Last",
-   "af145731ba0e2fcd": "Thread",
--  "a98c794077c44086": "Turns to show"
-+  "a98c794077c44086": "Turns to show",
-+  "770f553514942ef6": "p90 {time}",
-+  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
-+  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
-+  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
-+  "7a15f16be748869a": "T3 turns with performance measured in this window",
-+  "5559571021fbc6c7": "tok/s",
-+  "6bc9093ea4cb76ba": "TTFT",
-+  "2979e55ecb170657": "TTFA",
-+  "77c569c8dfc00af2": "Turns"
- }
-diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 3ce54f03d4..5c792a4aaa 100644
---- a/apps/web/src/i18n/translations/ko.json
-+++ b/apps/web/src/i18n/translations/ko.json
-@@ -13074,5 +13074,14 @@
-   "6ff57d72f5d4ddc6": "Now",
-   "00e3530c6a6565a0": "Last",
-   "af145731ba0e2fcd": "Thread",
--  "a98c794077c44086": "Turns to show"
-+  "a98c794077c44086": "Turns to show",
-+  "770f553514942ef6": "p90 {time}",
-+  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
-+  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
-+  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
-+  "7a15f16be748869a": "T3 turns with performance measured in this window",
-+  "5559571021fbc6c7": "tok/s",
-+  "6bc9093ea4cb76ba": "TTFT",
-+  "2979e55ecb170657": "TTFA",
-+  "77c569c8dfc00af2": "Turns"
- }
-diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index adce15a502..39e2457d0d 100644
---- a/apps/web/src/i18n/translations/pt-BR.json
-+++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -13141,5 +13141,14 @@
-   "6ff57d72f5d4ddc6": "Now",
-   "00e3530c6a6565a0": "Last",
-   "af145731ba0e2fcd": "Thread",
--  "a98c794077c44086": "Turns to show"
-+  "a98c794077c44086": "Turns to show",
-+  "770f553514942ef6": "p90 {time}",
-+  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
-+  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
-+  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
-+  "7a15f16be748869a": "T3 turns with performance measured in this window",
-+  "5559571021fbc6c7": "tok/s",
-+  "6bc9093ea4cb76ba": "TTFT",
-+  "2979e55ecb170657": "TTFA",
-+  "77c569c8dfc00af2": "Turns"
- }
-diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 47ad67c860..01328dcd3d 100644
---- a/apps/web/src/i18n/translations/ru.json
-+++ b/apps/web/src/i18n/translations/ru.json
 @@ -13140,5 +13140,14 @@
    "6ff57d72f5d4ddc6": "Now",
    "00e3530c6a6565a0": "Last",
@@ -906,11 +806,111 @@ index 47ad67c860..01328dcd3d 100644
 +  "2979e55ecb170657": "TTFA",
 +  "77c569c8dfc00af2": "Turns"
  }
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index d810fc76da..ec26dac59f 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -13145,5 +13145,14 @@
+   "6ff57d72f5d4ddc6": "Now",
+   "00e3530c6a6565a0": "Last",
+   "af145731ba0e2fcd": "Thread",
+-  "a98c794077c44086": "Turns to show"
++  "a98c794077c44086": "Turns to show",
++  "770f553514942ef6": "p90 {time}",
++  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
++  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
++  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
++  "7a15f16be748869a": "T3 turns with performance measured in this window",
++  "5559571021fbc6c7": "tok/s",
++  "6bc9093ea4cb76ba": "TTFT",
++  "2979e55ecb170657": "TTFA",
++  "77c569c8dfc00af2": "Turns"
+ }
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index fbd72b3e43..ad5b8ce51f 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -13081,5 +13081,14 @@
+   "6ff57d72f5d4ddc6": "Now",
+   "00e3530c6a6565a0": "Last",
+   "af145731ba0e2fcd": "Thread",
+-  "a98c794077c44086": "Turns to show"
++  "a98c794077c44086": "Turns to show",
++  "770f553514942ef6": "p90 {time}",
++  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
++  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
++  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
++  "7a15f16be748869a": "T3 turns with performance measured in this window",
++  "5559571021fbc6c7": "tok/s",
++  "6bc9093ea4cb76ba": "TTFT",
++  "2979e55ecb170657": "TTFA",
++  "77c569c8dfc00af2": "Turns"
+ }
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 0245797a2d..72c05db130 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -13078,5 +13078,14 @@
+   "6ff57d72f5d4ddc6": "Now",
+   "00e3530c6a6565a0": "Last",
+   "af145731ba0e2fcd": "Thread",
+-  "a98c794077c44086": "Turns to show"
++  "a98c794077c44086": "Turns to show",
++  "770f553514942ef6": "p90 {time}",
++  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
++  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
++  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
++  "7a15f16be748869a": "T3 turns with performance measured in this window",
++  "5559571021fbc6c7": "tok/s",
++  "6bc9093ea4cb76ba": "TTFT",
++  "2979e55ecb170657": "TTFA",
++  "77c569c8dfc00af2": "Turns"
+ }
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 67ebd3fdc7..b483f85bba 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -13145,5 +13145,14 @@
+   "6ff57d72f5d4ddc6": "Now",
+   "00e3530c6a6565a0": "Last",
+   "af145731ba0e2fcd": "Thread",
+-  "a98c794077c44086": "Turns to show"
++  "a98c794077c44086": "Turns to show",
++  "770f553514942ef6": "p90 {time}",
++  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
++  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
++  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
++  "7a15f16be748869a": "T3 turns with performance measured in this window",
++  "5559571021fbc6c7": "tok/s",
++  "6bc9093ea4cb76ba": "TTFT",
++  "2979e55ecb170657": "TTFA",
++  "77c569c8dfc00af2": "Turns"
+ }
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 4253523f39..29fcaf10fa 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -13144,5 +13144,14 @@
+   "6ff57d72f5d4ddc6": "Now",
+   "00e3530c6a6565a0": "Last",
+   "af145731ba0e2fcd": "Thread",
+-  "a98c794077c44086": "Turns to show"
++  "a98c794077c44086": "Turns to show",
++  "770f553514942ef6": "p90 {time}",
++  "817c981a3a2b4a38": "Average output speed of T3 turns: generation tokens over generation time",
++  "f0cf4797b1fdb99e": "Median time to first token of T3 turns",
++  "ce33b4d7d256d299": "Median time to first answer text of T3 turns",
++  "7a15f16be748869a": "T3 turns with performance measured in this window",
++  "5559571021fbc6c7": "tok/s",
++  "6bc9093ea4cb76ba": "TTFT",
++  "2979e55ecb170657": "TTFA",
++  "77c569c8dfc00af2": "Turns"
+ }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 870dfb4e55..42dd21d78f 100644
+index e70b90588d..23f2e47aa7 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -13148,5 +13148,14 @@
+@@ -13152,5 +13152,14 @@
    "6ff57d72f5d4ddc6": "Now",
    "00e3530c6a6565a0": "Last",
    "af145731ba0e2fcd": "Thread",
@@ -927,10 +927,10 @@ index 870dfb4e55..42dd21d78f 100644
 +  "77c569c8dfc00af2": "Turns"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 309d24d81f..136e0580f1 100644
+index 7b0938546a..c38925a59a 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -13155,5 +13155,14 @@
+@@ -13159,5 +13159,14 @@
    "6ff57d72f5d4ddc6": "Now",
    "00e3530c6a6565a0": "Last",
    "af145731ba0e2fcd": "Thread",

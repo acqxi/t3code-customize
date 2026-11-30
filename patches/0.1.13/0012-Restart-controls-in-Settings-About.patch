@@ -655,10 +655,10 @@ index b3232e3f13..0a7cf8f930 100644
      id: "app-version",
      title: msg("Version"),
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 73074c96cd..47a934c841 100644
+index 166c505ce2..5ba50bf264 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13127,6 +13127,21 @@
+@@ -13131,6 +13131,21 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
@@ -681,10 +681,10 @@ index 73074c96cd..47a934c841 100644
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 2d6c3472c2..2a4ccc655a 100644
+index aa4c80ec2a..cb53ab2164 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -13136,6 +13136,21 @@
+@@ -13140,6 +13140,21 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
@@ -707,139 +707,9 @@ index 2d6c3472c2..2a4ccc655a 100644
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 5f349c3bfa..b30a386d3e 100644
+index c838312502..8a19cd7308 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -13122,6 +13122,21 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
-+  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
-+  "91486e2aef3c35a6": "Restart",
-+  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
-+  "75b018cf52b40f6e": "Reload",
-+  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
-+  "4247054d89acc43b": "Restart",
-+  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-+  "5155d8a1517ce2a6": "Hard restart",
-+  "ca907740e0ed3853": "Reload window",
-+  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-+  "d25c50db08889926": "Restart T3 Code",
-+  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
-+  "c3e2bb1210758027": "Hard restart",
-+  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 6db84dc9b7..95b4072b9b 100644
---- a/apps/web/src/i18n/translations/fr.json
-+++ b/apps/web/src/i18n/translations/fr.json
-@@ -13127,6 +13127,21 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
-+  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
-+  "91486e2aef3c35a6": "Restart",
-+  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
-+  "75b018cf52b40f6e": "Reload",
-+  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
-+  "4247054d89acc43b": "Restart",
-+  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-+  "5155d8a1517ce2a6": "Hard restart",
-+  "ca907740e0ed3853": "Reload window",
-+  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-+  "d25c50db08889926": "Restart T3 Code",
-+  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
-+  "c3e2bb1210758027": "Hard restart",
-+  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 8f6fa5c39c..5ca27cf309 100644
---- a/apps/web/src/i18n/translations/ja.json
-+++ b/apps/web/src/i18n/translations/ja.json
-@@ -13063,6 +13063,21 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
-+  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
-+  "91486e2aef3c35a6": "Restart",
-+  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
-+  "75b018cf52b40f6e": "Reload",
-+  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
-+  "4247054d89acc43b": "Restart",
-+  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-+  "5155d8a1517ce2a6": "Hard restart",
-+  "ca907740e0ed3853": "Reload window",
-+  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-+  "d25c50db08889926": "Restart T3 Code",
-+  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
-+  "c3e2bb1210758027": "Hard restart",
-+  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 2f1f4c74dd..8d5d431c4e 100644
---- a/apps/web/src/i18n/translations/ko.json
-+++ b/apps/web/src/i18n/translations/ko.json
-@@ -13060,6 +13060,21 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
-+  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
-+  "91486e2aef3c35a6": "Restart",
-+  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
-+  "75b018cf52b40f6e": "Reload",
-+  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
-+  "4247054d89acc43b": "Restart",
-+  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-+  "5155d8a1517ce2a6": "Hard restart",
-+  "ca907740e0ed3853": "Reload window",
-+  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-+  "d25c50db08889926": "Restart T3 Code",
-+  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
-+  "c3e2bb1210758027": "Hard restart",
-+  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index a2a022656a..1d30b84fb7 100644
---- a/apps/web/src/i18n/translations/pt-BR.json
-+++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -13127,6 +13127,21 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
-+  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
-+  "91486e2aef3c35a6": "Restart",
-+  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
-+  "75b018cf52b40f6e": "Reload",
-+  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
-+  "4247054d89acc43b": "Restart",
-+  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-+  "5155d8a1517ce2a6": "Hard restart",
-+  "ca907740e0ed3853": "Reload window",
-+  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-+  "d25c50db08889926": "Restart T3 Code",
-+  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
-+  "c3e2bb1210758027": "Hard restart",
-+  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 0bb6c96dc4..0726a83efb 100644
---- a/apps/web/src/i18n/translations/ru.json
-+++ b/apps/web/src/i18n/translations/ru.json
 @@ -13126,6 +13126,21 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
@@ -862,11 +732,141 @@ index 0bb6c96dc4..0726a83efb 100644
    "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index bf372492aa..f1119a0149 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -13131,6 +13131,21 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
++  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "91486e2aef3c35a6": "Restart",
++  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
++  "75b018cf52b40f6e": "Reload",
++  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
++  "4247054d89acc43b": "Restart",
++  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "5155d8a1517ce2a6": "Hard restart",
++  "ca907740e0ed3853": "Reload window",
++  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
++  "d25c50db08889926": "Restart T3 Code",
++  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
++  "c3e2bb1210758027": "Hard restart",
++  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
+   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 28a326ddf6..2b31112aac 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -13067,6 +13067,21 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
++  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "91486e2aef3c35a6": "Restart",
++  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
++  "75b018cf52b40f6e": "Reload",
++  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
++  "4247054d89acc43b": "Restart",
++  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "5155d8a1517ce2a6": "Hard restart",
++  "ca907740e0ed3853": "Reload window",
++  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
++  "d25c50db08889926": "Restart T3 Code",
++  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
++  "c3e2bb1210758027": "Hard restart",
++  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
+   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index d06743efea..a80218948d 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -13064,6 +13064,21 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
++  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "91486e2aef3c35a6": "Restart",
++  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
++  "75b018cf52b40f6e": "Reload",
++  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
++  "4247054d89acc43b": "Restart",
++  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "5155d8a1517ce2a6": "Hard restart",
++  "ca907740e0ed3853": "Reload window",
++  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
++  "d25c50db08889926": "Restart T3 Code",
++  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
++  "c3e2bb1210758027": "Hard restart",
++  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
+   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index e1682731ae..44ecc68f1a 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -13131,6 +13131,21 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
++  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "91486e2aef3c35a6": "Restart",
++  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
++  "75b018cf52b40f6e": "Reload",
++  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
++  "4247054d89acc43b": "Restart",
++  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "5155d8a1517ce2a6": "Hard restart",
++  "ca907740e0ed3853": "Reload window",
++  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
++  "d25c50db08889926": "Restart T3 Code",
++  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
++  "c3e2bb1210758027": "Hard restart",
++  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
+   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 390520d0b4..aaa442ca81 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -13130,6 +13130,21 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "6c22a1a9bbd7fd49": "Restart T3 Code? Running agent turns are interrupted.",
++  "347cb6324be6aa05": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "91486e2aef3c35a6": "Restart",
++  "90209534b57a7925": "Reload the interface only. Backends and running turns keep going.",
++  "75b018cf52b40f6e": "Reload",
++  "6489c43c6715abae": "Stop every backend the normal way, then start the app again.",
++  "4247054d89acc43b": "Restart",
++  "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "5155d8a1517ce2a6": "Hard restart",
++  "ca907740e0ed3853": "Reload window",
++  "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
++  "d25c50db08889926": "Restart T3 Code",
++  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
++  "c3e2bb1210758027": "Hard restart",
++  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
+   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 3c3991ba8f..93b91b914d 100644
+index f891112e2d..531d912ae1 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -13134,6 +13134,21 @@
+@@ -13138,6 +13138,21 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
@@ -889,10 +889,10 @@ index 3c3991ba8f..93b91b914d 100644
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index eb41d745e9..3809277c7e 100644
+index adfe0dd260..320f6ea534 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -13141,6 +13141,21 @@
+@@ -13145,6 +13145,21 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",

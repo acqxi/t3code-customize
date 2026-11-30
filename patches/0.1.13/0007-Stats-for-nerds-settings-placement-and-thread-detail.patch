@@ -160,7 +160,7 @@ index 32de434760..27aec2262e 100644
                <div className="p-2 group-has-[>section>:last-child:not(:empty)]/details-items:hidden">
                  <ThreadDetailsControl
 diff --git a/apps/web/src/components/chat/TurnPerformance.tsx b/apps/web/src/components/chat/TurnPerformance.tsx
-index 126dea3e6b..03caaf8c89 100644
+index 3bbae55220..48a1137c62 100644
 --- a/apps/web/src/components/chat/TurnPerformance.tsx
 +++ b/apps/web/src/components/chat/TurnPerformance.tsx
 @@ -7,6 +7,7 @@ import { readThreadStreamedTurnItems } from "../../state/entities";
@@ -171,7 +171,7 @@ index 126dea3e6b..03caaf8c89 100644
  import {
    LEGACY_RESPONSE_RATE_LABEL,
    TURN_PERFORMANCE_METRIC_LABELS,
-@@ -514,6 +515,61 @@ export function ComposerTurnPerformance({
+@@ -515,6 +516,61 @@ export function ComposerTurnPerformance({
    );
  }
  

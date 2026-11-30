@@ -435,10 +435,10 @@ index 396db469d3..7ce1e704a4 100644
    return isElectron ? <SidebarUpdateArchitectureWarningContent /> : null;
  }
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 3149378aea..73074c96cd 100644
+index 76d62ec9bc..166c505ce2 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13127,6 +13127,7 @@
+@@ -13131,6 +13131,7 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
@@ -447,10 +447,10 @@ index 3149378aea..73074c96cd 100644
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
    "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index c3b00b52da..2d6c3472c2 100644
+index bf5a747fe5..aa4c80ec2a 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -13136,6 +13136,7 @@
+@@ -13140,6 +13140,7 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
@@ -459,69 +459,9 @@ index c3b00b52da..2d6c3472c2 100644
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
    "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 8e05aaba0d..5f349c3bfa 100644
+index 325070a668..c838312502 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -13122,6 +13122,7 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 989c0ebef6..6db84dc9b7 100644
---- a/apps/web/src/i18n/translations/fr.json
-+++ b/apps/web/src/i18n/translations/fr.json
-@@ -13127,6 +13127,7 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index dd6f4e0bf3..8f6fa5c39c 100644
---- a/apps/web/src/i18n/translations/ja.json
-+++ b/apps/web/src/i18n/translations/ja.json
-@@ -13063,6 +13063,7 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 5c792a4aaa..2f1f4c74dd 100644
---- a/apps/web/src/i18n/translations/ko.json
-+++ b/apps/web/src/i18n/translations/ko.json
-@@ -13060,6 +13060,7 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 39e2457d0d..a2a022656a 100644
---- a/apps/web/src/i18n/translations/pt-BR.json
-+++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -13127,6 +13127,7 @@
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-+  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 01328dcd3d..0bb6c96dc4 100644
---- a/apps/web/src/i18n/translations/ru.json
-+++ b/apps/web/src/i18n/translations/ru.json
 @@ -13126,6 +13126,7 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
@@ -530,11 +470,71 @@ index 01328dcd3d..0bb6c96dc4 100644
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
    "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index ec26dac59f..bf372492aa 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -13131,6 +13131,7 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index ad5b8ce51f..28a326ddf6 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -13067,6 +13067,7 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 72c05db130..d06743efea 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -13064,6 +13064,7 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index b483f85bba..e1682731ae 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -13131,6 +13131,7 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 29fcaf10fa..390520d0b4 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -13130,6 +13130,7 @@
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
+   "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++  "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
+   "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 42dd21d78f..3c3991ba8f 100644
+index 23f2e47aa7..f891112e2d 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -13134,6 +13134,7 @@
+@@ -13138,6 +13138,7 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
@@ -543,10 +543,10 @@ index 42dd21d78f..3c3991ba8f 100644
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
    "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 136e0580f1..eb41d745e9 100644
+index c38925a59a..adfe0dd260 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -13141,6 +13141,7 @@
+@@ -13145,6 +13145,7 @@
    "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
    "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
    "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",

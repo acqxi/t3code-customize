@@ -12,6 +12,9 @@ Content-Transfer-Encoding: 8bit
   accent color (the theme's primary without one). Thread details lists
   them grouped per provider. Each provider keeps only the windows that
   apply to the model it runs, or last ran, in the thread.
+- A provider the thread or its subagents used that reports no limits, such
+  as Antigravity, says "Not reported" instead of dropping out. When its own
+  error told of a reached limit, the row counts down to that reset.
 - statsForNerdsUsageLimitsScope ("all" by default, or "current") limits
   both to the thread's provider.
 - Each window is one row: label, a bar with a tick at an even pace, and
@@ -22,40 +25,41 @@ Content-Transfer-Encoding: 8bit
 - Both settings sit in Appearance > Stats for nerds, with reset buttons
   and search entries. New catalog keys in every web locale.
 ---
- apps/web/src/components/ChatView.tsx          |  35 +-
- .../chat/ComposerStats.logic.test.ts          | 408 ++++++++++++++++++
- .../components/chat/ComposerStats.logic.ts    | 309 ++++++++++++-
- .../web/src/components/chat/ComposerStats.tsx | 355 ++++++++++-----
- .../chat/ThreadDetailsUsage.logic.test.ts     |  38 ++
- .../chat/ThreadDetailsUsage.logic.ts          |  36 ++
- .../components/chat/ThreadDetailsUsage.tsx    | 239 ++++++++--
+ apps/web/src/components/ChatView.tsx          |  40 +-
+ .../chat/ComposerStats.logic.test.ts          | 430 ++++++++++++++++++
+ .../components/chat/ComposerStats.logic.ts    | 329 +++++++++++++-
+ .../web/src/components/chat/ComposerStats.tsx | 355 +++++++++++----
+ .../chat/ThreadDetailsUsage.logic.test.ts     | 131 ++++++
+ .../chat/ThreadDetailsUsage.logic.ts          | 115 +++++
+ .../components/chat/ThreadDetailsUsage.tsx    | 320 +++++++++++--
  .../components/settings/SettingsPanels.tsx    |  10 +
  .../settings/StatsForNerdsSettings.tsx        | 116 ++++-
  .../src/components/settings/settingsSearch.ts |  16 +
- apps/web/src/i18n/translations/de.json        |  17 +
- apps/web/src/i18n/translations/en.json        |  17 +
- apps/web/src/i18n/translations/es.json        |  17 +
- apps/web/src/i18n/translations/fr.json        |  17 +
- apps/web/src/i18n/translations/ja.json        |  17 +
- apps/web/src/i18n/translations/ko.json        |  17 +
- apps/web/src/i18n/translations/pt-BR.json     |  17 +
- apps/web/src/i18n/translations/ru.json        |  17 +
- apps/web/src/i18n/translations/sv.json        |  17 +
- apps/web/src/i18n/translations/zh.json        |  17 +
+ apps/web/src/i18n/translations/de.json        |  21 +
+ apps/web/src/i18n/translations/en.json        |  21 +
+ apps/web/src/i18n/translations/es.json        |  21 +
+ apps/web/src/i18n/translations/fr.json        |  21 +
+ apps/web/src/i18n/translations/ja.json        |  21 +
+ apps/web/src/i18n/translations/ko.json        |  21 +
+ apps/web/src/i18n/translations/pt-BR.json     |  21 +
+ apps/web/src/i18n/translations/ru.json        |  21 +
+ apps/web/src/i18n/translations/sv.json        |  21 +
+ apps/web/src/i18n/translations/zh.json        |  21 +
  packages/contracts/src/settings.ts            |  10 +
- 21 files changed, 1595 insertions(+), 147 deletions(-)
+ 21 files changed, 1935 insertions(+), 147 deletions(-)
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 0c0a2101e5..bc4e437c2c 100644
+index 0c0a2101e5..8b12ff6415 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -365,7 +365,12 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
+@@ -365,7 +365,13 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
  import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
  import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
  import { ComposerStats } from "./chat/ComposerStats";
 -import { selectComposerStatsTurns, selectRecordedCompactions } from "./chat/ComposerStats.logic";
 +import {
 +  lastModelsByProviderInstance,
++  usedProviderInstances,
 +  selectComposerStatsTurns,
 +  selectRecordedCompactions,
 +  selectUsageLimitProviders,
@@ -63,7 +67,7 @@ index 0c0a2101e5..bc4e437c2c 100644
  import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
  import {
    ComposerTurnPerformance,
-@@ -1476,6 +1481,16 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1476,6 +1482,18 @@ export default function ChatView(props: ChatViewProps) {
        composerModelSelectionApplies ? composerSelectedModelSelection : null,
        activeThread?.modelSelection,
      ].find((selection) => selection?.instanceId === activeProviderInstanceId)?.model ?? null;
@@ -77,10 +81,12 @@ index 0c0a2101e5..bc4e437c2c 100644
 +    }
 +    return models;
 +  })();
++  const threadUsedProviders =
++    serverProjection === null ? undefined : usedProviderInstances(serverProjection);
    const conversationProviderStatus =
      providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
      activeProviderStatus;
-@@ -1620,7 +1635,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1620,7 +1638,6 @@ export default function ChatView(props: ChatViewProps) {
      activeThreadLiveTokenUsage,
      activeProviderThread,
    );
@@ -88,7 +94,7 @@ index 0c0a2101e5..bc4e437c2c 100644
    // The model the composer shows, so the switch keeps it while changing subscription.
    const subscriptionSwitchDraft = useComposerDraftModelState(composerDraftTarget);
    const { selectedModel: subscriptionSwitchModel } = deriveEffectiveComposerModelState({
-@@ -1633,13 +1647,19 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1633,13 +1650,19 @@ export default function ChatView(props: ChatViewProps) {
      projectModelSelection: activeProjectDefaultModelSelection,
      settings,
    });
@@ -113,29 +119,32 @@ index 0c0a2101e5..bc4e437c2c 100644
      if (!serverProjection)
        return {
          turn: null,
-@@ -4364,6 +4384,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4364,6 +4387,9 @@ export default function ChatView(props: ChatViewProps) {
                    usage={{
                      providerInstanceId: activeProviderInstanceId,
                      model: activeUsageModel,
 +                    models: threadUsageModels,
++                    ...(threadUsedProviders === undefined ? {} : { used: threadUsedProviders }),
++                    environmentId: activeThread.environmentId,
                      providers: providerStatuses,
                      sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                      contextWindow: activeContextWindow,
 diff --git a/apps/web/src/components/chat/ComposerStats.logic.test.ts b/apps/web/src/components/chat/ComposerStats.logic.test.ts
-index 79b01fd80e..8edc6d935d 100644
+index 79b01fd80e..9fb2ce1954 100644
 --- a/apps/web/src/components/chat/ComposerStats.logic.test.ts
 +++ b/apps/web/src/components/chat/ComposerStats.logic.test.ts
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,10 @@
  import {
    NodeId,
    ProviderDriverKind,
++  EnvironmentId,
 +  ProviderInstanceId,
 +  type ServerProvider,
 +  type ServerProviderUsageWindow,
    ThreadId,
    TurnItemId,
    type OrchestrationV2TurnItem,
-@@ -12,7 +15,13 @@ import * as DateTime from "effect/DateTime";
+@@ -12,7 +16,13 @@ import * as DateTime from "effect/DateTime";
  import { describe, expect, it } from "vite-plus/test";
  
  import {
@@ -149,20 +158,21 @@ index 79b01fd80e..8edc6d935d 100644
    composerLimitsFreshness,
    deriveContextCompaction,
    deriveResponseRate,
-@@ -22,6 +31,12 @@ import {
+@@ -22,6 +32,13 @@ import {
    selectComposerLimitWindows,
    selectComposerStatsTurns,
    selectRecordedCompactions,
 +  selectTightestLimitWindow,
 +  selectUsageLimitProviders,
 +  lastModelsByProviderInstance,
++  usedProviderInstances,
 +  limitWindowModelScope,
 +  shortLimitLabel,
 +  type UsageLimitProviderEntry,
  } from "./ComposerStats.logic";
  
  const start = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
-@@ -533,3 +548,396 @@ describe("context compaction pressure", () => {
+@@ -533,3 +550,416 @@ describe("context compaction pressure", () => {
      ).toMatchObject({ remainingTokens: 220_000, pressurePercentage: 90 });
    });
  });
@@ -459,6 +469,26 @@ index 79b01fd80e..8edc6d935d 100644
 +    expect([...models]).toEqual([["claude", "claude-fable-5-2"]]);
 +  });
 +
++  it("counts the providers of a thread and of its subagents, but not of other machines", () => {
++    const id = (value: string) => ProviderInstanceId.make(value);
++    const used = usedProviderInstances({
++      providerThreads: [{ providerInstanceId: id("claude") }],
++      subagents: [
++        { providerInstanceId: id("antigravity") },
++        { providerInstanceId: id("claude") },
++        {
++          providerInstanceId: id("grok"),
++          remoteChild: {
++            label: "Other machine",
++            environmentId: EnvironmentId.make("other-machine"),
++            threadId: ThreadId.make("remote"),
++          },
++        },
++      ],
++    });
++    expect([...used]).toEqual(["claude", "antigravity"]);
++  });
++
 +  it.each([
 +    ["Claude & GPT (shared) · 5-hour", "Claude & GPT · 5h"],
 +    ["Gemini · Weekly", "Gemini · Week"],
@@ -560,7 +590,7 @@ index 79b01fd80e..8edc6d935d 100644
 +  });
 +});
 diff --git a/apps/web/src/components/chat/ComposerStats.logic.ts b/apps/web/src/components/chat/ComposerStats.logic.ts
-index 7d344f7d90..2454b241e8 100644
+index 7d344f7d90..c9e3182d02 100644
 --- a/apps/web/src/components/chat/ComposerStats.logic.ts
 +++ b/apps/web/src/components/chat/ComposerStats.logic.ts
 @@ -2,6 +2,8 @@ import type {
@@ -572,7 +602,7 @@ index 7d344f7d90..2454b241e8 100644
    ServerProviderUsageLimits,
    ServerProviderUsageWindow,
    TurnTokenUsage,
-@@ -166,6 +168,236 @@ export function selectComposerLimitWindows(
+@@ -166,6 +168,256 @@ export function selectComposerLimitWindows(
    });
  }
  
@@ -661,6 +691,26 @@ index 7d344f7d90..2454b241e8 100644
 +    if (instanceId !== undefined && turn.model !== undefined) models.set(instanceId, turn.model);
 +  }
 +  return models;
++}
++
++/**
++ * Provider instances that worked in this thread: its own provider threads, and the subagents it
++ * sent out on this environment. A linked environment's instance IDs are its own, so they stay out.
++ */
++export function usedProviderInstances(projection: {
++  readonly providerThreads: ReadonlyArray<
++    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "providerInstanceId">
++  >;
++  readonly subagents: ReadonlyArray<
++    Pick<OrchestrationV2ThreadProjection["subagents"][number], "providerInstanceId" | "remoteChild">
++  >;
++}): ReadonlySet<ProviderInstanceId> {
++  return new Set([
++    ...projection.providerThreads.map((thread) => thread.providerInstanceId),
++    ...projection.subagents.flatMap((subagent) =>
++      subagent.remoteChild === undefined ? [subagent.providerInstanceId] : [],
++    ),
++  ]);
 +}
 +
 +/**
@@ -809,7 +859,7 @@ index 7d344f7d90..2454b241e8 100644
  export const COMPOSER_STATS_CLOCK_MS = 30_000;
  
  /** Age of the newest valid fetch among the displayed windows. */
-@@ -210,10 +442,78 @@ export function composerLimitSourceLabel(
+@@ -210,10 +462,78 @@ export function composerLimitSourceLabel(
    return source === "account" ? "account" : source === "turn" ? "turn" : "CLI estimate";
  }
  
@@ -888,7 +938,7 @@ index 7d344f7d90..2454b241e8 100644
  ): {
    readonly freshness: ReturnType<typeof composerLimitsFreshness>;
    readonly resetPending: boolean;
-@@ -227,8 +527,8 @@ export function composerLimitDisplay(
+@@ -227,8 +547,8 @@ export function composerLimitDisplay(
      return {
        freshness,
        resetPending: true,
@@ -899,7 +949,7 @@ index 7d344f7d90..2454b241e8 100644
        dimmed: true,
      };
    }
-@@ -243,11 +543,12 @@ export function composerLimitDisplay(
+@@ -243,11 +563,12 @@ export function composerLimitDisplay(
    }
    const age =
      freshness.status === "stale" && freshness.ageMins !== null ? ` · ${freshness.ageMins}m` : "";
@@ -1396,18 +1446,30 @@ index 4273e4ef05..a093fc2146 100644
          </div>
        )}
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts b/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
-index ed65bf14cd..21f90de940 100644
+index ed65bf14cd..0ea9ed679a 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
-@@ -12,6 +12,7 @@ import {
+@@ -1,4 +1,5 @@
+ import {
++  EnvironmentId,
+   ProviderDriverKind,
+   ProviderInstanceId,
+   type ServerProvider,
+@@ -9,9 +10,13 @@ import {
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  latestUsageLimitHit,
    poolSources,
    resolveThreadDetailsLimits,
    resolveThreadHttpQuotas,
 +  selectThreadDetailsWindows,
++  selectUnreportedProviders,
++  type UsageLimitThread,
  } from "./ThreadDetailsUsage.logic";
  
  const now = Date.parse("2026-10-30T12:00:00.000Z");
-@@ -176,3 +177,40 @@ describe("resolveThreadHttpQuotas", () => {
+@@ -176,3 +181,129 @@ describe("resolveThreadHttpQuotas", () => {
      expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
    });
  });
@@ -1448,11 +1510,107 @@ index ed65bf14cd..21f90de940 100644
 +    expect(selectThreadDetailsWindows(notice, claude, null, now)).toBe(notice);
 +  });
 +});
++
++describe("providers that report no limits", () => {
++  const antigravity = ProviderInstanceId.make("antigravity");
++  const opencode = ProviderInstanceId.make("opencode");
++  const unreported = (id: ProviderInstanceId): ServerProvider => {
++    const { usageLimits: _limits, ...provider } = claudeInstance(limitsAt(10));
++    return { ...provider, instanceId: id };
++  };
++  const providers = [claudeInstance(limitsAt(10)), unreported(antigravity), unreported(opencode)];
++  const ids = (
++    used: ReadonlyArray<ProviderInstanceId>,
++    scope: "all" | "current",
++    current = instanceId,
++  ) =>
++    selectUnreportedProviders(providers, current, new Set(used), scope).map(
++      (provider) => provider.instanceId,
++    );
++
++  it("lists those the thread or its subagents used, and the thread's own", () => {
++    expect(ids([instanceId, antigravity], "all")).toEqual([antigravity]);
++    expect(ids([], "all")).toEqual([]);
++    expect(ids([], "all", opencode)).toEqual([opencode]);
++  });
++
++  it("keeps to the thread's own provider in the current scope", () => {
++    expect(ids([antigravity], "current")).toEqual([]);
++    expect(ids([antigravity], "current", antigravity)).toEqual([antigravity]);
++  });
++
++  it("leaves out a provider that is off", () => {
++    const off = { ...unreported(antigravity), enabled: false };
++    expect(selectUnreportedProviders([off], null, new Set([antigravity]), "all")).toEqual([]);
++  });
++
++  const here = EnvironmentId.make("here");
++  const thread = (
++    at: string,
++    overrides: {
++      readonly resetAt?: string;
++      readonly model?: string;
++      readonly environmentId?: EnvironmentId;
++    } = {},
++  ): UsageLimitThread => ({
++    environmentId: overrides.environmentId ?? here,
++    modelSelection: { instanceId: antigravity, model: overrides.model ?? "gemini-4-carbon" },
++    runtime: {
++      providerInstanceId: antigravity,
++      lastErrorClass: overrides.resetAt === undefined ? null : "usage_limit",
++      usageLimitResetAt: overrides.resetAt ?? null,
++    },
++    latestRun: {
++      status: overrides.resetAt === undefined ? "completed" : "failed",
++      completedAt: at,
++    },
++  });
++  const limited = thread("2026-10-30T11:00:00.000Z", { resetAt: "2026-10-30T14:10:00.000Z" });
++  const hit = (threads: ReadonlyArray<UsageLimitThread>) =>
++    latestUsageLimitHit(threads, here, antigravity, now);
++
++  it("takes the reset from the newest run that stopped at a limit", () => {
++    const newer = thread("2026-10-30T11:30:00.000Z", {
++      resetAt: "2026-10-30T15:00:00.000Z",
++      model: "gemini-4-argon",
++    });
++    expect(hit([limited])).toEqual({
++      model: "gemini-4-carbon",
++      resetsAt: "2026-10-30T14:10:00.000Z",
++    });
++    expect(hit([newer, limited])?.model).toBe("gemini-4-argon");
++  });
++
++  it("drops a limit once it reset, or once the same model ran again", () => {
++    expect(hit([thread("2026-10-30T09:00:00.000Z", { resetAt: "2026-10-30T11:59:00.000Z" })])).toBe(
++      null,
++    );
++    expect(hit([limited, thread("2026-10-30T11:30:00.000Z")])).toBe(null);
++    expect(hit([limited, thread("2026-10-30T10:30:00.000Z")])).not.toBe(null);
++    expect(hit([limited, thread("2026-10-30T11:30:00.000Z", { model: "other" })])).not.toBe(null);
++  });
++
++  it("ignores another machine's threads and another provider", () => {
++    const elsewhere = thread("2026-10-30T11:00:00.000Z", {
++      resetAt: "2026-10-30T14:10:00.000Z",
++      environmentId: EnvironmentId.make("there"),
++    });
++    expect(hit([elsewhere])).toBe(null);
++    expect(latestUsageLimitHit([limited], here, opencode, now)).toBe(null);
++  });
++});
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts b/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
-index 45cbb68ea6..f076870ec8 100644
+index 45cbb68ea6..438f3e95e6 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
-@@ -16,6 +16,12 @@ import {
+@@ -1,5 +1,6 @@
+ import {
+   EnvironmentId,
++  type OrchestrationV2ProviderFailureClass,
+   type ProviderInstanceId,
+   type ServerProvider,
+   type ServerProviderUsageLimits,
+@@ -16,6 +17,12 @@ import {
  } from "@t3tools/shared/usageLimits";
  import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
  
@@ -1465,7 +1623,7 @@ index 45cbb68ea6..f076870ec8 100644
  export type ThreadDetailsLimits =
    | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
    | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
-@@ -45,6 +51,36 @@ export function resolveThreadDetailsLimits(
+@@ -45,6 +52,114 @@ export function resolveThreadDetailsLimits(
    return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
  }
  
@@ -1499,14 +1657,98 @@ index 45cbb68ea6..f076870ec8 100644
 +    : { kind: "instance", limits: { ...limits, windows: [...windows] } };
 +}
 +
++/**
++ * Providers this thread used that report no limits at all, so their group says so instead of
++ * dropping out. The thread's own provider counts even before its first turn.
++ */
++export function selectUnreportedProviders(
++  providers: readonly ServerProvider[],
++  currentInstanceId: ProviderInstanceId | null,
++  used: ReadonlySet<ProviderInstanceId>,
++  scope: "all" | "current",
++): readonly ServerProvider[] {
++  return providers.filter(
++    (provider) =>
++      provider.enabled &&
++      provider.installed &&
++      provider.availability !== "unavailable" &&
++      provider.usageLimits === undefined &&
++      (provider.instanceId === currentInstanceId ||
++        (scope === "all" && used.has(provider.instanceId))),
++  );
++}
++
++/** The parts of a thread's shell that tell whether its provider ran into a limit. */
++export interface UsageLimitThread {
++  readonly environmentId: EnvironmentId;
++  readonly modelSelection: { readonly instanceId: ProviderInstanceId; readonly model: string };
++  readonly runtime: {
++    readonly providerInstanceId: ProviderInstanceId;
++    readonly lastErrorClass?: OrchestrationV2ProviderFailureClass | null | undefined;
++    readonly usageLimitResetAt?: string | null | undefined;
++  } | null;
++  readonly latestRun: {
++    readonly status: string;
++    readonly completedAt: string | null;
++  } | null;
++}
++
++export interface UsageLimitHit {
++  readonly model: string | null;
++  readonly resetsAt: string;
++}
++
++/**
++ * The limit a provider's own error reported, for one that reports no readings: the newest run on
++ * this environment that stopped at a limit whose reset is still ahead. A later run of the same
++ * model that completed means the limit is gone.
++ */
++export function latestUsageLimitHit(
++  threads: ReadonlyArray<UsageLimitThread>,
++  environmentId: EnvironmentId,
++  instanceId: ProviderInstanceId,
++  now: number,
++): UsageLimitHit | null {
++  const modelOf = (thread: UsageLimitThread) =>
++    thread.modelSelection.instanceId === instanceId ? thread.modelSelection.model : null;
++  const endOf = (thread: UsageLimitThread) => Date.parse(thread.latestRun?.completedAt ?? "");
++  const own = threads.filter(
++    (thread) =>
++      thread.environmentId === environmentId && thread.runtime?.providerInstanceId === instanceId,
++  );
++  let hit: { readonly thread: UsageLimitThread; readonly resetsAt: string } | null = null;
++  for (const thread of own) {
++    const resetsAt = thread.runtime?.usageLimitResetAt;
++    if (thread.runtime?.lastErrorClass !== "usage_limit" || !resetsAt) continue;
++    if (!(Date.parse(resetsAt) > now) || !Number.isFinite(endOf(thread))) continue;
++    if (hit === null || endOf(thread) > endOf(hit.thread)) hit = { thread, resetsAt };
++  }
++  if (hit === null) return null;
++  const { thread: limited, resetsAt } = hit;
++  const model = modelOf(limited);
++  const cleared = own.some(
++    (thread) =>
++      thread.latestRun?.status === "completed" &&
++      endOf(thread) > endOf(limited) &&
++      (model === null || modelOf(thread) === model),
++  );
++  return cleared ? null : { model, resetsAt };
++}
++
  export function resolveThreadHttpQuotas(
    providerInstanceId: ProviderInstanceId | null,
    sources: UsageLimitSourceSnapshots,
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 3eac602eb5..84b437433d 100644
+index 3eac602eb5..9f82788e60 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-@@ -15,9 +15,13 @@ import {
+@@ -1,4 +1,5 @@
+ import type {
++  EnvironmentId,
+   ProviderInstanceId,
+   ServerProvider,
+   ServerProviderUsageLimits,
+@@ -15,22 +16,43 @@ import {
  import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
  import { Link } from "@tanstack/react-router";
  import { msg, useGT, useLocale, useMessages } from "gt-react";
@@ -1520,9 +1762,10 @@ index 3eac602eb5..84b437433d 100644
 +} from "@t3tools/client-runtime/state/provider-instance-display";
 +import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
  import { useNowMinute } from "../../hooks/useNowMinute";
++import { useQuietThreadShells } from "../../state/entities";
  import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
  import { formatContextWindowTokens } from "../../lib/contextWindow";
-@@ -25,12 +29,26 @@ import { cn } from "../../lib/utils";
+ import { cn } from "../../lib/utils";
  import { formatUpcomingTimestamp } from "../../timestampFormat";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  import { formatContextWindowCompactionMessage } from "./compaction.logic";
@@ -1541,24 +1784,29 @@ index 3eac602eb5..84b437433d 100644
 +import { UNAVAILABLE_TEXT } from "./TurnPerformance.logic";
  import { ThreadDetailsSection } from "./ThreadDetailsSection";
  import {
++  latestUsageLimitHit,
    nextPoolReset,
    poolSources,
    resolveThreadDetailsLimits,
    resolveThreadHttpQuotas,
 +  selectThreadDetailsWindows,
++  selectUnreportedProviders,
  } from "./ThreadDetailsUsage.logic";
  
  const PACE_LABEL: Record<LimitPace, string> = {
-@@ -42,6 +60,8 @@ const PACE_LABEL: Record<LimitPace, string> = {
+@@ -42,6 +64,11 @@ const PACE_LABEL: Record<LimitPace, string> = {
  export interface ThreadDetailsUsageInput {
    readonly providerInstanceId: ProviderInstanceId | null;
    readonly model: string | null;
 +  /** The model each other provider last ran in this thread, to pick its model-scoped pools. */
 +  readonly models?: ReadonlyMap<ProviderInstanceId, string>;
++  /** Every provider that worked in this thread, so one that reports no limits still shows. */
++  readonly used?: ReadonlySet<ProviderInstanceId>;
++  readonly environmentId: EnvironmentId;
    readonly providers: readonly ServerProvider[];
    readonly sources: UsageLimitSourceSnapshots;
    readonly contextWindow: ContextWindowSnapshot | null;
-@@ -49,25 +69,66 @@ export interface ThreadDetailsUsageInput {
+@@ -49,25 +76,76 @@ export interface ThreadDetailsUsageInput {
  
  type UsageTone = "error" | "warning" | null;
  
@@ -1569,9 +1817,8 @@ index 3eac602eb5..84b437433d 100644
 -  return null;
 +  // Spending ahead of an even pace reads as a warning before the window runs low.
 +  return pace === "ahead" ? "warning" : null;
- }
- 
--/** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
++}
++
 +function useLimitFigure() {
 +  const gt = useGT();
 +  const mode = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
@@ -1585,17 +1832,20 @@ index 3eac602eb5..84b437433d 100644
 +      return countdown === null ? figure : `${figure} · ${countdown}`;
 +    },
 +  };
-+}
-+
+ }
+ 
+-/** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
 +/**
 + * Limit windows per provider: the thread's provider first, then, unless Stats for nerds is set to
-+ * the current provider only, every other provider that reports limits. Each row reads as room left
-+ * and opens the usage page.
++ * the current provider only, every other provider that reports limits. One this thread used that
++ * reports none says so. Each row reads as room left and opens the usage page.
 + */
  export function ThreadDetailsUsage({
    providerInstanceId,
    model,
 +  models,
++  used,
++  environmentId,
    providers,
    sources,
  }: Omit<ThreadDetailsUsageInput, "contextWindow">) {
@@ -1615,7 +1865,14 @@ index 3eac602eb5..84b437433d 100644
 +    threadModels,
 +  ).flatMap((entry) => (entry.current ? [] : [entry.provider]));
 +  const current = providers.find((provider) => provider.instanceId === providerInstanceId);
-+  const groups = [...(current ? [current] : []), ...others].flatMap((provider) => {
++  const unreported = selectUnreportedProviders(
++    providers,
++    providerInstanceId,
++    used ?? new Set(),
++    scope,
++  );
++  const listed = [...new Set([...(current ? [current] : []), ...others, ...unreported])];
++  const groups = listed.flatMap((provider) => {
 +    const providerModel = threadModels.get(provider.instanceId) ?? null;
 +    const resolved = selectThreadDetailsWindows(
 +      resolveThreadDetailsLimits(provider.instanceId, providerModel, providers, sources, now),
@@ -1624,14 +1881,15 @@ index 3eac602eb5..84b437433d 100644
 +      now,
 +    );
 +    const quotas = resolveThreadHttpQuotas(provider.instanceId, sources);
-+    return !resolved && quotas.length === 0 ? [] : [{ provider, resolved, quotas }];
++    if (resolved || quotas.length > 0) return [{ provider, resolved, quotas, reported: true }];
++    return unreported.includes(provider) ? [{ provider, resolved, quotas, reported: false }] : [];
 +  });
 +  if (groups.length === 0) return null;
 +  const grouped = groups.length > 1;
  
    return (
      <ThreadDetailsSection
-@@ -76,26 +137,92 @@ export function ThreadDetailsUsage({
+@@ -76,26 +154,156 @@ export function ThreadDetailsUsage({
        showHeading={false}
      >
        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
@@ -1644,7 +1902,7 @@ index 3eac602eb5..84b437433d 100644
 -        {quotas.map(({ key, accountLabel, window }) => (
 -          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
 -        ))}
-+        {groups.map(({ provider, resolved, quotas }) => {
++        {groups.map(({ provider, resolved, quotas, reported }) => {
 +          const accentColor = normalizeProviderAccentColor(provider.accentColor) ?? null;
 +          return (
 +            <Fragment key={provider.instanceId}>
@@ -1658,6 +1916,9 @@ index 3eac602eb5..84b437433d 100644
 +                  }
 +                />
 +              ) : null}
++              {reported ? null : (
++                <UnreportedRow provider={provider} environmentId={environmentId} now={now} />
++              )}
 +              {resolved?.kind === "pool"
 +                ? resolved.windows.map((window) => (
 +                    <PoolRow key={window.id} window={window} now={now} accentColor={accentColor} />
@@ -1722,6 +1983,67 @@ index 3eac602eb5..84b437433d 100644
 +  );
 +}
 +
++/** A provider without readings: that it reports none, or the limit its last error told of. */
++function UnreportedRow({
++  provider,
++  environmentId,
++  now,
++}: {
++  readonly provider: ServerProvider;
++  readonly environmentId: EnvironmentId;
++  readonly now: number;
++}) {
++  const gt = useGT();
++  const m = useMessages();
++  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
++  const hit = latestUsageLimitHit(useQuietThreadShells(), environmentId, provider.instanceId, now);
++  const label = gt("Limits", { $context: "usage limits row label" });
++  const name = resolveProviderInstanceDisplayName(provider);
++  const notReported = (
++    <span className={hit === null ? "text-foreground" : "text-muted-foreground"}>
++      {gt("{provider} does not report its remaining usage to T3 Code.", { provider: name })}
++    </span>
++  );
++  if (hit === null) {
++    return (
++      <UsageRow
++        label={label}
++        fill={null}
++        tone={null}
++        value={gt("Not reported", { $context: "usage limits a provider does not report" })}
++        tooltip={notReported}
++        opensUsage
++      />
++    );
++  }
++  const resetsInMs = Date.parse(hit.resetsAt) - now;
++  const countdown = formatLimitCountdown(resetsInMs);
++  const reached = gt("Limit reached");
++  return (
++    <UsageRow
++      label={label}
++      fill={null}
++      tone="error"
++      value={countdown === null ? reached : `${reached} · ${countdown}`}
++      tooltip={
++        <>
++          <span className="text-foreground">
++            {gt("{model} reached its usage limit.", { model: hit.model ?? name })}
++          </span>
++          <span className="text-muted-foreground">
++            {gt("Resets in {duration} · {time}", {
++              duration: formatDuration(resetsInMs, m),
++              time: formatUpcomingTimestamp(hit.resetsAt, timestampFormat, now, undefined, m),
++            })}
++          </span>
++          {notReported}
++        </>
++      }
++      opensUsage
++    />
++  );
++}
++
  function InstanceRows({
    limits,
    now,
@@ -1733,7 +2055,7 @@ index 3eac602eb5..84b437433d 100644
  }) {
    const gt = useGT();
    const m = useMessages();
-@@ -112,7 +239,9 @@ function InstanceRows({
+@@ -112,7 +320,9 @@ function InstanceRows({
        />
      );
    }
@@ -1744,7 +2066,7 @@ index 3eac602eb5..84b437433d 100644
  }
  
  /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-@@ -186,32 +315,55 @@ function LimitRow({
+@@ -186,32 +396,55 @@ function LimitRow({
    window,
    now,
    accountLabel,
@@ -1807,7 +2129,7 @@ index 3eac602eb5..84b437433d 100644
            {accountLabel ? <span className="text-muted-foreground">{accountLabel}</span> : null}
            {pace && timeLeft !== null ? (
              <span className="text-muted-foreground">
-@@ -232,10 +384,19 @@ function LimitRow({
+@@ -232,10 +465,19 @@ function LimitRow({
    );
  }
  
@@ -1828,7 +2150,7 @@ index 3eac602eb5..84b437433d 100644
    const left = window.remainingPercent;
    const accounts = window.members.length;
    const from = poolSources(window);
-@@ -252,10 +413,10 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
+@@ -252,10 +494,10 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
    return (
      <UsageRow
        label={window.label}
@@ -1843,7 +2165,7 @@ index 3eac602eb5..84b437433d 100644
        opensUsage
        tooltip={
          <>
-@@ -297,6 +458,7 @@ function UsageRow({
+@@ -297,6 +539,7 @@ function UsageRow({
    label,
    fill,
    tone,
@@ -1851,7 +2173,7 @@ index 3eac602eb5..84b437433d 100644
    tick = null,
    value,
    ariaValue = value,
-@@ -308,6 +470,8 @@ function UsageRow({
+@@ -308,6 +551,8 @@ function UsageRow({
    /** Bar fill from 0 to 100. Null hides the bar. */
    readonly fill: number | null;
    readonly tone: UsageTone;
@@ -1860,7 +2182,7 @@ index 3eac602eb5..84b437433d 100644
    /** A marker on the bar, from 0 to 100. */
    readonly tick?: number | null;
    readonly value: string;
-@@ -333,8 +497,8 @@ function UsageRow({
+@@ -333,8 +578,8 @@ function UsageRow({
            opensUsage ? <Link to="/usage" {...rowProps} /> : <div tabIndex={0} {...rowProps} />
          }
        >
@@ -1871,7 +2193,7 @@ index 3eac602eb5..84b437433d 100644
          </span>
          {fill !== null ? (
            <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
-@@ -348,9 +512,16 @@ function UsageRow({
+@@ -348,9 +593,16 @@ function UsageRow({
                        ? "bg-warning"
                        : muted
                          ? "bg-muted-foreground"
@@ -2099,7 +2421,7 @@ index 171d9b6c93..b3232e3f13 100644
      id: "effort-display",
      title: msg("Effort display"),
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 5be5f1a147..3d076694e1 100644
+index 5be5f1a147..70ea9f9edb 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -13099,6 +13099,11 @@
@@ -2114,11 +2436,15 @@ index 5be5f1a147..3d076694e1 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13106,13 +13111,25 @@
+@@ -13106,13 +13111,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} meldet T3 Code nicht, wie viel Nutzung übrig ist.",
++  "f68876d15b94b00d": "Nicht gemeldet",
++  "4d9f05fa09cf6ec2": "Limit erreicht",
++  "073488a157d91aab": "{model} hat das Nutzungslimit erreicht.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2141,7 +2467,7 @@ index 5be5f1a147..3d076694e1 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 8822ae8e8a..abf34c64ba 100644
+index 8822ae8e8a..d186ba5dbd 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -13108,6 +13108,11 @@
@@ -2156,11 +2482,15 @@ index 8822ae8e8a..abf34c64ba 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13115,13 +13120,25 @@
+@@ -13115,13 +13120,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} does not report its remaining usage to T3 Code.",
++  "f68876d15b94b00d": "Not reported",
++  "4d9f05fa09cf6ec2": "Limit reached",
++  "073488a157d91aab": "{model} reached its usage limit.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2183,7 +2513,7 @@ index 8822ae8e8a..abf34c64ba 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 5800f1abc3..92a63988a6 100644
+index 5800f1abc3..6d92d14c76 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -13094,6 +13094,11 @@
@@ -2198,11 +2528,15 @@ index 5800f1abc3..92a63988a6 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13101,13 +13106,25 @@
+@@ -13101,13 +13106,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} no informa a T3 Code del uso que le queda.",
++  "f68876d15b94b00d": "No informado",
++  "4d9f05fa09cf6ec2": "Límite alcanzado",
++  "073488a157d91aab": "{model} alcanzó su límite de uso.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2225,7 +2559,7 @@ index 5800f1abc3..92a63988a6 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 20d8f624ab..33f44e877d 100644
+index 20d8f624ab..137beb607d 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -13099,6 +13099,11 @@
@@ -2240,11 +2574,15 @@ index 20d8f624ab..33f44e877d 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13106,13 +13111,25 @@
+@@ -13106,13 +13111,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} n'indique pas à T3 Code l'utilisation restante.",
++  "f68876d15b94b00d": "Non signalé",
++  "4d9f05fa09cf6ec2": "Limite atteinte",
++  "073488a157d91aab": "{model} a atteint sa limite d'utilisation.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2267,7 +2605,7 @@ index 20d8f624ab..33f44e877d 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index cf1a4f8d64..251763793a 100644
+index cf1a4f8d64..28e4da3fb7 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -13035,6 +13035,11 @@
@@ -2282,11 +2620,15 @@ index cf1a4f8d64..251763793a 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13042,13 +13047,25 @@
+@@ -13042,13 +13047,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} は残りの使用量を T3 Code に報告しません。",
++  "f68876d15b94b00d": "報告なし",
++  "4d9f05fa09cf6ec2": "上限に到達",
++  "073488a157d91aab": "{model} が使用量の上限に達しました。",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2309,7 +2651,7 @@ index cf1a4f8d64..251763793a 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 8716c2f45a..94ee4d8cd0 100644
+index 8716c2f45a..e54de82202 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -13032,6 +13032,11 @@
@@ -2324,11 +2666,15 @@ index 8716c2f45a..94ee4d8cd0 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13039,13 +13044,25 @@
+@@ -13039,13 +13044,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider}에서 남은 사용량을 T3 Code에 보고하지 않습니다.",
++  "f68876d15b94b00d": "보고되지 않음",
++  "4d9f05fa09cf6ec2": "한도 도달",
++  "073488a157d91aab": "{model}이(가) 사용 한도에 도달했습니다.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2351,7 +2697,7 @@ index 8716c2f45a..94ee4d8cd0 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 3c99658435..bd165b28f1 100644
+index 3c99658435..d5d39e4a56 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -13099,6 +13099,11 @@
@@ -2366,11 +2712,15 @@ index 3c99658435..bd165b28f1 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13106,13 +13111,25 @@
+@@ -13106,13 +13111,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} não informa ao T3 Code o uso restante.",
++  "f68876d15b94b00d": "Não informado",
++  "4d9f05fa09cf6ec2": "Limite atingido",
++  "073488a157d91aab": "{model} atingiu seu limite de uso.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2393,7 +2743,7 @@ index 3c99658435..bd165b28f1 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index e99e60745b..7ebc7cba9c 100644
+index e99e60745b..1d28e23d33 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -13098,6 +13098,11 @@
@@ -2408,11 +2758,15 @@ index e99e60745b..7ebc7cba9c 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13105,13 +13110,25 @@
+@@ -13105,13 +13110,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} не сообщает T3 Code об оставшемся объёме использования.",
++  "f68876d15b94b00d": "Не сообщается",
++  "4d9f05fa09cf6ec2": "Лимит исчерпан",
++  "073488a157d91aab": "{model}: достигнут лимит использования.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2435,7 +2789,7 @@ index e99e60745b..7ebc7cba9c 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 3a991a9c13..707bfcf807 100644
+index 3a991a9c13..c614ecef36 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -13106,6 +13106,11 @@
@@ -2450,11 +2804,15 @@ index 3a991a9c13..707bfcf807 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13113,13 +13118,25 @@
+@@ -13113,13 +13118,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} rapporterar inte återstående användning till T3 Code.",
++  "f68876d15b94b00d": "Rapporteras inte",
++  "4d9f05fa09cf6ec2": "Gränsen nådd",
++  "073488a157d91aab": "{model} har nått sin användningsgräns.",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",
@@ -2477,7 +2835,7 @@ index 3a991a9c13..707bfcf807 100644
    "56fe29f602e5d96a": "Reset metrics to default",
    "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 27c54863c0..30430d30dd 100644
+index 27c54863c0..5231e490b2 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -13113,6 +13113,11 @@
@@ -2492,11 +2850,15 @@ index 27c54863c0..30430d30dd 100644
    "9805cacd8e73fe3b": "Turn performance",
    "297c6c47208d0f94": "Current turn",
    "1b8eb8550d8a5c43": "Last turn",
-@@ -13120,13 +13125,25 @@
+@@ -13120,13 +13125,29 @@
    "eb43ad36fc72f3e2": "Under the composer",
    "c802444f065ef6a9": "In thread details",
    "33ce66f9b23fe715": "Where stats show",
 +  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} 不会向 T3 Code 报告剩余用量。",
++  "f68876d15b94b00d": "未报告",
++  "4d9f05fa09cf6ec2": "已达上限",
++  "073488a157d91aab": "{model} 已达到用量上限。",
 +  "e6257b92069eb371": "Show limits as",
    "f2d09db544ce6b03": "Stats for nerds metrics",
 +  "141f235c64ef4b39": "All providers",

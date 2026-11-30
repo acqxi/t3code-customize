@@ -852,10 +852,10 @@ index 0000000000..5a33a68a50
 +  return backendId !== null && status?.instanceId === backendId;
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 47a934c841..dedcdaf2f2 100644
+index 5ba50bf264..61fcfafc4a 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13136,6 +13136,15 @@
+@@ -13140,6 +13140,15 @@
    "4247054d89acc43b": "Restart",
    "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
    "5155d8a1517ce2a6": "Hard restart",
@@ -872,10 +872,10 @@ index 47a934c841..dedcdaf2f2 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 2a4ccc655a..8eecdd7805 100644
+index cb53ab2164..269f7e3f23 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -13145,6 +13145,15 @@
+@@ -13149,6 +13149,15 @@
    "4247054d89acc43b": "Restart",
    "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
    "5155d8a1517ce2a6": "Hard restart",
@@ -892,109 +892,9 @@ index 2a4ccc655a..8eecdd7805 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index b30a386d3e..dcd362439f 100644
+index 8a19cd7308..71248cdc1c 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -13131,6 +13131,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
-diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 95b4072b9b..d3e27c5e8a 100644
---- a/apps/web/src/i18n/translations/fr.json
-+++ b/apps/web/src/i18n/translations/fr.json
-@@ -13136,6 +13136,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
-diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 5ca27cf309..60dee99358 100644
---- a/apps/web/src/i18n/translations/ja.json
-+++ b/apps/web/src/i18n/translations/ja.json
-@@ -13072,6 +13072,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
-diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 8d5d431c4e..37d0ff3e0c 100644
---- a/apps/web/src/i18n/translations/ko.json
-+++ b/apps/web/src/i18n/translations/ko.json
-@@ -13069,6 +13069,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
-diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 1d30b84fb7..8524eaedfa 100644
---- a/apps/web/src/i18n/translations/pt-BR.json
-+++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -13136,6 +13136,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
-diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 0726a83efb..e725e6aabc 100644
---- a/apps/web/src/i18n/translations/ru.json
-+++ b/apps/web/src/i18n/translations/ru.json
 @@ -13135,6 +13135,15 @@
    "4247054d89acc43b": "Restart",
    "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
@@ -1011,11 +911,111 @@ index 0726a83efb..e725e6aabc 100644
    "ca907740e0ed3853": "Reload window",
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index f1119a0149..937356c02e 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -13140,6 +13140,15 @@
+   "4247054d89acc43b": "Restart",
+   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
+   "5155d8a1517ce2a6": "Hard restart",
++  "df9e1c9b0a417643": "Running",
++  "e0008f279478b943": "runtime {runtime}",
++  "b5435aa5b470bafd": "WSL backend couldn't start",
++  "37f67c932a71d65b": "Checking the WSL runtime",
++  "162f05d14b4f2430": "Installing runtime",
++  "9cac8a8e72ee1257": "Starting server",
++  "d9e6d3b990911174": "Waiting for server to be ready",
++  "ec73af48187fd315": "Retry",
++  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
+   "ca907740e0ed3853": "Reload window",
+   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
+   "d25c50db08889926": "Restart T3 Code",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 2b31112aac..2270384731 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -13076,6 +13076,15 @@
+   "4247054d89acc43b": "Restart",
+   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
+   "5155d8a1517ce2a6": "Hard restart",
++  "df9e1c9b0a417643": "Running",
++  "e0008f279478b943": "runtime {runtime}",
++  "b5435aa5b470bafd": "WSL backend couldn't start",
++  "37f67c932a71d65b": "Checking the WSL runtime",
++  "162f05d14b4f2430": "Installing runtime",
++  "9cac8a8e72ee1257": "Starting server",
++  "d9e6d3b990911174": "Waiting for server to be ready",
++  "ec73af48187fd315": "Retry",
++  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
+   "ca907740e0ed3853": "Reload window",
+   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
+   "d25c50db08889926": "Restart T3 Code",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index a80218948d..82f96e7650 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -13073,6 +13073,15 @@
+   "4247054d89acc43b": "Restart",
+   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
+   "5155d8a1517ce2a6": "Hard restart",
++  "df9e1c9b0a417643": "Running",
++  "e0008f279478b943": "runtime {runtime}",
++  "b5435aa5b470bafd": "WSL backend couldn't start",
++  "37f67c932a71d65b": "Checking the WSL runtime",
++  "162f05d14b4f2430": "Installing runtime",
++  "9cac8a8e72ee1257": "Starting server",
++  "d9e6d3b990911174": "Waiting for server to be ready",
++  "ec73af48187fd315": "Retry",
++  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
+   "ca907740e0ed3853": "Reload window",
+   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
+   "d25c50db08889926": "Restart T3 Code",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 44ecc68f1a..7dac46b11a 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -13140,6 +13140,15 @@
+   "4247054d89acc43b": "Restart",
+   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
+   "5155d8a1517ce2a6": "Hard restart",
++  "df9e1c9b0a417643": "Running",
++  "e0008f279478b943": "runtime {runtime}",
++  "b5435aa5b470bafd": "WSL backend couldn't start",
++  "37f67c932a71d65b": "Checking the WSL runtime",
++  "162f05d14b4f2430": "Installing runtime",
++  "9cac8a8e72ee1257": "Starting server",
++  "d9e6d3b990911174": "Waiting for server to be ready",
++  "ec73af48187fd315": "Retry",
++  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
+   "ca907740e0ed3853": "Reload window",
+   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
+   "d25c50db08889926": "Restart T3 Code",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index aaa442ca81..ea0c9e2cc4 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -13139,6 +13139,15 @@
+   "4247054d89acc43b": "Restart",
+   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
+   "5155d8a1517ce2a6": "Hard restart",
++  "df9e1c9b0a417643": "Running",
++  "e0008f279478b943": "runtime {runtime}",
++  "b5435aa5b470bafd": "WSL backend couldn't start",
++  "37f67c932a71d65b": "Checking the WSL runtime",
++  "162f05d14b4f2430": "Installing runtime",
++  "9cac8a8e72ee1257": "Starting server",
++  "d9e6d3b990911174": "Waiting for server to be ready",
++  "ec73af48187fd315": "Retry",
++  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
+   "ca907740e0ed3853": "Reload window",
+   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
+   "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 93b91b914d..066be24b74 100644
+index 531d912ae1..91db99c01d 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -13143,6 +13143,15 @@
+@@ -13147,6 +13147,15 @@
    "4247054d89acc43b": "Restart",
    "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
    "5155d8a1517ce2a6": "Hard restart",
@@ -1032,10 +1032,10 @@ index 93b91b914d..066be24b74 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 3809277c7e..244811cd99 100644
+index 320f6ea534..f3fe8436ad 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -13150,6 +13150,15 @@
+@@ -13154,6 +13154,15 @@
    "4247054d89acc43b": "Restart",
    "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
    "5155d8a1517ce2a6": "Hard restart",

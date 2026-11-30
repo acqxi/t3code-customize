@@ -8,7 +8,7 @@ Unofficial. Not affiliated with T3 Tools. For T3 Code (Nightly, Beta or Release)
 
 ## What you get
 
-- **Usage meters** for your 5 hour and weekly limits, from the limits T3 already gets from your providers. Every provider that reports limits is shown with its icon and accent color, the current thread's first; or only the current one, if you prefer.
+- **Usage meters** for your 5 hour and weekly limits, from the limits T3 already gets from your providers. Every provider that reports limits is shown with its icon and accent color, the current thread's first; or only the current one, if you prefer. One the thread or its subagents used that reports no limits, such as Antigravity, says "Not reported", and counts down to the reset after it runs into a limit.
 - **Context** used in the thread. Hover it for the window size, the auto-compaction threshold and a Compact now button.
 - **Tokens per second** for the last response, with turn time and token details on hover.
 - **Cache rate** for the last turn.
