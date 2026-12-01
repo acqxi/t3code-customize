@@ -16,7 +16,8 @@
 - **訂閱切換**：同一個模型有多個已登入的訂閱可用時，若目前的訂閱照這個速度會在 5 小時或每週額度重置前用完，會出現像 **Opus 5.5 on Personal →** 的標籤，點一下就把對話串切到額度最充裕的那個訂閱上的同一個模型。每週額度將在一天內重置、卻還剩很多的訂閱也會提示。滑鼠移上去可以看到判斷依據。
 - **WSL 主機橋接**（使用 WSL 後端的 Windows Desktop）：WSL 中的代理可以透過 T3 原生的 Linked environments，把需要 Windows 的工作（瀏覽器、Computer Use、GUI 程式或 PowerShell）交給同一台電腦上的 Windows 後端。Desktop 經由 `wsl.exe` 的 stdio 轉送，Windows 後端不必開放網路存取。可在 Environments 地圖上的 **Host bridge** 連線，或在 **Settings > Connections > Local host bridge** 開啟。說明見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 - **核准卡顯示命令**：Antigravity 要求核准時，會顯示它要執行的命令，不再只有「Ran command」。代理沒有送出命令時，核准卡會直接說明。哪些動作需要核准不變。
-- **客製版控制項**：視窗標題與 **Settings > About** 會標示「(Customized)」；**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟；WSL 後端會顯示 runtime 安裝與啟動進行到哪一步；Windows 版在官方推出新版時會提醒你。
+- **客製版控制項**：視窗標題與 **Settings > About** 會標示「(Customized)」；**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟；WSL 後端會顯示 runtime 安裝與啟動進行到哪一步。
+- **保留官方更新**：T3 Code 與模型供應商的更新照原版一樣提示、一樣可以安裝。更新 T3 Code 會換掉官方 App，所以安裝前會先說明更新後會開啟什麼；Windows 搭配 WSL runtime 時，會先重新建置客製版再開啟。
 
 客製版沿用官方 App 的原生相依套件與 T3 Connect 公開設定。Windows 簽章變動與平台限制說明如下。
 
@@ -111,11 +112,23 @@ T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版
 - 在 **T3 Code 以外**的終端機執行工具；T3 Code 內建的終端機會跟著它一起關閉。
 - 建置不會影響執行中的 T3 Code，只有步驟寫到時才需要關閉它。
 
+模型供應商（Codex、Claude Code 等）的更新不會動到客製內容：T3 Code 提示時直接安裝即可，不必重新建置。
+
 ### 2. 照你的主機操作
 
 #### 後端在 WSL 執行的 Windows 桌面版
 
 **A. 更新 T3 Code 與 patch**
+
+在 T3 Code (Customized) 出現更新時：
+
+1. 在側欄的更新按鈕或 **Settings > About** 下載，再按 **Install**。確認視窗會說明更新後會重新建置客製版。
+2. T3 Code 會關閉，執行官方安裝程式，再開一個主控台視窗重新建置（需要幾分鐘）。不要關掉那個視窗，關掉就會開啟原版。
+3. 完成後會自動開啟新版的 T3 Code (Customized)。重新建置失敗時會跳出說明並開啟原版，資料都還在；在 WSL 發行版執行 `t3code-customize` 可以看到原因。
+
+如果是在原版裡更新的，關閉它，再從「開始」功能表開啟 **T3 Code (Customized)**，它會詢問是否現在重新建置。
+
+手動更新（例如目前的客製版還不會提供更新）：
 
 1. 關閉所有 T3 Code 視窗，原版與客製版都要關。
 2. 在 Windows 安裝官方新版：從 [T3 Code releases](https://github.com/pingdotgg/t3code/releases) 下載 `T3-Code-<版本>-x64.exe` 並執行。安裝完如果自動開啟原版，請再關掉。
@@ -139,8 +152,8 @@ T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版
 
 **A. 更新 T3 Code 與 patch**
 
-1. 關閉所有 T3 Code 視窗，原版與客製版都要關。
-2. 從 [T3 Code releases](https://github.com/pingdotgg/t3code/releases) 下載 `T3-Code-<版本>-x64.exe` 並執行。安裝完如果自動開啟原版，請再關掉。
+1. 在客製版或原版讓 T3 Code 自己更新。更新後開啟的是原版。
+2. 關閉所有 T3 Code 視窗。
 3. 開啟 PowerShell，執行 `t3code-customize`，等到出現 `Done in … min: T3 Code <版本> …`。
 4. 執行 `t3code-customize status`，確認版本與 `customized build`。
 5. 從「開始」功能表開啟 **T3 Code (Customized)**。
@@ -206,7 +219,7 @@ T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版
   git switch wsl-runtime
   ```
 
-- **沒有出現更新提醒**：0.1.13 以後的 Windows 客製版會檢查官方的更新來源，但不會下載或安裝；有新版時會顯示在側欄、**Settings > About** 與更新按鈕。0.1.12 那組不會檢查，請自行留意新版本。
+- **沒有更新可裝，或顯示自動更新已停用**：這份建置或啟動器比這項修改舊。執行一次 `t3code-customize`，再重新啟動 T3 Code (Customized)。凍結的 0.1.12 那組第一次不會提供更新，請手動安裝官方版（見你的主機那一節的手動步驟）。
 
 ## nightly 更新讓 patch 失效時
 
@@ -251,12 +264,13 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0008 | 輸入框與 Thread details 顯示所有模型供應商的用量額度，可選顯示剩餘或已用 | web |
 | 0009 | 效能明細格的最後一輪、整個對話串與各模型檢視 | web |
 | 0010 | Usage 儀表板模型明細的效能欄位 | 伺服器、web |
-| 0011 | 「(Customized)」標題標記與只檢查不下載的更新提醒 | 桌面版、web |
+| 0011 | 「(Customized)」標題標記 | 桌面版、web |
 | 0012 | **Settings > About** 的 Restart 區塊 | 桌面版、web |
 | 0013 | Connections 與 Environments 地圖上的 WSL runtime 狀態 | 桌面版、web |
 | 0014 | WSL 主機橋接：輔助程式、原生連結路徑與 Desktop 監管程式 | 伺服器、桌面版、shared |
 | 0015 | Connections 與 Environments 地圖上的 WSL 主機橋接控制項 | web |
 | 0016 | 核准卡顯示代理要執行的命令；upstream 修好 [#39824](https://github.com/pingdotgg/t3code/issues/39824) 後即可移除 | provider-acp、Antigravity adapter、web |
+| 0017 | 在客製版安裝官方更新：說明更新後會開啟什麼；Windows 搭配 WSL 時先重新建置再開啟 | 桌面版、web |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 

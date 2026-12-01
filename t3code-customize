@@ -1067,7 +1067,7 @@ def install_windows_launcher(state):
     app = installed_app()
     build = Path(state['build']) if state.get('build') else None
     exe = InstalledApp.inspect(build, 'win32').executable if build and build.exists() else None
-    wsl.write_launcher(DATA, app.executable, exe, stock_files(app))
+    wsl.write_launcher(DATA, app.executable, exe, stock_files(app), wsl.rebuild_command(REPO / NAME))
     wsl.write_shortcut(DESKTOP, DATA, exe or app.executable)
 
 
@@ -1097,6 +1097,9 @@ def cmd_build(args):
 
 def build(args):
     started = time.time()
+    if args.after_update:
+        say('T3 Code was updated. Rebuilding the customization; T3 Code opens when it is done.')
+        say('Closing this window opens stock T3 Code instead.\n')
     if not shutil.which('git'):
         raise Stop('git is required. Install it and run again.')
     if not args.no_pull and not args.resume:
@@ -1179,7 +1182,7 @@ def build(args):
                 if older_than_patches(target):
                     raise Stop(stuck_message(problem, target))
                 say(str(problem))
-                agent = agent or choose_agent(args.fix)
+                agent = agent or (None if args.after_update else choose_agent(args.fix))
                 if not agent or attempts == 0:
                     raise NeedsFix(stuck_message(problem, target))
                 attempts -= 1
@@ -1235,7 +1238,7 @@ def build(args):
         say('Quit T3 Code fully (Cmd+Q), then open it as usual, from the Dock, Launchpad or Finder. '
             f'Run {NAME} again after every T3 Code update.')
         say('First time? Turn on Settings > Appearance > Stats for nerds.')
-    else:
+    elif not args.after_update:
         if WINDOWS_FROM_WSL:
             say(f'If {LAUNCHER_NAME} is running: Settings > About > Restart > Restart opens this build. Otherwise:')
         say(f'Quit T3 Code fully, then open "{LAUNCHER_NAME}" from your app launcher.')
@@ -1375,9 +1378,6 @@ def cmd_launch(args):
         # Run the extracted copy as if it were the AppImage, so T3's own updater still updates the real file.
         env['APPIMAGE'] = str(app.path)
         env['APPDIR'] = str(target.parent)
-    elif target != app.executable:
-        env['T3CODE_DISABLE_AUTO_UPDATE'] = 'true'
-        env['T3CODE_UPDATE_CHECK_ONLY'] = 'true'
     if SYSTEM == 'win32':
         # DETACHED_PROCESS only exists on Windows builds of Python.
         subprocess.Popen([str(target), *rest], env=env, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0x8))
@@ -1547,6 +1547,7 @@ def main():
         p.add_argument('--skip-checks', action='store_true', help='skip the patch tests and typechecks')
         p.add_argument('--force', action='store_true', help='rebuild even if nothing changed')
         p.add_argument('--no-pull', action='store_true', help='do not fetch newer patches first')
+        p.add_argument('--after-update', action='store_true', help=argparse.SUPPRESS)
         p.add_argument('--target', choices=('windows', 'linux'),
                        help='in WSL: build for the Windows T3 Code (and its WSL runtime) or a Linux AppImage (remembered)')
 

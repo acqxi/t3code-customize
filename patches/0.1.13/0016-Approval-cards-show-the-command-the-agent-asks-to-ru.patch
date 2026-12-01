@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Tue, 1 Dec 2026 17:52:58 +0800
-Subject: [PATCH 16/16] Approval cards show the command the agent asks to run
+Subject: [PATCH 16/17] Approval cards show the command the agent asks to run
 
 Antigravity sends the command of an approval as CommandLine, which the
 card did not read, so it said only "Ran command" (pingdotgg/t3code#39824,
@@ -308,7 +308,7 @@ index 07aa00747f..32c2e42b2b 100644
            <ApprovalText
              text={approval.detail || m(presentation.label)}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 84382b316f..83dc6fc1fe 100644
+index 5fa8200179..132f63974f 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -4448,6 +4448,7 @@
@@ -320,7 +320,7 @@ index 84382b316f..83dc6fc1fe 100644
    "5f71f03e4a9b734f": "Befehl",
    "882dff85e7998aa7": "Genehmigung der Dateiänderung",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index c7fbce12cc..51c901a4ec 100644
+index 174c0ec344..e51e53e716 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -4447,6 +4447,7 @@
@@ -332,7 +332,7 @@ index c7fbce12cc..51c901a4ec 100644
    "5f71f03e4a9b734f": "Command",
    "882dff85e7998aa7": "File change approval",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 3e55d9b628..0fa7e52378 100644
+index f7d50bb1b2..1e1f3bbc07 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -4445,6 +4445,7 @@
@@ -344,7 +344,7 @@ index 3e55d9b628..0fa7e52378 100644
    "5f71f03e4a9b734f": "Comando",
    "882dff85e7998aa7": "Aprobación de cambio de archivo",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index e9fc03619a..d163c6448b 100644
+index d68969fa88..2d24ca0ef4 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -4446,6 +4446,7 @@
@@ -356,7 +356,7 @@ index e9fc03619a..d163c6448b 100644
    "5f71f03e4a9b734f": "Commande",
    "882dff85e7998aa7": "Approbation de modification de fichier",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index d1783346d4..5733310b0e 100644
+index 9b604d4356..36a1642b6c 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -4435,6 +4435,7 @@
@@ -368,7 +368,7 @@ index d1783346d4..5733310b0e 100644
    "5f71f03e4a9b734f": "コマンド",
    "882dff85e7998aa7": "ファイル変更の承認",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index e79cf0c750..18cadb169e 100644
+index aa60fc731e..4d83b03e5c 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -4432,6 +4432,7 @@
@@ -380,7 +380,7 @@ index e79cf0c750..18cadb169e 100644
    "5f71f03e4a9b734f": "명령",
    "882dff85e7998aa7": "파일 변경 승인",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 1ef28f379f..f5941ed64d 100644
+index e0461abfa7..bafc97169a 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -4445,6 +4445,7 @@
@@ -392,7 +392,7 @@ index 1ef28f379f..f5941ed64d 100644
    "5f71f03e4a9b734f": "Comando",
    "882dff85e7998aa7": "Aprovação de alteração de arquivo",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index b0e0ff055f..305df84104 100644
+index 4d0489f1aa..1ce4b4f667 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -4445,6 +4445,7 @@
@@ -404,7 +404,7 @@ index b0e0ff055f..305df84104 100644
    "5f71f03e4a9b734f": "Команда",
    "882dff85e7998aa7": "Подтверждение изменения файла",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 01a6ad5bc9..7272a3658c 100644
+index 01c28c8425..4e48fe16ef 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -4446,6 +4446,7 @@
@@ -416,7 +416,7 @@ index 01a6ad5bc9..7272a3658c 100644
    "5f71f03e4a9b734f": "Kommando",
    "882dff85e7998aa7": "Godkännande av filändring",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 61effb8d15..c60ba3d7ee 100644
+index c83ac1cec9..796786a0fe 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -4451,6 +4451,7 @@

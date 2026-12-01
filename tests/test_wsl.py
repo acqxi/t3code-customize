@@ -148,11 +148,30 @@ class PowerShellTests(unittest.TestCase):
 
     def test_launcher_script_falls_back_and_guards_running_instances(self):
         script = wsl.LAUNCH_PS1
-        for expected in ("'disabled'", 'T3 Code was updated', 'is already running', 'T3CODE_DISABLE_AUTO_UPDATE',
-                         "$env:T3CODE_UPDATE_CHECK_ONLY = 'true'",
+        for expected in ("'disabled'", 'T3 Code was updated', 'is already running', "-ieq '-AfterUpdate'",
+                         'T3CODE_UPDATE_CHECK_ONLY', "$env:T3CODE_CUSTOMIZE_REBUILD = 'true'",
                          'ELECTRON_RUN_AS_NODE', 'LastWriteTimeUtc.Ticks', "-ieq '-WaitPid'",
                          "$env:T3CODE_CUSTOMIZE_RELAUNCH = Join-Path $here 'launch.ps1'"):
             self.assertIn(expected, script)
+
+    def test_launcher_script_leaves_official_updates_on(self):
+        self.assertNotIn("T3CODE_DISABLE_AUTO_UPDATE = 'true'", wsl.LAUNCH_PS1)
+        self.assertNotIn("T3CODE_UPDATE_CHECK_ONLY = 'true'", wsl.LAUNCH_PS1)
+
+    def test_rebuild_command_runs_this_tool_in_this_distro(self):
+        with patch.dict(wsl.os.environ, {'WSL_DISTRO_NAME': 'Ubuntu'}):
+            command = wsl.rebuild_command('/home/me/t3code-customize')
+        self.assertEqual(command['exe'], 'wsl.exe')
+        self.assertEqual(command['args'][:2], ['-d', 'Ubuntu'])
+        self.assertEqual(command['args'][-3:], ['/home/me/t3code-customize', 'build', '--after-update'])
+
+    def test_rebuild_command_finds_the_distro_without_the_variable(self):
+        with patch.dict(wsl.os.environ):
+            wsl.os.environ.pop('WSL_DISTRO_NAME', None)
+            with patch.object(wsl, 'to_windows_path', return_value='\\\\wsl.localhost\\My Distro\\'):
+                self.assertEqual(wsl.rebuild_command('/t')['args'][1], 'My Distro')
+            with patch.object(wsl, 'to_windows_path', side_effect=wsl.WslError('no')):
+                self.assertIsNone(wsl.rebuild_command('/t'))
 
     def test_robocopy_failure_codes(self):
         class Result:

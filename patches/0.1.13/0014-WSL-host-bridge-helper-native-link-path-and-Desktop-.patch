@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 04:17:40 +0800
-Subject: [PATCH 14/16] WSL host bridge: helper, native link path and Desktop
+Subject: [PATCH 14/17] WSL host bridge: helper, native link path and Desktop
  supervisor
 
 WSL agents can hand work that needs Windows to the Windows backend on the
@@ -2170,10 +2170,10 @@ index b07eeb04f5..c23105a99d 100644
    mcpHostedApproval: Schema.optionalKey(Schema.Boolean),
    /** Server answers server.prepareTriage. */
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index a0fce5ea26..c575afa13f 100644
+index 03a0541d4d..fb31b76815 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -617,6 +617,61 @@ export const DesktopWslRuntimeStatusSchema = Schema.Struct({
+@@ -614,6 +614,61 @@ export const DesktopWslRuntimeStatusSchema = Schema.Struct({
  });
  export type DesktopWslRuntimeStatus = typeof DesktopWslRuntimeStatusSchema.Type;
  
@@ -2235,7 +2235,7 @@ index a0fce5ea26..c575afa13f 100644
  export type DesktopPreviewNavStatus =
    | { kind: "Idle" }
    | { kind: "Loading"; url: string; title: string }
-@@ -1228,6 +1283,10 @@ export interface DesktopBridge {
+@@ -1225,6 +1280,10 @@ export interface DesktopBridge {
    setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
    setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;
    getWslRuntimeStatus?: () => Promise<DesktopWslRuntimeStatus>;

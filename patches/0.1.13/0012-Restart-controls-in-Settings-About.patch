@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 01:27:43 +0800
-Subject: [PATCH 12/16] Restart controls in Settings > About
+Subject: [PATCH 12/17] Restart controls in Settings > About
 
 Settings > About gets a Restart group:
 - Reload window reloads only the renderer; backends and turns go on.
@@ -603,7 +603,7 @@ index 0000000000..431802c649
 +  );
 +}
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index b98b21f590..ff90b5adab 100644
+index a7c7ca2822..cbe78f96a5 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -38,6 +38,7 @@ import * as Equal from "effect/Equal";
@@ -614,7 +614,7 @@ index b98b21f590..ff90b5adab 100644
  import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
  import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
  import {
-@@ -2606,6 +2607,8 @@ export function AboutSettingsPanel() {
+@@ -2604,6 +2605,8 @@ export function AboutSettingsPanel() {
          )}
        </SettingsSection>
  
@@ -655,7 +655,7 @@ index b3232e3f13..0a7cf8f930 100644
      id: "app-version",
      title: msg("Version"),
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 166c505ce2..5ba50bf264 100644
+index 76d62ec9bc..36091fcea3 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -13131,6 +13131,21 @@
@@ -677,11 +677,11 @@ index 166c505ce2..5ba50bf264 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index aa4c80ec2a..cb53ab2164 100644
+index bf5a747fe5..3d5f63ce0d 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -13140,6 +13140,21 @@
@@ -703,11 +703,11 @@ index aa4c80ec2a..cb53ab2164 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index c838312502..8a19cd7308 100644
+index 325070a668..8f1e0b5646 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -13126,6 +13126,21 @@
@@ -729,11 +729,11 @@ index c838312502..8a19cd7308 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index bf372492aa..f1119a0149 100644
+index ec26dac59f..0a0b7cb1eb 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -13131,6 +13131,21 @@
@@ -755,11 +755,11 @@ index bf372492aa..f1119a0149 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 28a326ddf6..2b31112aac 100644
+index ad5b8ce51f..ac7d245e26 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -13067,6 +13067,21 @@
@@ -781,11 +781,11 @@ index 28a326ddf6..2b31112aac 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index d06743efea..a80218948d 100644
+index 72c05db130..6a45c22531 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -13064,6 +13064,21 @@
@@ -807,11 +807,11 @@ index d06743efea..a80218948d 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index e1682731ae..44ecc68f1a 100644
+index b483f85bba..1a07c2c3a6 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -13131,6 +13131,21 @@
@@ -833,11 +833,11 @@ index e1682731ae..44ecc68f1a 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 390520d0b4..aaa442ca81 100644
+index 29fcaf10fa..98fa3a7ca8 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -13130,6 +13130,21 @@
@@ -859,11 +859,11 @@ index 390520d0b4..aaa442ca81 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index f891112e2d..531d912ae1 100644
+index 23f2e47aa7..76adcae6f4 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -13138,6 +13138,21 @@
@@ -885,11 +885,11 @@ index f891112e2d..531d912ae1 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index adfe0dd260..320f6ea534 100644
+index c38925a59a..96b95e4081 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -13145,6 +13145,21 @@
@@ -911,14 +911,14 @@ index adfe0dd260..320f6ea534 100644
 +  "910ce10806c8ea00": "restart relaunch quit reopen backend server wsl",
 +  "c3e2bb1210758027": "Hard restart",
 +  "bebaff4f9bd72594": "force restart kill hung stuck frozen backend server wsl process",
-   "b2bbc68b3b65b0e9": "T3 Code {version} is available. Quit this app, update the official T3 Code, then run t3code-customize.",
    "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
    "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
+   "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index f47b9a49e8..460a287d1b 100644
+index adbb28bbf1..b5536f481b 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -1143,6 +1143,8 @@ export interface DesktopBridge {
+@@ -1140,6 +1140,8 @@ export interface DesktopBridge {
    getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
    getLocalEnvironmentEnabled: () => boolean;
    setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;

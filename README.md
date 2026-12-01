@@ -16,7 +16,8 @@ Unofficial. Not affiliated with T3 Tools. For T3 Code (Nightly, Beta or Release)
 - **Subscription switch** when you have more than one signed-in subscription that offers your model. If the current one is on pace to run out before its 5 hour or weekly window resets, a chip like **Opus 5.5 on Personal →** switches the thread to the same model on the one with the most room. It also points out a subscription whose weekly allowance resets within a day mostly unused. Hover it for the reasoning.
 - **WSL host bridge** (Windows Desktop with a WSL backend): agents in WSL hand work that needs Windows, such as a browser, Computer Use, GUI apps or PowerShell, to the Windows backend on the same computer through T3's own Linked environments. The Desktop carries it over `wsl.exe` stdio, so the Windows backend needs no network access. Turn it on from the **Host bridge** link on the Environments map, or in **Settings > Connections > Local host bridge**. See [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).
 - **Commands on approval cards**: an Antigravity approval shows the command it asks to run instead of only "Ran command". If an agent sends no command, the card says so. What needs approval does not change.
-- **Customized build controls**: window titles and **Settings > About** say "(Customized)"; **Settings > About > Restart** reloads the window, restarts T3 Code or hard-restarts it when a backend hangs; the WSL backend shows each step while its runtime installs and starts; and Windows copies tell you when a new official release is out.
+- **Customized build controls**: window titles and **Settings > About** say "(Customized)"; **Settings > About > Restart** reloads the window, restarts T3 Code or hard-restarts it when a backend hangs; the WSL backend shows each step while its runtime installs and starts.
+- **Official updates stay on**: T3 Code and provider updates are offered and installed as in stock T3 Code. A T3 Code update replaces the official app, so the app tells you first what opens afterwards; on Windows with a WSL runtime it rebuilds the customization and then opens it.
 
 The official app's native dependencies and public T3 Connect configuration are
 reused. Windows signature changes and platform restrictions are described below.
@@ -166,11 +167,29 @@ Before either case:
 - Run the tool in a terminal **outside T3 Code**; T3 Code's own terminal closes with it.
 - Building does not touch a running T3 Code. You only have to quit it where the steps say so.
 
+Provider updates (Codex, Claude Code and others) do not touch the customization: install
+them in T3 Code whenever it offers them, with nothing to rebuild.
+
 ### 2. Follow the steps for your host
 
 #### Windows Desktop with a WSL runtime
 
 **A. T3 Code and patches**
+
+In T3 Code (Customized), when it offers the update:
+
+1. Download it and press **Install**, in the sidebar's update button or **Settings > About**.
+   The dialog says that the customization is rebuilt afterwards.
+2. T3 Code closes, the official installer runs and a console window rebuilds the
+   customization (a few minutes). Leave that window open; closing it opens stock T3 Code.
+3. T3 Code (Customized) opens by itself on the new version. If the rebuild fails, a notice
+   says so and stock T3 Code opens with your data; run `t3code-customize` in the WSL distro
+   to see why.
+
+If you updated stock T3 Code instead, close it and open **T3 Code (Customized)** from the
+Start menu: it asks whether to rebuild now.
+
+By hand, for example from a customized build that does not offer updates yet:
 
 1. Close every T3 Code window, stock and customized.
 2. In Windows, install the official release: download `T3-Code-<version>-x64.exe` from the
@@ -205,10 +224,9 @@ If `t3code-customize` is not on PATH, use
 
 **A. T3 Code and patches**
 
-1. Close every T3 Code window, stock and customized.
-2. Download `T3-Code-<version>-x64.exe` from the
-   [T3 Code releases](https://github.com/pingdotgg/t3code/releases) and run it. If it
-   opens stock T3 Code afterwards, close it again.
+1. Let T3 Code update itself, in the customized or the stock app. Stock T3 Code opens
+   afterwards.
+2. Close every T3 Code window.
 3. Open PowerShell, run `t3code-customize` and wait for `Done in … min: T3 Code <version> …`.
 4. Run `t3code-customize status` and check the version and `customized build`.
 5. Open **T3 Code (Customized)** from the Start menu.
@@ -285,10 +303,10 @@ server measures are missing for its threads.
   git switch wsl-runtime
   ```
 
-- **No update notice:** Windows customized copies of 0.1.13 and later check the official
-  feed, never download or install, and show a new release in the sidebar, in
-  **Settings > About** and on the update button. The 0.1.12 set does not check, so look
-  for new releases yourself.
+- **No update offered, or "Automatic updates are disabled":** the build or its launcher is
+  older than this change. Run `t3code-customize` once and restart T3 Code (Customized). The
+  frozen 0.1.12 set does not offer updates the first time: install the official release by
+  hand (manual steps under your host).
 
 ## When a nightly breaks the patches
 
@@ -338,12 +356,13 @@ build on earlier ones. Frozen sets in tags keep their own numbering.
 | 0008 | Usage limits of every provider in the composer and Thread details, shown as left or used | web |
 | 0009 | Last turn, whole thread and per-model views of the performance grid | web |
 | 0010 | Performance columns in the Usage dashboard's model breakdown | server, web |
-| 0011 | "(Customized)" title marker and the check-only update notice | desktop, web |
+| 0011 | "(Customized)" title marker | desktop, web |
 | 0012 | Restart group in **Settings > About** | desktop, web |
 | 0013 | WSL runtime status in Connections and on the Environments map | desktop, web |
 | 0014 | WSL host bridge: helper, native link path and Desktop supervisor | server, desktop, shared |
 | 0015 | WSL host bridge controls in Connections and on the Environments map | web |
 | 0016 | Approval cards show the command the agent asks to run; remove it once upstream fixes [#39824](https://github.com/pingdotgg/t3code/issues/39824) | provider-acp, Antigravity adapter, web |
+| 0017 | Official updates from the customized build: what opens afterwards, and the handoff that rebuilds first on Windows with WSL | desktop, web |
 
 Metric definitions are in [docs/performance-metrics.md](docs/performance-metrics.md), the
 host bridge design in [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).

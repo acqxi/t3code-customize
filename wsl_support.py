@@ -14,8 +14,10 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import shutil
 import subprocess
+import sys
 import tarfile
 
 
@@ -201,44 +203,118 @@ def windows_fingerprint(paths):
 
 
 LAUNCH_PS1 = r'''# Written by t3code-customize. Opens the customized T3 Code while it matches the
-# installed T3 Code, otherwise the installed (stock) one. Never changes either app.
+# installed T3 Code, otherwise the installed (stock) one. After an official update
+# it can rebuild the customization first. Never changes the installed app.
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pass = @($args)
-# The app's Restart button starts this script and quits; wait for it so the
-# running-instance check below does not see it.
-if ($pass.Count -ge 2 -and $pass[0] -ieq '-WaitPid') {
-  $waitId = [int]$pass[1]
-  $pass = @($pass | Select-Object -Skip 2)
-  $deadline = (Get-Date).AddSeconds(60)
-  while ((Get-Process -Id $waitId -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
-  Start-Sleep -Milliseconds 500
-}
+$afterUpdate = $false
+$marker = Join-Path $here 'after-update'
 function Notify($text) {
   try { (New-Object -ComObject WScript.Shell).Popup($text, 12, 'T3 Code (Customized)', 64) | Out-Null } catch {}
 }
-$state = Get-Content -Raw -LiteralPath (Join-Path $here 'launch.json') | ConvertFrom-Json
-$target = $state.stockExe
-$notice = $null
-$matches = $true
-foreach ($f in $state.stockFiles) {
-  $i = Get-Item -LiteralPath $f.path -ErrorAction SilentlyContinue
-  if (-not $i -or $i.Length -ne $f.size -or $i.LastWriteTimeUtc.Ticks -ne $f.ticks) { $matches = $false }
+# The app's Restart button and its updater start this script and quit; wait for the app
+# so the running-instance check below does not see it.
+if ($pass.Count -ge 2 -and $pass[0] -ieq '-WaitPid') {
+  $waitId = [int]$pass[1]
+  $pass = @($pass | Select-Object -Skip 2)
+  $installer = $null
+  if ($pass.Count -ge 2 -and $pass[0] -ieq '-AfterUpdate') {
+    $afterUpdate = $true
+    $installer = $pass[1]
+    $pass = @($pass | Select-Object -Skip 2)
+  }
+  $deadline = (Get-Date).AddSeconds($(if ($afterUpdate) { 300 } else { 60 }))
+  while ((Get-Process -Id $waitId -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+    # The app removes the marker when the install fails.
+    if ($afterUpdate -and -not (Test-Path -LiteralPath $marker)) { exit 0 }
+    Start-Sleep -Milliseconds 250
+  }
+  Start-Sleep -Milliseconds 500
+  if ($afterUpdate) {
+    if (-not (Test-Path -LiteralPath $marker)) { exit 0 }
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    if (Get-Process -Id $waitId -ErrorAction SilentlyContinue) { exit 0 }
+    # The official installer runs silently; elevate.exe stays while Windows asks for permission.
+    $names = @([IO.Path]::GetFileNameWithoutExtension($installer), 'elevate')
+    $deadline = (Get-Date).AddMinutes(15)
+    $quiet = 0
+    while ($quiet -lt 6 -and (Get-Date) -lt $deadline) {
+      Start-Sleep -Milliseconds 500
+      if (@(Get-Process -Name $names -ErrorAction SilentlyContinue).Count -gt 0) { $quiet = 0 } else { $quiet++ }
+    }
+  }
 }
-if (Test-Path -LiteralPath (Join-Path $here 'disabled')) {
-} elseif (-not $state.buildExe -or -not (Test-Path -LiteralPath $state.buildExe)) {
-  $notice = 'No customized build was found. Opening stock T3 Code.'
-} elseif (-not $matches) {
-  $notice = 'T3 Code was updated. Run t3code-customize in WSL to rebuild. Opening stock T3 Code.'
-} else {
-  $target = $state.buildExe
+function Resolve-Target {
+  $state = Get-Content -Raw -LiteralPath (Join-Path $here 'launch.json') | ConvertFrom-Json
+  $matches = $true
+  foreach ($f in $state.stockFiles) {
+    $i = Get-Item -LiteralPath $f.path -ErrorAction SilentlyContinue
+    if (-not $i -or $i.Length -ne $f.size -or $i.LastWriteTimeUtc.Ticks -ne $f.ticks) { $matches = $false }
+  }
+  $result = @{ state = $state; target = $state.stockExe; notice = $null; updated = $false }
+  if (Test-Path -LiteralPath (Join-Path $here 'disabled')) {
+  } elseif (-not $state.buildExe -or -not (Test-Path -LiteralPath $state.buildExe)) {
+    $result.notice = 'No customized build was found. Opening stock T3 Code.'
+  } elseif (-not $matches) {
+    $result.updated = $true
+    $result.notice = 'T3 Code was updated. Run t3code-customize in WSL to rebuild. Opening stock T3 Code.'
+  } else {
+    $result.target = $state.buildExe
+  }
+  return $result
 }
-foreach ($name in 'ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ASAR', 'NODE_OPTIONS') {
+function Get-Running($state) {
+  @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    try { $_.Path -and (($_.Path -ieq $state.stockExe) -or ($_.Path -ieq $state.buildExe)) } catch { $false }
+  })
+}
+$launch = Resolve-Target
+$rebuild = $launch.state.rebuild
+if ($launch.updated -and $rebuild -and @(Get-Running $launch.state).Count -eq 0) {
+  $mutex = New-Object Threading.Mutex($false, 'Local\t3code-customize-rebuild')
+  $mine = $false
+  try { $mine = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mine = $true }
+  if (-not $mine) {
+    Notify 'The customization is being rebuilt in another window. T3 Code opens when it is done.'
+    exit 0
+  }
+  $go = $afterUpdate
+  if (-not $go) {
+    # 4 = Yes/No, 32 = question; 6 = Yes. No answer opens stock.
+    $text = 'T3 Code was updated, so the customization has to be rebuilt. This takes a few minutes.' + "`n`n" + 'Yes: rebuild now, then open T3 Code (Customized).' + "`n" + 'No: open stock T3 Code.'
+    try { $go = (New-Object -ComObject WScript.Shell).Popup($text, 120, 'T3 Code (Customized)', 36) -eq 6 } catch { $go = $false }
+    if (-not $go) { $launch.notice = $null }
+  }
+  if ($go) {
+    # wsl.exe does not recognize its options in quotes.
+    $quoted = @($rebuild.args | ForEach-Object { if ($_ -match '^[A-Za-z0-9_./:-]+$') { $_ } else { '"' + $_ + '"' } })
+    $code = 1
+    try {
+      # Not -Wait: that also waits for WSL's background processes.
+      $process = Start-Process -FilePath $rebuild.exe -ArgumentList $quoted -WindowStyle Normal -PassThru
+      $null = $process.Handle
+      $process.WaitForExit()
+      $code = $process.ExitCode
+    } catch {}
+    $launch = Resolve-Target
+    if ($launch.target -eq $launch.state.stockExe -and $launch.notice) {
+      $launch.notice = 'T3 Code was updated, but the customization was not rebuilt (exit ' + $code + '). Opening stock T3 Code. Run t3code-customize in WSL to see why and try again.'
+    }
+  }
+  $mutex.ReleaseMutex()
+}
+$state = $launch.state
+$target = $launch.target
+$notice = $launch.notice
+foreach ($name in 'ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ASAR', 'NODE_OPTIONS', 'T3CODE_UPDATE_CHECK_ONLY', 'T3CODE_CUSTOMIZE_RELAUNCH', 'T3CODE_CUSTOMIZE_REBUILD') {
   Remove-Item -LiteralPath ("Env:" + $name) -ErrorAction SilentlyContinue
 }
-$running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-  try { $_.Path -and (($_.Path -ieq $state.stockExe) -or ($_.Path -ieq $state.buildExe)) } catch { $false }
-})
+# Older launchers turned updates off, and a restart passes that on. Keep only a setting of the user's own.
+$own = [Environment]::GetEnvironmentVariable('T3CODE_DISABLE_AUTO_UPDATE', 'User')
+if (-not $own) { $own = [Environment]::GetEnvironmentVariable('T3CODE_DISABLE_AUTO_UPDATE', 'Machine') }
+[Environment]::SetEnvironmentVariable('T3CODE_DISABLE_AUTO_UPDATE', $own, 'Process')
+$running = @(Get-Running $state)
 if ($running.Count -gt 0) {
   $other = @($running | Where-Object { $_.Path -ine $target })
   if ($other.Count -gt 0) {
@@ -248,21 +324,38 @@ if ($running.Count -gt 0) {
 }
 if ($notice) { Notify $notice }
 if ($target -ne $state.stockExe) {
-  $env:T3CODE_DISABLE_AUTO_UPDATE = 'true'
-  $env:T3CODE_UPDATE_CHECK_ONLY = 'true'
   $env:T3CODE_CUSTOMIZE_RELAUNCH = Join-Path $here 'launch.ps1'
+  if ($state.rebuild) { $env:T3CODE_CUSTOMIZE_REBUILD = 'true' }
 }
 if ($pass.Count -gt 0) { Start-Process -FilePath $target -ArgumentList $pass } else { Start-Process -FilePath $target }
 '''
 
 
-def write_launcher(data, stock_exe, build_exe, stock_files):
+def rebuild_command(tool):
+    """How Windows runs the tool in this distro after an update, or None when that is unknown."""
+    import pwd  # POSIX only; Windows imports this module too.
+    distro = os.environ.get('WSL_DISTRO_NAME')
+    if not distro:
+        try:
+            root = re.match(r'\\\\wsl(?:\.localhost|\$)\\([^\\]+)\\', to_windows_path('/'), re.I)
+        except (WslError, OSError):
+            root = None
+        distro = root and root.group(1)
+    values = [distro, sys.executable, str(tool)]
+    if not all(values) or any('"' in value for value in values):
+        return None
+    return {'exe': 'wsl.exe', 'args': ['-d', distro, '-u', pwd.getpwuid(os.getuid()).pw_name, '--cd', '/', '-e',
+                                       sys.executable, str(tool), 'build', '--after-update']}
+
+
+def write_launcher(data, stock_exe, build_exe, stock_files, rebuild=None):
     """launch.ps1 and launch.json in the Windows data folder."""
     data.mkdir(parents=True, exist_ok=True)
     (data / 'launch.ps1').write_text(LAUNCH_PS1.replace('\n', '\r\n'), encoding='utf-8-sig')
     state = {'stockExe': to_windows_path(stock_exe),
              'buildExe': to_windows_path(build_exe) if build_exe else None,
-             'stockFiles': windows_fingerprint(stock_files)}
+             'stockFiles': windows_fingerprint(stock_files),
+             **({'rebuild': rebuild} if rebuild else {})}
     (data / 'launch.json').write_text(json.dumps(state, indent=2), encoding='utf-8')
     return state
 

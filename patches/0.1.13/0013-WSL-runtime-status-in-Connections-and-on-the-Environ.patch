@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 01:27:43 +0800
-Subject: [PATCH 13/16] WSL runtime status in Connections and on the
+Subject: [PATCH 13/17] WSL runtime status in Connections and on the
  Environments map
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -852,7 +852,7 @@ index 0000000000..5a33a68a50
 +  return backendId !== null && status?.instanceId === backendId;
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 5ba50bf264..61fcfafc4a 100644
+index 36091fcea3..b907978bf8 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -13140,6 +13140,15 @@
@@ -872,7 +872,7 @@ index 5ba50bf264..61fcfafc4a 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index cb53ab2164..269f7e3f23 100644
+index 3d5f63ce0d..48562eab5c 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -13149,6 +13149,15 @@
@@ -892,7 +892,7 @@ index cb53ab2164..269f7e3f23 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 8a19cd7308..71248cdc1c 100644
+index 8f1e0b5646..bc50e816c1 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -13135,6 +13135,15 @@
@@ -912,7 +912,7 @@ index 8a19cd7308..71248cdc1c 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index f1119a0149..937356c02e 100644
+index 0a0b7cb1eb..0d306636a6 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -13140,6 +13140,15 @@
@@ -932,7 +932,7 @@ index f1119a0149..937356c02e 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 2b31112aac..2270384731 100644
+index ac7d245e26..aeb59c4228 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -13076,6 +13076,15 @@
@@ -952,7 +952,7 @@ index 2b31112aac..2270384731 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index a80218948d..82f96e7650 100644
+index 6a45c22531..8b3e347609 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -13073,6 +13073,15 @@
@@ -972,7 +972,7 @@ index a80218948d..82f96e7650 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 44ecc68f1a..7dac46b11a 100644
+index 1a07c2c3a6..3d71ae7037 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -13140,6 +13140,15 @@
@@ -992,7 +992,7 @@ index 44ecc68f1a..7dac46b11a 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index aaa442ca81..ea0c9e2cc4 100644
+index 98fa3a7ca8..30a5629f8e 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -13139,6 +13139,15 @@
@@ -1012,7 +1012,7 @@ index aaa442ca81..ea0c9e2cc4 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 531d912ae1..91db99c01d 100644
+index 76adcae6f4..34350e2e8c 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -13147,6 +13147,15 @@
@@ -1032,7 +1032,7 @@ index 531d912ae1..91db99c01d 100644
    "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
    "d25c50db08889926": "Restart T3 Code",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 320f6ea534..f3fe8436ad 100644
+index 96b95e4081..dbde1db3af 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -13154,6 +13154,15 @@
@@ -1125,10 +1125,10 @@ index 0000000000..6ee542c597
 +  poll();
 +}
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 460a287d1b..a0fce5ea26 100644
+index b5536f481b..03a0541d4d 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -588,6 +588,35 @@ export const DesktopWslStateSchema = Schema.Struct({
+@@ -585,6 +585,35 @@ export const DesktopWslStateSchema = Schema.Struct({
    preflightError: Schema.NullOr(Schema.String),
  });
  
@@ -1164,7 +1164,7 @@ index 460a287d1b..a0fce5ea26 100644
  export type DesktopPreviewNavStatus =
    | { kind: "Idle" }
    | { kind: "Loading"; url: string; title: string }
-@@ -1198,6 +1227,7 @@ export interface DesktopBridge {
+@@ -1195,6 +1224,7 @@ export interface DesktopBridge {
    setWslBackendEnabled: (enabled: boolean) => Promise<DesktopWslState>;
    setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
    setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;
