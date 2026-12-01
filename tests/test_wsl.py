@@ -409,7 +409,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len({tuple(names) for names in sets.values()}), 1, sets.keys())
 
     def test_patch_version_is_its_own_number(self):
-        self.assertRegex(customize.patch_version(), r'^\d+\.\d+\.\d+$')
+        self.assertRegex(customize.patch_version(), r'^\d+\.\d+\.\d+(-alpha\.\d+)?$')
 
     def test_a_new_patch_version_is_rebuilt(self):
         with patch.object(customize, 'patch_version', return_value='1.0.0'):

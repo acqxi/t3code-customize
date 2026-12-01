@@ -32,7 +32,8 @@ There are two versions, and they are independent:
   ones for the T3 Code you have.
 
 **Settings > About** shows both, for example `0.1.12 (Customized 1.0.0)`, and so does
-`t3code-customize status`. Patch releases are tagged `release-<patch version>`.
+`t3code-customize status`. Patch releases are tagged `release-<patch version>`;
+a version such as `1.0.1-alpha.1` is still being tried out.
 
 Each supported T3 Code version has its own set in `patches/<T3 Code version>/`; the tool
 reads your installed T3 Code's upstream commit and picks the matching one. The newest three
@@ -370,6 +371,7 @@ build on earlier ones.
 | 0015 | WSL host bridge controls in Connections and on the Environments map | web |
 | 0016 | Approval cards show the command the agent asks to run; remove it once upstream fixes [#39824](https://github.com/pingdotgg/t3code/issues/39824) | provider-acp, Antigravity adapter, web |
 | 0017 | Official updates from the customized build: what opens afterwards, and the handoff that rebuilds first on Windows with WSL | desktop, web |
+| 0018 | Mentioned machines and link cards use an existing link, such as the WSL host bridge | server, web, client-runtime |
 
 Metric definitions are in [docs/performance-metrics.md](docs/performance-metrics.md), the
 host bridge design in [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).

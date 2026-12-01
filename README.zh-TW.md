@@ -28,7 +28,7 @@
 - **T3 Code 版本**（例如 0.1.13）：你安裝的官方版本。
 - **補釘版本**（例如 1.0.0）：這些 patch 的發佈版本。每次補釘發佈都涵蓋所有支援的 T3 Code 版本，所以更新補釘後，拿到的就是適用你目前 T3 Code 的最新補釘。
 
-**Settings > About** 會同時顯示兩者，例如 `0.1.12 (Customized 1.0.0)`；`t3code-customize status` 也會。補釘發佈的 tag 是 `release-<補釘版本>`。
+**Settings > About** 會同時顯示兩者，例如 `0.1.12 (Customized 1.0.0)`；`t3code-customize status` 也會。補釘發佈的 tag 是 `release-<補釘版本>`；`1.0.1-alpha.1` 這類版本還在試用，尚未確認。
 
 每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近三個正式版的補釘，從 0.1.12 開始算。
 
@@ -278,6 +278,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0015 | Connections 與 Environments 地圖上的 WSL 主機橋接控制項 | web |
 | 0016 | 核准卡顯示代理要執行的命令；upstream 修好 [#39824](https://github.com/pingdotgg/t3code/issues/39824) 後即可移除 | provider-acp、Antigravity adapter、web |
 | 0017 | 在客製版安裝官方更新：說明更新後會開啟什麼；Windows 搭配 WSL 時先重新建置再開啟 | 桌面版、web |
+| 0018 | 提及機器與連結卡片會直接使用既有連結，例如 WSL 主機橋接 | 伺服器、web、client-runtime |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 

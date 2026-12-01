@@ -57,9 +57,13 @@ feature can't be ported sensibly, stop and explain why.
 
 - Make the change in **every** set in `patches/`, not only the newest. If an older release
   lacks what a feature builds on, say so in the README's version table.
-- Raise `PATCH_VERSION`: the last number for fixes, the middle one for features.
+- Raise `PATCH_VERSION`: the last number for fixes, the middle one for features. Until the
+  owner has tried the change in the real app and confirmed it, the version is a prerelease,
+  such as `1.0.1-alpha.1`; each new build to try raises the alpha number. Tell the owner what
+  to try. Only their confirmation makes it `1.0.1`.
 - Run `t3code-customize verify`, which checks every set.
-- After the owner approves the push, tag the pushed commit `release-<patch version>`. Never
+- After the owner approves the push, tag the pushed commit `release-<patch version>`
+  (confirmed versions only, never an alpha). Never
   move or reuse a pushed tag: `git fetch --tags` then fails in every existing checkout, and
   those stop getting updates.
 - For a new stable T3 Code release, add its set and drop the fourth-oldest folder. The tool
