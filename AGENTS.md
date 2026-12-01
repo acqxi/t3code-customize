@@ -3,7 +3,10 @@
 If the user only asks how to update T3 Code or the patches, do not port anything. Read
 [Update in README.md](README.md#update) ([繁體中文](README.zh-TW.md#更新)), run
 `t3code-customize status` to find the customized build's version, pick case A or B, and
-give every step for that host, including the checks and when to quit T3 Code.
+give every step for that host, including the checks and how to restart T3 Code
+(**Settings > About > Restart** where the steps allow it). First find out which machine
+the user means: if the name is not this machine (`echo $WSL_DISTRO_NAME`, `hostname`),
+look for it in T3's linked environments, and do not apply this machine's versions to it.
 
 These instructions are for a coding agent. A person can follow them too.
 

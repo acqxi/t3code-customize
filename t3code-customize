@@ -1236,6 +1236,8 @@ def build(args):
             f'Run {NAME} again after every T3 Code update.')
         say('First time? Turn on Settings > Appearance > Stats for nerds.')
     else:
+        if WINDOWS_FROM_WSL:
+            say(f'If {LAUNCHER_NAME} is running: Settings > About > Restart > Restart opens this build. Otherwise:')
         say(f'Quit T3 Code fully, then open "{LAUNCHER_NAME}" from your app launcher.')
         say('First time? Turn on Settings > Appearance > Stats for nerds.')
 

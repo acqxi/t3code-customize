@@ -125,8 +125,9 @@ depends on the provider and the conversation. The same settings section has a
 switch for each metric and for each place it appears. The customized app's
 window title ends with "(Customized)", so you can tell it from stock.
 
-**Settings > About > Restart** reloads the window, restarts T3 Code (into the
-newest customized build) or hard-restarts it when a backend hangs. While the
+**Settings > About > Restart** reloads the window, restarts T3 Code or hard-restarts it
+when a backend hangs. Built from WSL, a restart opens the newest customized build; copies
+built with Windows Python or on Linux restart the build that is already running. While the
 WSL runtime installs and starts, the WSL backend row in Settings and its card
 in the Environments map show the current step.
 
@@ -140,6 +141,10 @@ On macOS, open **T3 Code (Customized)** from Spotlight, Launchpad or `~/Applicat
 ## Update
 
 ### 1. Find your case
+
+Do this for each machine on its own. Run the commands on the machine you want to update:
+T3 Code can show several (its Environments map lists them, for example two PCs that each
+have their own WSL distro), and each has its own T3 Code version, checkout and build.
 
 Look at the T3 Code version in **Settings > About** and at the newest patch set under
 [Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13**).
@@ -184,9 +189,13 @@ Before either case:
    was nothing new.
 3. Run `t3code-customize status`. **Customized build** must show the new build time and
    **Next launch opens** must say `customized build`.
-4. Close every T3 Code window.
-5. Open **T3 Code (Customized)** from the Start menu. The first start installs the new WSL
-   runtime.
+4. When running work has finished, in T3 Code (Customized) open **Settings > About >
+   Restart**, press **Restart** next to **Restart T3 Code** and confirm. It closes T3 Code
+   and opens the new build by itself; the first start installs the new WSL runtime.
+
+   Use **Hard restart** there if a backend hangs. Do not use **Reload**: it only reloads
+   the window and keeps the old build. If stock T3 Code is running, it has no Restart group:
+   close every T3 Code window and open **T3 Code (Customized)** from the Start menu.
 
 #### Windows (PowerShell)
 
@@ -207,7 +216,8 @@ If `t3code-customize` is not on PATH, use
 
 1. Open PowerShell and run `t3code-customize`.
 2. Run `t3code-customize status` and check the build time and `customized build`.
-3. Close every T3 Code window.
+3. Close every T3 Code window. **Restart** in Settings is not enough here: it opens the build
+   that is already running.
 4. Open **T3 Code (Customized)** from the Start menu.
 
 #### macOS

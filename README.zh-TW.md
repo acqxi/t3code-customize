@@ -83,7 +83,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/w
 
 客製版開啟後是一般的 T3 Code 主畫面，不會跳出另外的設定精靈。找不到開關的話，請自行打開 Settings 搜尋 **Stats for nerds**。這個開關預設是關閉的。開啟後，統計會顯示在輸入框下方與每則回覆下方；能顯示哪些數值，取決於模型供應商與對話內容。同一個設定區塊裡，每個指標和每個顯示位置都有各自的開關。客製版的視窗標題結尾會加上「(Customized)」，方便跟原版區分。
 
-**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code（會開啟最新的客製版建置），或在後端卡住時強制重啟。WSL runtime 安裝與啟動期間，設定裡的 WSL backend 那一列與 Environments 地圖上的卡片會顯示目前進行到哪一步。
+**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟。在 WSL 中建置的版本，重新啟動後會開啟最新的客製版建置；用 Windows 的 Python 或在 Linux 上建置的，重新啟動後仍是目前執行的那份建置。WSL runtime 安裝與啟動期間，設定裡的 WSL backend 那一列與 Environments 地圖上的卡片會顯示目前進行到哪一步。
 
 指令包裝程式在 Linux 位於 `~/.local/bin`，在 Windows 位於 `%LOCALAPPDATA%\t3code-customize\bin`。如果它不在 PATH 中，請把該資料夾加入 PATH，或在儲存庫資料夾中執行 `python t3code-customize <指令>`（Linux 用 `python3`）。
 
@@ -92,6 +92,8 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 ## 更新
 
 ### 1. 先確認是哪一種情況
+
+每台機器分開判斷，指令也要在**要更新的那台**執行。T3 Code 可能同時顯示好幾台（Environments 地圖會列出，例如兩台電腦各有自己的 WSL 發行版），每台有各自的 T3 Code 版本、儲存庫與建置。
 
 看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡最新的 patch 組（目前是 **0.1.13**）。
 
@@ -126,8 +128,9 @@ T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版
 1. 開啟 Windows Terminal，進入當初建置用的 WSL 發行版。
 2. 執行 `t3code-customize`。結束時會顯示 `Done in … min`；沒有新內容則顯示 `Already up to date`。
 3. 執行 `t3code-customize status`：**Customized build** 要是新的建置時間，**Next launch opens** 要是 `customized build`。
-4. 關閉所有 T3 Code 視窗。
-5. 從「開始」功能表開啟 **T3 Code (Customized)**。第一次啟動會安裝新的 WSL runtime。
+4. 等執行中的工作跑完，在 T3 Code (Customized) 開啟 **Settings > About > Restart**，按 **Restart T3 Code** 旁的 **Restart** 並確認。它會關閉 T3 Code，再自動開啟新的建置；第一次啟動會安裝新的 WSL runtime。
+
+   後端卡住時改用 **Hard restart**。不要用 **Reload**，它只重新載入視窗，仍是舊的建置。如果執行中的是原版 T3 Code，就沒有 Restart 區塊：請關閉所有 T3 Code 視窗，再從「開始」功能表開啟 **T3 Code (Customized)**。
 
 #### Windows（PowerShell）
 
@@ -145,7 +148,7 @@ T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版
 
 1. 開啟 PowerShell，執行 `t3code-customize`。
 2. 執行 `t3code-customize status`，確認建置時間與 `customized build`。
-3. 關閉所有 T3 Code 視窗。
+3. 關閉所有 T3 Code 視窗。這裡不能用設定裡的 **Restart**，它重新開啟的是目前執行的那份建置。
 4. 從「開始」功能表開啟 **T3 Code (Customized)**。
 
 #### macOS
