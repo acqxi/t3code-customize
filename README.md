@@ -45,6 +45,10 @@ uses the exact Node version upstream pins in `engines.node`; if your Node differ
 it downloads a private, checksum-verified copy for the host.
 The first build takes approximately 5 to 15 minutes, depending on the machine.
 
+> The 0.1.13 patches, the WSL runtime and the macOS `boot.cjs` route are on the
+> `wsl-runtime` branch for now; `main` still has an older version. The commands below
+> name the branch.
+
 ### Windows (PowerShell)
 
 Install Git for Windows and Python, with `git` and `python.exe` on PATH. Clone
@@ -52,7 +56,7 @@ this repository, then run Python directly; Git Bash and administrator access are
 required:
 
 ```powershell
-git clone https://github.com/acqxi/t3code-customize.git
+git clone --branch wsl-runtime https://github.com/acqxi/t3code-customize.git
 cd t3code-customize
 python .\t3code-customize build
 ```
@@ -66,7 +70,7 @@ python .\t3code-customize build --app 'C:\Apps\T3 Code\T3 Code (Nightly).exe'
 
 Alternatively, run the checked-out `install.ps1`; it clones this repository into the
 tool's private data directory and builds it. Use `-App` for an explicit executable
-and `-Branch` when testing a feature branch. It does not change execution policy.
+and `-Branch wsl-runtime` for now. It does not change execution policy.
 
 ### Windows Desktop with a WSL runtime (no Windows Python/Git/Node needed)
 
@@ -76,7 +80,7 @@ are built in WSL; copies, hashes, the executable's integrity resource and the
 Start menu shortcut go through Windows PowerShell:
 
 ```sh
-git clone https://github.com/acqxi/t3code-customize.git
+git clone --branch wsl-runtime https://github.com/acqxi/t3code-customize.git
 cd t3code-customize
 python3 ./t3code-customize build --target windows
 ```
@@ -98,7 +102,8 @@ after switching to compare.
 ### Linux and macOS
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/main/install.sh)"
+export T3_CUSTOMIZE_BRANCH=wsl-runtime
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/wsl-runtime/install.sh)"
 ```
 
 Or clone this repository and run `python3 ./t3code-customize build`. AppImages in
@@ -132,21 +137,90 @@ directory or use `python t3code-customize <command>` from the checkout
 
 On macOS, open **T3 Code (Customized)** from Spotlight, Launchpad or `~/Applications`. See the [macOS guide](docs/macos.md) for setup, day-to-day use and why it loads the patches into your app instead of rebuilding it. It looks for `T3 Code (Nightly).app`, `T3 Code (Beta).app` and `T3 Code.app` in `/Applications` and `~/Applications`; point it elsewhere once with `--app "/path/to/T3 Code (Beta).app"`. Releases since 25 Nov 2026 block the launcher's startup hook; for those the tool adds one line to the app's `boot.cjs` instead, and T3 Code is customized however you open it, without the separate launcher ([details](docs/macos.md#releases-with-the-inspect-fuse-off)).
 
-## After every T3 Code update
+## Update
+
+There are two kinds of update. The command is the same:
+
+| What is new | Do this |
+| --- | --- |
+| A T3 Code release | Update the **official app** first, then run `t3code-customize` |
+| Only these patches | Run `t3code-customize`; leave the official app alone |
+
+`t3code-customize` pulls the branch its checkout follows, reads the installed version and
+rebuilds if either changed. New features and fixes go into the newest patch set only:
+rebuilding an older T3 Code gives you that release's frozen patches, so update the
+official app to get them.
+
+Building does not touch a running T3 Code; the new build is used the next time T3 Code
+starts. **Quitting or restarting T3 Code ends the sessions its backends are running**,
+so wait for them to finish first.
+
+### Windows Desktop with a WSL runtime
+
+For a T3 Code release:
+
+1. Quit the customized app fully.
+2. Update the official app: run the new installer, or open stock **T3 Code** from its
+   own shortcut, let it update, and quit it again.
+3. In a WSL terminal **outside T3 Code** (for example Windows Terminal, in the distro you
+   built from), run `t3code-customize`.
+4. Open **T3 Code (Customized)** from the Start menu. The first start installs the new
+   WSL runtime.
+
+For the patches only, do step 3 at any time, then quit T3 Code and do step 4.
+
+### Windows (PowerShell)
+
+The same steps, but run the tool in PowerShell; there is no WSL runtime to install. If `t3code-customize` is not on PATH, use
+`%LOCALAPPDATA%\t3code-customize\bin\t3code-customize.cmd`, or
+`python .\t3code-customize build` in the checkout.
+
+### macOS
+
+1. For a T3 Code release, let T3 Code update itself as usual.
+2. In Terminal, run `t3code-customize` (or `~/.local/bin/t3code-customize`).
+3. Quit T3 Code fully (Cmd+Q) and open it again: as usual if the tool says so (the
+   `boot.cjs` route), otherwise with **T3 Code (Customized)**.
+
+A T3 Code update also replaces the `boot.cjs` line, so T3 Code starts stock until step 2.
+See the [macOS guide](docs/macos.md) for permissions and problems.
+
+### Linux desktop (AppImage)
+
+1. For a T3 Code release, let T3 Code update itself, or replace the AppImage.
+2. Run `t3code-customize` in a terminal.
+3. Quit T3 Code fully and open **T3 Code (Customized)**.
+
+### Hosts that only run a T3 Code backend (SSH, VPS)
+
+Not supported: the tool patches the desktop app and the WSL runtime inside it. Update T3
+Code there the way you installed it; that backend stays stock, so values that the patched
+server measures are missing for its threads.
+
+### Check that it worked
+
+- `t3code-customize status` shows the version under **Customized build** and
+  **Next launch opens: customized build**.
+- **Settings > About** shows the same version with "(Customized)".
+- With a WSL runtime, `t3code-customize check` reports the running runtime, read-only.
+
+If T3 Code was updated but the tool was not run yet, the launcher opens stock T3 Code and
+nothing is lost. Windows customized copies of 0.1.13 and later check the official update
+feed but never download or install: when a new release is out, the sidebar, the version
+row in **Settings > About** and the update button's tooltip say so. Builds from the 0.1.12
+set do not check, so look for new releases yourself.
+
+### Change the branch of an existing checkout
+
+`t3code-customize` follows whatever branch its checkout is on. The wrapper shows where that
+checkout is (`cat ~/.local/bin/t3code-customize`; `install.sh` uses
+`~/.local/share/t3code-customize/repo`, `install.ps1` uses
+`%LOCALAPPDATA%\t3code-customize\repo`). If it was cloned from this repository, switch it there:
 
 ```sh
-t3code-customize
+git fetch origin
+git switch wsl-runtime
 ```
-
-Update the **official app** first, then run the tool. It pulls the latest patches,
-rebuilds for your installed version and tells you when to reopen. Until you run
-it, the launcher falls back to stock T3 Code.
-
-Windows customized copies check the official update feed but never download or
-install. When a new release is out, the sidebar, the version row in
-**Settings > About** and the update button's tooltip say so: quit the customized
-app, update stock from its original launcher, then run the tool. Builds from
-the 0.1.12 set do not check.
 
 ## When a nightly breaks the patches
 

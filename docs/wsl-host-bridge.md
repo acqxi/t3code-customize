@@ -244,8 +244,8 @@ tools into a WSL model session is a separate, later feature.
   Environments map, or use **Local host bridge** in the list view: pick the access level and click
   **Enable and pair**. The app turns the bridge on, mints a pairing code on Windows and links WSL to
   it, showing each step; you never type a code.
-- **Update:** after a T3 update, run `t3code-customize` again. Until then the launcher opens
-  stock, the helper does not run and the link shows as unreachable; it is not removed, and works
+- **Update:** see [Update](../README.md#windows-desktop-with-a-wsl-runtime). Until the
+  tool has run after a T3 update, the launcher opens stock, the helper does not run and the link shows as unreachable; it is not removed, and works
   again without pairing once the customized build is back. Stock rewrites `desktop-settings.json`
   without the bridge's keys, so after using stock, enable the bridge again (no pairing needed).
 - **Turn off:** **Disable** stops the helper and keeps the link. **Revoke** unlinks natively (the

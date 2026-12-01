@@ -34,12 +34,14 @@
 
 請先安裝 T3 Code（Nightly、Beta 或 Release）。需要 Git、Python **3.10 以上**、網路連線，以及約 **6 GB** 的可用空間。工具會使用 upstream 在 `engines.node` 指定的 Node 版本；如果系統上的 Node 版本不同，會另外下載一份經過校驗和驗證的私用版本。第一次建置約需 5 到 15 分鐘，視電腦效能而定。
 
+> 0.1.13 的 patch、WSL runtime 與 macOS 的 `boot.cjs` 方式目前在 `wsl-runtime` 分支，`main` 還是較舊的版本，所以下面的指令都指定了分支。
+
 ### Windows（PowerShell）
 
 安裝 Git for Windows 與 Python，並確認 `git` 和 `python.exe` 在 PATH 中。複製本儲存庫後直接用 Python 執行，不需要 Git Bash，也不需要系統管理員權限：
 
 ```powershell
-git clone https://github.com/acqxi/t3code-customize.git
+git clone --branch wsl-runtime https://github.com/acqxi/t3code-customize.git
 cd t3code-customize
 python .\t3code-customize build
 ```
@@ -50,14 +52,14 @@ python .\t3code-customize build
 python .\t3code-customize build --app 'C:\Apps\T3 Code\T3 Code (Nightly).exe'
 ```
 
-也可以執行儲存庫裡的 `install.ps1`，它會把本儲存庫複製到工具的私用資料夾並進行建置。用 `-App` 指定執行檔，用 `-Branch` 測試功能分支。它不會更改執行原則。
+也可以執行儲存庫裡的 `install.ps1`，它會把本儲存庫複製到工具的私用資料夾並進行建置。用 `-App` 指定執行檔，目前請加上 `-Branch wsl-runtime`。它不會更改執行原則。
 
 ### 後端在 WSL 執行的 Windows 桌面版（Windows 端不需要 Python、Git 或 Node）
 
 如果你的 Windows 版 T3 Code 後端在 WSL 中執行，請**在 WSL 裡**執行工具，並確認可以呼叫 Windows 互通功能（`powershell.exe`）。JavaScript 與 Linux runtime 在 WSL 中建置；檔案複製、雜湊計算、執行檔的完整性資源與「開始」功能表捷徑則透過 Windows PowerShell 處理：
 
 ```sh
-git clone https://github.com/acqxi/t3code-customize.git
+git clone --branch wsl-runtime https://github.com/acqxi/t3code-customize.git
 cd t3code-customize
 python3 ./t3code-customize build --target windows
 ```
@@ -69,7 +71,8 @@ python3 ./t3code-customize build --target windows
 ### Linux 與 macOS
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/main/install.sh)"
+export T3_CUSTOMIZE_BRANCH=wsl-runtime
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/wsl-runtime/install.sh)"
 ```
 
 也可以複製本儲存庫後執行 `python3 ./t3code-customize build`。放在 `~/Applications`、`~/Downloads` 及其他標準搜尋資料夾的 AppImage 會自動找到。其他路徑請傳入 `--app /path/to/T3-Code.AppImage`。舊的 `--appimage` 參數仍可使用。
@@ -86,15 +89,68 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/m
 
 macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Customized)**。設定方式、日常使用，以及為什麼是把 patch 載入你的 App 而不是重新建置，請見 [macOS 說明](docs/macos.md)。工具會在 `/Applications` 與 `~/Applications` 尋找 `T3 Code (Nightly).app`、`T3 Code (Beta).app` 與 `T3 Code.app`；其他位置請用 `--app "/path/to/T3 Code (Beta).app"` 指定一次。2026 年 11 月 25 日之後的版本擋掉了啟動器的啟動掛鉤，這時工具會改在 App 的 `boot.cjs` 加一行，之後不管從哪裡開啟 T3 Code 都是客製版，也就不需要另外的啟動器（[詳細說明](docs/macos.md#releases-with-the-inspect-fuse-off)）。
 
-## 每次 T3 Code 更新後
+## 更新
+
+更新分成兩種，執行的指令相同：
+
+| 有什麼更新 | 怎麼做 |
+| --- | --- |
+| T3 Code 出新版 | 先更新**官方 App**，再執行 `t3code-customize` |
+| 只有這裡的 patch 更新 | 執行 `t3code-customize`，官方 App 不用動 |
+
+`t3code-customize` 會抓取它所在分支的最新內容、讀取已安裝的版本，任一項有變動就重新建置。新功能與修正只會加進最新的 patch 組：在較舊的 T3 Code 上重新建置，拿到的是該版本凍結的 patch，所以要先更新官方 App 才會有。
+
+建置不會影響執行中的 T3 Code，下次啟動 T3 Code 才會用到新的建置結果。**結束或重新啟動 T3 Code 會中斷它的後端正在執行的工作階段**，請先等工作跑完。
+
+### 後端在 WSL 執行的 Windows 桌面版
+
+T3 Code 出新版時：
+
+1. 完全結束客製版。
+2. 更新官方 App：執行新版安裝程式；或從原本的捷徑開啟原版 **T3 Code**，讓它更新完再結束。
+3. 在 **T3 Code 以外**的 WSL 終端機（例如 Windows Terminal，開啟當初建置用的發行版）執行 `t3code-customize`。
+4. 從「開始」功能表開啟 **T3 Code (Customized)**。第一次啟動會安裝新的 WSL runtime。
+
+只有 patch 更新時，隨時可以先做步驟 3，之後結束 T3 Code 再做步驟 4。
+
+### Windows（PowerShell）
+
+步驟相同，但在 PowerShell 執行工具，也沒有新的 WSL runtime 要安裝。如果 `t3code-customize` 不在 PATH 中，請用 `%LOCALAPPDATA%\t3code-customize\bin\t3code-customize.cmd`，或在儲存庫資料夾執行 `python .\t3code-customize build`。
+
+### macOS
+
+1. T3 Code 出新版時，照平常讓 T3 Code 自己更新。
+2. 在「終端機」執行 `t3code-customize`（或 `~/.local/bin/t3code-customize`）。
+3. 完全結束 T3 Code（Cmd+Q）再開啟：工具說照平常開啟時（`boot.cjs` 方式）就照平常開，否則開 **T3 Code (Customized)**。
+
+T3 Code 更新時也會換掉 `boot.cjs` 那一行，所以在步驟 2 之前開啟的是原版。權限與疑難排解請見 [macOS 說明](docs/macos.md)。
+
+### Linux 桌面版（AppImage）
+
+1. T3 Code 出新版時，讓 T3 Code 自己更新，或換掉 AppImage。
+2. 在終端機執行 `t3code-customize`。
+3. 完全結束 T3 Code，再開啟 **T3 Code (Customized)**。
+
+### 只執行 T3 Code 後端的主機（SSH、VPS）
+
+不支援：工具只修改桌面 App 與它內含的 WSL runtime。請照當初的安裝方式更新那台的 T3 Code；那個後端維持原版，所以它的對話串不會有由客製伺服器測量的數值。
+
+### 確認是否成功
+
+- `t3code-customize status` 的 **Customized build** 顯示新的版本，而且是 **Next launch opens: customized build**。
+- **Settings > About** 顯示同一個版本與「(Customized)」。
+- 使用 WSL runtime 時，`t3code-customize check` 會以唯讀方式回報執行中的 runtime。
+
+如果 T3 Code 已更新但還沒執行工具，啟動器會改開原版 T3 Code，不會遺失任何東西。0.1.13 以後的 Windows 客製版會檢查官方的更新來源，但不會下載或安裝；有新版本時，側欄、**Settings > About** 的版本列與更新按鈕的提示都會告訴你。用 0.1.12 那組 patch 建置的版本不會檢查，請自行留意新版本。
+
+### 切換既有儲存庫的分支
+
+`t3code-customize` 會跟著儲存庫目前所在的分支。包裝程式裡寫著儲存庫的位置（`cat ~/.local/bin/t3code-customize`；`install.sh` 用 `~/.local/share/t3code-customize/repo`，`install.ps1` 用 `%LOCALAPPDATA%\t3code-customize\repo`）。如果它是從本儲存庫複製的，請在該資料夾執行：
 
 ```sh
-t3code-customize
+git fetch origin
+git switch wsl-runtime
 ```
-
-先更新**官方 App**，再執行工具。它會抓取最新的 patch，針對已安裝的版本重新建置，並告訴你何時重新開啟。在你執行之前，啟動器會改開原版 T3 Code。
-
-Windows 客製版會檢查官方的更新來源，但不會下載或安裝。有新版本時，側欄、**Settings > About** 的版本列與更新按鈕的提示都會告訴你：先關閉客製版，從原本的啟動入口更新原版，再執行工具。用 0.1.12 那組 patch 建置的版本不會檢查。
 
 ## nightly 更新讓 patch 失效時
 

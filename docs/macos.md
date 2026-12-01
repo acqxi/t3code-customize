@@ -11,7 +11,8 @@ You need git, Python 3 and T3 Code (Nightly, Beta or Release) in `/Applications`
 `~/Applications`.
 
 ```sh
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/main/install.sh)"
+export T3_CUSTOMIZE_BRANCH=wsl-runtime
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/acqxi/t3code-customize/wsl-runtime/install.sh)"
 ```
 
 1. The first run downloads T3 Code's source and build tools, so give it 5 to 15 minutes.
@@ -37,7 +38,8 @@ t3code-customize --app "/path/to/T3 Code (Beta).app"
 - If T3 Code is already running, the launcher only brings it forward. Quit it fully and
   open the launcher again to get the customization.
 - T3 Code updates itself as usual. After an update, run `t3code-customize` again. Until
-  you do, the launcher opens stock T3 Code and tells you why.
+  you do, T3 Code starts stock: the launcher tells you why, and on the `boot.cjs` route the
+  update has removed the line. See [Update](../README.md#macos) for the steps.
 
 `t3code-customize status`, `off`, `on` and `uninstall` work as on Linux. `uninstall` also
 removes the launcher from `~/Applications`.
