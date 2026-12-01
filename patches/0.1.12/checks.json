@@ -47,6 +47,8 @@
     "apps/server/src/peer/PeerLinkRequests.test.ts",
     "packages/shared/src/composerContextReferences.test.ts",
     "packages/client-runtime/src/linkRequest.test.ts",
+    "packages/client-runtime/src/state/subThreads.test.ts",
+    "packages/client-runtime/src/state/threadShell.test.ts",
     "apps/web/src/components/desktopUpdate.logic.test.ts",
     "packages/provider-acp/src/server/runtimeModel.test.ts",
     "apps/server/src/provider/acp/AntigravityProtocol.test.ts"

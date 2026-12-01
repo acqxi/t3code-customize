@@ -1,0 +1,1227 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Wed, 2 Dec 2026 03:32:11 +0800
+Subject: [PATCH 19/19] Sub threads in Thread details
+
+Thread details gets a Sub threads section: the threads this thread's agent started and the user
+can talk to, on this machine and on connected ones, with what needs the user first. Idle ones,
+which the shell leaves out, are read from the thread family. They leave the Lineage agents, and
+settled ones fold away.
+---
+ .../components/chat/ThreadDetailsPanel.tsx    |   5 +-
+ ...hreadRelationshipsControl.browser.test.tsx |  90 +++++-
+ ...hipsControl.remote-parent.browser.test.tsx |   2 +
+ .../chat/ThreadRelationshipsControl.tsx       | 286 ++++++++++++++++--
+ .../src/components/chat/threadDetailsItems.ts |   5 +
+ apps/web/src/i18n/translations/de.json        |   2 +
+ apps/web/src/i18n/translations/en.json        |   2 +
+ apps/web/src/i18n/translations/es.json        |   2 +
+ apps/web/src/i18n/translations/fr.json        |   2 +
+ apps/web/src/i18n/translations/ja.json        |   2 +
+ apps/web/src/i18n/translations/ko.json        |   2 +
+ apps/web/src/i18n/translations/pt-BR.json     |   2 +
+ apps/web/src/i18n/translations/ru.json        |   2 +
+ apps/web/src/i18n/translations/sv.json        |   2 +
+ apps/web/src/i18n/translations/zh.json        |   2 +
+ apps/web/src/state/subThreads.ts              |  61 ++++
+ packages/client-runtime/package.json          |   4 +
+ .../src/state/subThreads.test.ts              | 109 +++++++
+ .../client-runtime/src/state/subThreads.ts    |  93 ++++++
+ .../src/state/threadShell.test.ts             |  38 +++
+ .../client-runtime/src/state/threadShell.ts   |  24 ++
+ 21 files changed, 706 insertions(+), 31 deletions(-)
+ create mode 100644 apps/web/src/state/subThreads.ts
+ create mode 100644 packages/client-runtime/src/state/subThreads.test.ts
+ create mode 100644 packages/client-runtime/src/state/subThreads.ts
+
+diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+index 27aec2262e..7f75ed26c5 100644
+--- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+@@ -324,11 +324,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+                 />
+               ) : null}
+ 
+-              {density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
++              {density === "full" &&
++              !props.draftId &&
++              (visible.lineage || visible.subThreads || visible.sideChats) ? (
+                 <ThreadRelationshipsPanel
+                   environmentId={props.environmentId}
+                   threadId={props.threadId}
+                   showLineage={visible.lineage}
++                  showSubThreads={visible.subThreads}
+                   showSideChats={visible.sideChats}
+                 />
+               ) : null}
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
+index da8035c458..49db828da7 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
+@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
+   relatedShells: [] as unknown[],
+   threadTitles: {} as Record<string, string>,
+   archivedThreads: [] as unknown[],
++  subThreads: [] as unknown[],
++  environments: {} as Record<string, unknown>,
+ }));
+ 
+ vi.mock(import("../../state/query"), async (original) => ({
+@@ -41,11 +43,14 @@ vi.mock(import("../../state/entities"), () => ({
+   useHiddenThreadKeys: (() => new Set()) as never,
+   useAnyEnvironmentHiding: (() => false) as never,
+ }));
++vi.mock(import("../../state/subThreads"), () => ({
++  useSubThreads: (() => state.subThreads) as never,
++}));
+ vi.mock(import("../../state/environments"), () => ({
+   // The click rule reads the client setting, whose module asks for these.
+   useEnvironments: (() => []) as never,
+   usePrimaryEnvironment: (() => null) as never,
+-  useEnvironment: (() => null) as never,
++  useEnvironment: ((id: string) => state.environments[id] ?? null) as never,
+   useEnvironmentProviders: (() => new Map()) as never,
+ }));
+ vi.mock(import("../../state/peerLinks"), () => ({
+@@ -83,6 +88,8 @@ function setup() {
+   state.relatedShells = [];
+   state.threadTitles = { source: "Source" };
+   state.archivedThreads = [];
++  state.subThreads = [];
++  state.environments = {};
+   state.projection = {
+     thread: {
+       id: threadId,
+@@ -110,6 +117,7 @@ it.each([
+         environmentId={environmentId}
+         threadId={threadId}
+         showLineage
++        showSubThreads={false}
+         showSideChats
+       />
+     </ToastProvider>,
+@@ -143,6 +151,7 @@ it.each([
+         environmentId={environmentId}
+         threadId={threadId}
+         showLineage
++        showSubThreads={false}
+         showSideChats
+       />
+     </ToastProvider>,
+@@ -212,6 +221,7 @@ it("opens an idle child beside the thread, and in its place with the modifier",
+       environmentId={environmentId}
+       threadId={projection.thread.id}
+       showLineage
++      showSubThreads={false}
+       showSideChats
+     />,
+   );
+@@ -270,6 +280,7 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
+       environmentId={environmentId}
+       threadId={projection.thread.id}
+       showLineage
++      showSubThreads={false}
+       showSideChats
+     />,
+   );
+@@ -293,6 +304,7 @@ it("shows a lineage thread's full title in its tooltip", async () => {
+       environmentId={environmentId}
+       threadId={threadId}
+       showLineage
++      showSubThreads={false}
+       showSideChats={false}
+     />,
+   );
+@@ -323,6 +335,7 @@ it("shows a side chat's full title in its tooltip", async () => {
+       environmentId={environmentId}
+       threadId={threadId}
+       showLineage={false}
++      showSubThreads={false}
+       showSideChats
+     />,
+   );
+@@ -376,6 +389,7 @@ it("shows a remote subagent's full title in its tooltip even when its environmen
+         environmentId={environmentId}
+         threadId={threadId}
+         showLineage
++        showSubThreads={false}
+         showSideChats={false}
+       />
+     </div>,
+@@ -447,6 +461,7 @@ it("shows how long a running remote subagent has been running, as a local one do
+       environmentId={environmentId}
+       threadId={threadId}
+       showLineage
++      showSubThreads={false}
+       showSideChats={false}
+     />,
+     { router: "/environment/fork" },
+@@ -465,6 +480,7 @@ it("explains why Merge back is unavailable before the fork completes a run", asy
+       environmentId={environmentId}
+       threadId={threadId}
+       showLineage
++      showSubThreads={false}
+       showSideChats={false}
+     />,
+     { router: "/environment/fork" },
+@@ -502,6 +518,7 @@ it("shows a delegated-from thread's full title in its tooltip even when its envi
+       environmentId={environmentId}
+       threadId={threadId}
+       showLineage
++      showSubThreads={false}
+       showSideChats={false}
+     />,
+     { router: "/environment/fork" },
+@@ -546,6 +563,7 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
+       environmentId={environmentId}
+       threadId={projection.thread.id}
+       showLineage
++      showSubThreads={false}
+       showSideChats
+     />,
+   );
+@@ -554,6 +572,75 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
+   await expect.element(screen.getByText("deleted-fork", { exact: true })).not.toBeInTheDocument();
+ });
+ 
++it("lists sub threads that can be talked to apart from agents, with what needs the user first", async () => {
++  setup();
++  const projection = makeThreadProjectionFixture();
++  const parentLineage = {
++    parentThreadId: projection.thread.id,
++    relationshipToParent: "subagent",
++  };
++  const shell = (environment: string, id: string, patch: Record<string, unknown> = {}) => ({
++    environmentId: EnvironmentId.make(environment),
++    id: ThreadId.make(id),
++    title: id,
++    providerInstanceId: "provider",
++    createdAt: "2026-11-23T12:00:00.000Z",
++    latestUserMessageAt: null,
++    latestRun: null,
++    runtime: null,
++    hasPendingApprovals: false,
++    hasPendingUserInput: false,
++    settledOverride: null,
++    archivedAt: null,
++    source: { status: "idle" },
++    ...patch,
++  });
++  state.projection = projection;
++  state.environments = {
++    "remote-env": { label: "Remote machine", connection: { phase: "connected" } },
++  };
++  state.relatedShells = ["native", "local-idle"].map((id) => ({
++    id: ThreadId.make(id),
++    title: id,
++    creationSource: id === "native" ? "provider" : "mcp",
++    forkedFrom: null,
++    lineage: parentLineage,
++    status: "completed",
++  }));
++  state.subThreads = [
++    shell("environment", "local-idle"),
++    shell("remote-env", "remote-asking", { hasPendingApprovals: true }),
++    shell("remote-env", "remote-settled", { settledOverride: "settled" }),
++  ];
++  await using screen = await render(
++    <ThreadRelationshipsPanel
++      environmentId={environmentId}
++      threadId={projection.thread.id}
++      showLineage
++      showSubThreads
++      showSideChats
++    />,
++    { router: "/environment/fork" },
++  );
++  const section = screen.getByRole("region", { name: "Sub threads" });
++  await expect.element(section.getByText("remote-asking", { exact: true })).toBeVisible();
++  const labels = () => section.element().textContent ?? "";
++  expect(labels().indexOf("remote-asking")).toBeLessThan(labels().indexOf("local-idle"));
++  expect(labels()).toContain("Pending Approval");
++  expect(labels()).toContain("Remote machine");
++  expect(labels()).not.toContain("native");
++  expect(labels()).not.toContain("remote-settled");
++  await section.getByRole("button", { name: /Settled/ }).click();
++  await expect.element(section.getByText("remote-settled", { exact: true })).toBeVisible();
++  await screen.getByRole("button", { name: /Previous agents/ }).click();
++  await expect.element(screen.getByText("native", { exact: true })).toBeVisible();
++
++  await section.getByText("remote-asking", { exact: true }).click();
++  await vi.waitFor(() =>
++    expect(screen.router?.state.location.pathname).toBe("/remote-env/remote-asking"),
++  );
++});
++
+ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", async (count) => {
+   setup();
+   const projection = makeThreadProjectionFixture();
+@@ -573,6 +660,7 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
+           environmentId={environmentId}
+           threadId={projection.thread.id}
+           showLineage
++          showSubThreads={false}
+           showSideChats
+         />
+         <div style={{ height: 600 }} />
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx
+index 3e32be81a5..34f89ec27b 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx
+@@ -50,6 +50,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
+   // The parent is absent from this client's shell, as for a parent never loaded here.
+   useQuietThreadShell: () => null,
+ }));
++vi.mock(import("../../state/subThreads"), () => ({ useSubThreads: (() => []) as never }));
+ vi.mock(import("../../state/environments"), async (original) => ({
+   ...(await original()),
+   useEnvironment: (() => ({ label: "Linked" })) as never,
+@@ -77,6 +78,7 @@ function renderChild(...replies: ReadonlyArray<unknown>) {
+       environmentId={childEnvironmentId}
+       threadId={childThreadId}
+       showLineage
++      showSubThreads={false}
+       showSideChats={false}
+     />,
+     { router: childPath },
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+index 0c832fada6..e33ae17b7a 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+@@ -13,6 +13,13 @@ import {
+   type RuntimeSubagent,
+ } from "@t3tools/client-runtime/state/subagentRuntime";
+ import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import {
++  compareSubThreads,
++  isSubThreadPutAway,
++  subThreadOrder,
++  type SubThreadOrder,
++} from "@t3tools/client-runtime/state/sub-threads";
+ import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
+ import {
+   deriveThreadRelationshipGraph,
+@@ -73,6 +80,7 @@ import {
+   useHiddenThreadKeys,
+   useAnyEnvironmentHiding,
+ } from "../../state/entities";
++import { useSubThreads } from "../../state/subThreads";
+ import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
+ import { serverEnvironment } from "../../state/server";
+ import {
+@@ -84,6 +92,8 @@ import { threadEnvironment } from "../../state/threads";
+ import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestration";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { useEnvironmentQuery } from "../../state/query";
++import { resolveThreadStatusPill } from "../Sidebar.logic";
++import { RelativeTime } from "../RelativeTime";
+ import { AgentElapsed } from "./AgentElapsed";
+ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+@@ -160,11 +170,21 @@ type RemoteSubagent = OrchestrationV2Subagent & {
+   readonly remoteChild: OrchestrationV2RemoteTaskChild;
+ };
+ 
+-/** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
+-type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
++/**
++ * A task delegated to a linked environment has no thread here, so it gets its own row kind: the
++ * thread there when this client sees it, else the task as this thread recorded it.
++ */
++type LineageRow =
++  | ThreadRelationshipWalkRow
++  | { readonly remote: RemoteSubagent }
++  | { readonly subThread: EnvironmentThreadShell };
+ 
+ const lineageRowStatus = (row: LineageRow) =>
+-  "remote" in row ? row.remote.status : row.edge.status;
++  "remote" in row
++    ? row.remote.status
++    : "subThread" in row
++      ? row.subThread.source.status
++      : row.edge.status;
+ 
+ const isFinishedAgentStatus = (status: string | null | undefined) =>
+   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
+@@ -380,6 +400,77 @@ function RemoteSubagentRow(props: {
+   );
+ }
+ 
++/** What a sub thread does or asks now, or how long ago it last did something. */
++function SubThreadStatus(props: { readonly thread: EnvironmentThreadShell }) {
++  const m = useMessages();
++  const pill = resolveThreadStatusPill({ thread: props.thread });
++  if (pill !== null) return <span className={pill.colorClass}>{m(pill.label)}</span>;
++  return <RelativeTime timestamp={new Date(subThreadOrder(props.thread).at).toISOString()} />;
++}
++
++/** A sub thread in a linked environment this client is connected to. */
++function RemoteSubThreadRow(props: {
++  readonly thread: EnvironmentThreadShell;
++  /** The thread whose agent started it. */
++  readonly parentRef: ScopedThreadRef;
++  readonly provider: ServerProvider | undefined;
++  readonly anyInstanceBadge: boolean;
++}) {
++  const gt = useGT();
++  const { thread } = props;
++  const label = useEnvironment(thread.environmentId)?.label ?? thread.environmentId;
++  const title = formatSubagentDisplayTitle(thread.title);
++  const opener = useLinkedThreadOpener(
++    props.parentRef,
++    { environmentId: thread.environmentId, threadId: thread.id, label },
++    title,
++  );
++  const trigger = useSideThreadTrigger();
++  return (
++    <li className="group relative flex h-8 items-center rounded-lg">
++      <Tooltip>
++        <TooltipTrigger
++          delay={200}
++          render={
++            <ThreadDetailsControl
++              size="sm"
++              variant="ghost"
++              part="row"
++              {...(opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : {})}
++            />
++          }
++        >
++          <ThreadRelationshipIcon
++            driver={props.provider?.driver}
++            provider={props.provider}
++            anyInstanceBadge={props.anyInstanceBadge}
++            fallbackIcon={BotIcon}
++            status={thread.runtime?.status ?? thread.source.status}
++          />
++          <span className="min-w-0 flex-1">
++            <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
++              {title}
++            </span>
++          </span>
++          <span className="flex max-w-1/2 shrink-0 gap-1 text-2xs text-muted-foreground">
++            <span className="truncate">
++              <T>
++                on <Var>{label}</Var>
++              </T>
++            </span>
++            <span className="shrink-0 tabular-nums">
++              · <SubThreadStatus thread={thread} />
++            </span>
++          </span>
++        </TooltipTrigger>
++        <TooltipPopup side="left">
++          <LineageTooltipContent title={title} hint={gt("Open on {label}", { label })} />
++        </TooltipPopup>
++      </Tooltip>
++    </li>
++  );
++}
++
+ /**
+  * The thread on a linked environment whose agent delegated this one. It opens
+  * there when this client is connected to that environment.
+@@ -489,6 +580,8 @@ export function ThreadRelationshipsPanel(props: {
+   readonly environmentId: EnvironmentId;
+   readonly threadId: ThreadId;
+   readonly showLineage: boolean;
++  /** Off leaves sub threads among the lineage rows. */
++  readonly showSubThreads: boolean;
+   readonly showSideChats: boolean;
+ }) {
+   const gt = useGT();
+@@ -498,6 +591,7 @@ export function ThreadRelationshipsPanel(props: {
+   const providersByEnvironment = useEnvironmentProviders();
+   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+   const relationshipShells = useThreadRelationshipShells(ref);
++  const subThreads = useSubThreads(ref, props.showSubThreads);
+   const hiddenKeys = useHiddenThreadKeys();
+   const hidingAnywhere = useAnyEnvironmentHiding();
+   const allProjects = useProjects();
+@@ -641,19 +735,102 @@ export function ThreadRelationshipsPanel(props: {
+     active = [],
+     previous = [],
+     sideChats = [],
++    ownSubThreads = [],
+   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
+     const isParent = isParentThreadRelationship(edge, props.threadId);
+     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
+       return "sideChats";
+     if (edge.kind !== "subagent" || isParent) return "related";
++    const thread = graph.nodes.get(threadId)?.thread;
++    if (
++      props.showSubThreads &&
++      (thread
++        ? !isProviderNativeSubagentThread(thread)
++        : subagentsByThreadId.get(threadId)?.origin === "app_owned")
++    ) {
++      return "ownSubThreads";
++    }
+     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
+   });
++  const remoteSubagents = (projection?.subagents ?? []).filter(
++    (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
++  );
+   const { remoteActive = [], remotePrevious = [] } = groupBy(
+-    (projection?.subagents ?? [])
+-      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
+-      .map((remote) => ({ remote })),
++    props.showSubThreads ? [] : remoteSubagents.map((remote) => ({ remote })),
+     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
+   );
++  const subThreadsByKey = new Map(
++    subThreads.map((thread) => [
++      threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
++      thread,
++    ]),
++  );
++  const subThreadOf = (threadId: ThreadId) =>
++    subThreadsByKey.get(threadKey({ environmentId: props.environmentId, threadId }));
++  type SubThreadEntry = {
++    readonly row: LineageRow;
++    readonly order: SubThreadOrder;
++    readonly putAway: boolean;
++  };
++  const subThreadEntry = (row: LineageRow, thread: EnvironmentThreadShell): SubThreadEntry => ({
++    row,
++    order: subThreadOrder(thread),
++    putAway: isSubThreadPutAway(thread),
++  });
++  const recordedEntry = (
++    row: LineageRow,
++    status: string | null,
++    at: DateTime.Utc | null,
++    putAway = false,
++  ): SubThreadEntry => ({
++    row,
++    order: {
++      rank: isFinishedAgentStatus(status) ? "idle" : "running",
++      at: at === null ? 0 : DateTime.toEpochMillis(at),
++    },
++    putAway,
++  });
++  // A thread gets one record for each task given to it; the last one is current.
++  const unseenRemoteTasks = new Map(
++    remoteSubagents
++      .map((remote) => [threadKey(remote.remoteChild), remote] as const)
++      .filter(([key]) => !subThreadsByKey.has(key)),
++  );
++  const subThreadEntries: ReadonlyArray<SubThreadEntry> = !props.showSubThreads
++    ? []
++    : [
++        ...ownSubThreads.map((row) => {
++          const thread = subThreadOf(row.threadId);
++          const subagent = projected.find((agent) => agent.childThreadId === row.threadId);
++          return thread
++            ? subThreadEntry(row, thread)
++            : recordedEntry(
++                row,
++                row.edge.status,
++                subagent?.completedAt ?? subagent?.startedAt ?? null,
++                archivedShells?.some((archivedThread) => archivedThread.id === row.threadId),
++              );
++        }),
++        ...subThreads
++          .filter(
++            (thread) =>
++              thread.environmentId !== props.environmentId &&
++              !hiddenKeys.has(
++                threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
++              ),
++          )
++          .map((subThread) => subThreadEntry({ subThread }, subThread)),
++        ...Array.from(unseenRemoteTasks.values(), (remote) =>
++          recordedEntry({ remote }, remote.status, remote.completedAt ?? remote.startedAt),
++        ),
++      ].sort((left, right) => compareSubThreads(left.order, right.order));
++  const { open: openSubThreads = [], putAway: putAwaySubThreads = [] } = groupBy(
++    subThreadEntries,
++    (entry) => (entry.putAway ? "putAway" : "open"),
++  );
++  const runningSubThreads = openSubThreads.filter(({ order }) => order.rank === "running").length;
++  const subThreadsVisible = subThreadEntries.length > 0;
++
+   const groups: ReadonlyArray<{
+     id: string;
+     label: string | null;
+@@ -686,12 +863,13 @@ export function ThreadRelationshipsPanel(props: {
+       remoteActive.length > 0 ||
+       remotePrevious.length > 0 ||
+       delegatedFrom !== undefined ||
+-      // Disconnect lives in this heading, so a thread with only side chats still shows it.
+-      (canDetach && sideChats.length > 0));
++      // Disconnect lives in this heading, so a thread with only side chats or sub threads still
++      // shows it.
++      (canDetach && (sideChats.length > 0 || subThreadsVisible)));
+   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
+   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
+ 
+-  if (!lineageVisible && !sideChatsVisible) {
++  if (!lineageVisible && !subThreadsVisible && !sideChatsVisible) {
+     return null;
+   }
+ 
+@@ -864,6 +1042,7 @@ export function ThreadRelationshipsPanel(props: {
+       : "";
+     const project = projects.find((project) => project.id === node?.thread?.projectId);
+     const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
++    const subThread = isSubagent && !isParent && !workflowGroup ? subThreadOf(threadId) : undefined;
+     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
+     const openProps =
+       isSideChat || (isSubagent && !isParent)
+@@ -906,10 +1085,16 @@ export function ThreadRelationshipsPanel(props: {
+             {threadTitle}
+           </span>
+         </span>
+-        {agent ? null : (
++        {agent || subThread ? null : (
+           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+         )}
+-        {agent && !failed && (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
++        {subThread ? (
++          <span
++            className={`shrink-0 text-2xs tabular-nums text-muted-foreground ${trailingVisibilityClass}`}
++          >
++            <SubThreadStatus thread={subThread} />
++          </span>
++        ) : agent && !failed && (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
+           <span
+             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
+           >
+@@ -1058,6 +1243,38 @@ export function ThreadRelationshipsPanel(props: {
+     );
+   };
+ 
++  const renderLineageRow = (row: LineageRow) => {
++    if ("remote" in row) {
++      return (
++        <RemoteSubagentRow
++          key={row.remote.id}
++          agent={row.remote}
++          parentRef={ref}
++          // Its provider instance belongs to the environment it runs in.
++          provider={providersByEnvironment
++            .get(row.remote.remoteChild.environmentId)
++            ?.find((entry) => entry.instanceId === row.remote.providerInstanceId)}
++          anyInstanceBadge={hasInstanceBadge(providerEntries)}
++        />
++      );
++    }
++    if ("subThread" in row) {
++      const thread = row.subThread;
++      return (
++        <RemoteSubThreadRow
++          key={threadKey({ environmentId: thread.environmentId, threadId: thread.id })}
++          thread={thread}
++          parentRef={ref}
++          provider={providersByEnvironment
++            .get(thread.environmentId)
++            ?.find((entry) => entry.instanceId === thread.providerInstanceId)}
++          anyInstanceBadge={hasInstanceBadge(providerEntries)}
++        />
++      );
++    }
++    return renderRelationshipRow(row);
++  };
++
+   return (
+     <>
+       {lineageVisible ? (
+@@ -1115,28 +1332,39 @@ export function ThreadRelationshipsPanel(props: {
+           )}
+           {groups.map((group) => (
+             <ThreadLineageGroup key={`${scopedThreadKey(ref)}:${group.id}`} {...group}>
+-              {(visibleRows) =>
+-                visibleRows.map((row) =>
+-                  "remote" in row ? (
+-                    <RemoteSubagentRow
+-                      key={row.remote.id}
+-                      agent={row.remote}
+-                      parentRef={ref}
+-                      // Its provider instance belongs to the environment it runs in.
+-                      provider={providersByEnvironment
+-                        .get(row.remote.remoteChild.environmentId)
+-                        ?.find((entry) => entry.instanceId === row.remote.providerInstanceId)}
+-                      anyInstanceBadge={hasInstanceBadge(providerEntries)}
+-                    />
+-                  ) : (
+-                    renderRelationshipRow(row)
+-                  ),
+-                )
+-              }
++              {(visibleRows) => visibleRows.map(renderLineageRow)}
+             </ThreadLineageGroup>
+           ))}
+         </ThreadDetailsSection>
+       ) : null}
++      {subThreadsVisible ? (
++        <ThreadDetailsSection
++          headingId="thread-details-sub-threads-heading"
++          title={
++            runningSubThreads > 0
++              ? gt("Sub threads · {runningSubThreads} running", { runningSubThreads })
++              : gt("Sub threads", { $context: "threads this thread's agent started" })
++          }
++          data-thread-sub-threads-panel
++        >
++          <ThreadLineageGroup
++            key={`${scopedThreadKey(ref)}:sub-threads`}
++            label={null}
++            rows={openSubThreads.map(({ row }) => row)}
++            expanded
++          >
++            {(visibleRows) => visibleRows.map(renderLineageRow)}
++          </ThreadLineageGroup>
++          <ThreadLineageGroup
++            key={`${scopedThreadKey(ref)}:sub-threads-settled`}
++            label={gt("Settled", { $context: "thread status" })}
++            rows={putAwaySubThreads.map(({ row }) => row)}
++            expanded={false}
++          >
++            {(visibleRows) => visibleRows.map(renderLineageRow)}
++          </ThreadLineageGroup>
++        </ThreadDetailsSection>
++      ) : null}
+       {sideChatsVisible ? (
+         <ThreadDetailsSection
+           headingId="thread-details-side-chats-heading"
+diff --git a/apps/web/src/components/chat/threadDetailsItems.ts b/apps/web/src/components/chat/threadDetailsItems.ts
+index 94de8e9102..728c731d07 100644
+--- a/apps/web/src/components/chat/threadDetailsItems.ts
++++ b/apps/web/src/components/chat/threadDetailsItems.ts
+@@ -24,6 +24,11 @@ export const THREAD_DETAILS_ITEMS = [
+     label: msg("Lineage", { $context: "thread details item: parent and child agents" }),
+     defaultVisible: true,
+   },
++  {
++    id: "subThreads",
++    label: msg("Sub threads", { $context: "threads this thread's agent started" }),
++    defaultVisible: true,
++  },
+   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
+   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
+   { id: "context", label: msg("Context window"), defaultVisible: false },
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index d4030bfc69..c943bc16d4 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -4449,6 +4449,8 @@
+   "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
+   "05d9e1b5134052c8": "Zum Ende scrollen",
+   "bd38472c5f411187": "Der Agent hat den Befehl nicht gesendet. Lehne ab und frage, was er ausführen möchte.",
++  "1fd78e29f1ae33d5": "Unter-Threads · {runningSubThreads} laufen",
++  "2bf91e052800b8d0": "Unter-Threads",
+   "01f7783b2627aceb": "Dieser Build ist angepasst. Nach dem offiziellen Update wird die Anpassung in einem Konsolenfenster für die neue Version neu gebaut, was einige Minuten dauert, danach öffnet sich T3 Code. Schlägt das fehl, öffnet sich das originale T3 Code; führe t3code-customize aus, um es erneut zu versuchen.",
+   "0b1d4882bad25071": "Dieser Build ist angepasst. Nach dem offiziellen Update öffnet sich das originale T3 Code. Um die Anpassung wiederherzustellen, führe t3code-customize in einem Terminal aus und folge den letzten Zeilen der Ausgabe.",
+   "ea106dd9877652ac": "Befehlsgenehmigung",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 1047003cbe..86430f4633 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -4448,6 +4448,8 @@
+   "f7e17fa98210e03d": "Drop files to attach",
+   "05d9e1b5134052c8": "Scroll to end",
+   "bd38472c5f411187": "The agent did not send the command. Deny it and ask what it wants to run.",
++  "1fd78e29f1ae33d5": "Sub threads · {runningSubThreads} running",
++  "2bf91e052800b8d0": "Sub threads",
+   "01f7783b2627aceb": "This build is customized. After the official update, the customization is rebuilt for the new version in a console window, which takes a few minutes, and then T3 Code opens. If that fails, stock T3 Code opens; run t3code-customize to try again.",
+   "0b1d4882bad25071": "This build is customized. After the official update, stock T3 Code opens. To bring the customization back, run t3code-customize in a terminal and follow its last lines.",
+   "ea106dd9877652ac": "Command approval",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 4900f1b59f..449bee343a 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -4446,6 +4446,8 @@
+   "f7e17fa98210e03d": "Suelta archivos para adjuntarlos",
+   "05d9e1b5134052c8": "Desplazarse al final",
+   "bd38472c5f411187": "El agente no envió el comando. Deniégalo y pregúntale qué quiere ejecutar.",
++  "1fd78e29f1ae33d5": "Subhilos · {runningSubThreads} en curso",
++  "2bf91e052800b8d0": "Subhilos",
+   "01f7783b2627aceb": "Esta versión está personalizada. Tras la actualización oficial, la personalización se vuelve a compilar para la nueva versión en una ventana de consola, lo que tarda unos minutos, y después se abre T3 Code. Si falla, se abre T3 Code original; ejecuta t3code-customize para volver a intentarlo.",
+   "0b1d4882bad25071": "Esta versión está personalizada. Tras la actualización oficial, se abre T3 Code original. Para recuperar la personalización, ejecuta t3code-customize en un terminal y sigue sus últimas líneas.",
+   "ea106dd9877652ac": "Aprobación de comando",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 71dd97d6e1..6776fd51b0 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -4447,6 +4447,8 @@
+   "f7e17fa98210e03d": "Déposez des fichiers pour les joindre",
+   "05d9e1b5134052c8": "Faire défiler jusqu’à la fin",
+   "bd38472c5f411187": "L’agent n’a pas envoyé la commande. Refusez et demandez-lui ce qu’il veut exécuter.",
++  "1fd78e29f1ae33d5": "Sous-fils · {runningSubThreads} en cours",
++  "2bf91e052800b8d0": "Sous-fils",
+   "01f7783b2627aceb": "Cette version est personnalisée. Après la mise à jour officielle, la personnalisation est recompilée pour la nouvelle version dans une fenêtre de console, ce qui prend quelques minutes, puis T3 Code s’ouvre. En cas d’échec, T3 Code d’origine s’ouvre ; exécutez t3code-customize pour réessayer.",
+   "0b1d4882bad25071": "Cette version est personnalisée. Après la mise à jour officielle, T3 Code d’origine s’ouvre. Pour retrouver la personnalisation, exécutez t3code-customize dans un terminal et suivez ses dernières lignes.",
+   "ea106dd9877652ac": "Approbation de commande",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 169fcc7f3e..e7a8147f77 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -4436,6 +4436,8 @@
+   "f7e17fa98210e03d": "ファイルをドロップして添付",
+   "05d9e1b5134052c8": "末尾までスクロール",
+   "bd38472c5f411187": "エージェントがコマンドを送信していません。拒否して、何を実行したいのか確認してください。",
++  "1fd78e29f1ae33d5": "サブスレッド · {runningSubThreads} 件実行中",
++  "2bf91e052800b8d0": "サブスレッド",
+   "01f7783b2627aceb": "このビルドはカスタマイズされています。公式アップデートの後、コンソールウィンドウで新しいバージョン向けにカスタマイズを再ビルドし（数分かかります）、その後 T3 Code が開きます。失敗した場合は標準の T3 Code が開きます。t3code-customize を実行して再試行してください。",
+   "0b1d4882bad25071": "このビルドはカスタマイズされています。公式アップデートの後は標準の T3 Code が開きます。カスタマイズを戻すには、ターミナルで t3code-customize を実行し、最後に表示される案内に従ってください。",
+   "ea106dd9877652ac": "コマンドの承認",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 3590337baf..3035274cce 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -4433,6 +4433,8 @@
+   "f7e17fa98210e03d": "첨부하려면 파일을 놓으세요",
+   "05d9e1b5134052c8": "끝으로 스크롤",
+   "bd38472c5f411187": "에이전트가 명령을 보내지 않았습니다. 거부하고 무엇을 실행하려는지 물어보세요.",
++  "1fd78e29f1ae33d5": "하위 스레드 · {runningSubThreads}개 실행 중",
++  "2bf91e052800b8d0": "하위 스레드",
+   "01f7783b2627aceb": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 콘솔 창에서 새 버전에 맞게 사용자 지정을 다시 빌드하며(몇 분 소요) 그다음 T3 Code가 열립니다. 실패하면 기본 T3 Code가 열리며, t3code-customize를 실행해 다시 시도하세요.",
+   "0b1d4882bad25071": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 기본 T3 Code가 열립니다. 사용자 지정을 되돌리려면 터미널에서 t3code-customize를 실행하고 마지막에 표시되는 안내를 따르세요.",
+   "ea106dd9877652ac": "명령 승인",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 62daf38860..b2d1a5241c 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -4446,6 +4446,8 @@
+   "f7e17fa98210e03d": "Solte os arquivos para anexar",
+   "05d9e1b5134052c8": "Rolar até o fim",
+   "bd38472c5f411187": "O agente não enviou o comando. Negue e pergunte o que ele quer executar.",
++  "1fd78e29f1ae33d5": "Subthreads · {runningSubThreads} em execução",
++  "2bf91e052800b8d0": "Subthreads",
+   "01f7783b2627aceb": "Esta versão é personalizada. Após a atualização oficial, a personalização é recompilada para a nova versão em uma janela de console, o que leva alguns minutos, e então o T3 Code abre. Se falhar, o T3 Code original abre; execute t3code-customize para tentar novamente.",
+   "0b1d4882bad25071": "Esta versão é personalizada. Após a atualização oficial, o T3 Code original abre. Para recuperar a personalização, execute t3code-customize em um terminal e siga as últimas linhas.",
+   "ea106dd9877652ac": "Aprovação de comando",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index dbebf3726e..631485696a 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -4446,6 +4446,8 @@
+   "f7e17fa98210e03d": "Перетащите файлы, чтобы прикрепить",
+   "05d9e1b5134052c8": "Прокрутить в конец",
+   "bd38472c5f411187": "Агент не передал команду. Отклоните запрос и спросите, что он хочет выполнить.",
++  "1fd78e29f1ae33d5": "Вложенные треды · выполняется: {runningSubThreads}",
++  "2bf91e052800b8d0": "Вложенные треды",
+   "01f7783b2627aceb": "Эта сборка изменена. После официального обновления изменения пересобираются для новой версии в окне консоли, это занимает несколько минут, затем открывается T3 Code. Если это не удастся, откроется исходный T3 Code; запустите t3code-customize, чтобы повторить попытку.",
+   "0b1d4882bad25071": "Эта сборка изменена. После официального обновления откроется исходный T3 Code. Чтобы вернуть изменения, запустите t3code-customize в терминале и следуйте последним строкам вывода.",
+   "ea106dd9877652ac": "Подтверждение команды",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 268d13907d..b7d3f25c93 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -4447,6 +4447,8 @@
+   "f7e17fa98210e03d": "Släpp filer för att bifoga",
+   "05d9e1b5134052c8": "Rulla till slutet",
+   "bd38472c5f411187": "Agenten skickade inte kommandot. Neka och fråga vad den vill köra.",
++  "1fd78e29f1ae33d5": "Undertrådar · {runningSubThreads} körs",
++  "2bf91e052800b8d0": "Undertrådar",
+   "01f7783b2627aceb": "Den här versionen är anpassad. Efter den officiella uppdateringen byggs anpassningen om för den nya versionen i ett konsolfönster, vilket tar några minuter, och sedan öppnas T3 Code. Om det misslyckas öppnas T3 Code i original; kör t3code-customize för att försöka igen.",
+   "0b1d4882bad25071": "Den här versionen är anpassad. Efter den officiella uppdateringen öppnas T3 Code i original. Kör t3code-customize i en terminal och följ de sista raderna för att få tillbaka anpassningen.",
+   "ea106dd9877652ac": "Godkännande av kommando",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 46e6c053d6..6c20a779ce 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -4452,6 +4452,8 @@
+   "f7e17fa98210e03d": "松开即可添加附件",
+   "05d9e1b5134052c8": "滚动到底部",
+   "bd38472c5f411187": "代理没有提供命令内容。请拒绝，并询问它想运行什么。",
++  "1fd78e29f1ae33d5": "子线程 · {runningSubThreads} 个运行中",
++  "2bf91e052800b8d0": "子线程",
+   "01f7783b2627aceb": "这是自定义版本。官方更新安装后，会在控制台窗口中为新版本重新构建自定义内容（需要几分钟），然后打开 T3 Code。如果失败，会打开原版 T3 Code；运行 t3code-customize 可重试。",
+   "0b1d4882bad25071": "这是自定义版本。官方更新安装后会打开原版 T3 Code。要恢复自定义内容，请在终端运行 t3code-customize，并按最后几行提示操作。",
+   "ea106dd9877652ac": "命令审批",
+diff --git a/apps/web/src/state/subThreads.ts b/apps/web/src/state/subThreads.ts
+new file mode 100644
+index 0000000000..e9c90efcc5
+--- /dev/null
++++ b/apps/web/src/state/subThreads.ts
+@@ -0,0 +1,61 @@
++import { useAtomValue } from "@effect/atom-react";
++import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
++import { isSubThreadOf } from "@t3tools/client-runtime/state/sub-threads";
++import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
++import type { OrchestrationV2ThreadFamily, ScopedThreadRef } from "@t3tools/contracts";
++import { Atom } from "effect/reactivity";
++import { useEffect } from "react";
++
++import { appAtomRegistry } from "../rpc/atomRegistry";
++import { environmentThreadShells, threadFamilies } from "./threads";
++
++const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
++
++// Only the sub threads of the family: its provider-native children would fill every list that
++// reads shell rows.
++const subThreadRowsAtom = Atom.family((key: string) => {
++  const ref = parseThreadKey(key);
++  return Atom.make((get): ReadonlyArray<OrchestrationV2ThreadFamily> => {
++    const family = selectEnvironmentQueryData(
++      get(threadFamilies.familyAtom(ref.environmentId, ref.threadId)),
++    );
++    if (family === null) return EMPTY_READS;
++    const threads = family.threads.filter((thread) =>
++      isSubThreadOf(ref, ref.environmentId, thread),
++    );
++    return threads.length === 0 ? EMPTY_READS : [{ ...family, threads }];
++  }).pipe(Atom.withLabel(`web-sub-thread-rows:${key}`));
++});
++
++/**
++ * The sub threads of a thread in every connected environment. The shell leaves out idle ones, so
++ * they are read from the thread's family and stay in the shell rows while this is mounted.
++ */
++export function useSubThreads(
++  ref: ScopedThreadRef,
++  enabled: boolean,
++): ReadonlyArray<EnvironmentThreadShell> {
++  const key = threadKey(ref);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the thread's idle sub threads in the thread family registry while its list is shown
++  useEffect(() => {
++    if (!enabled) return;
++    const { environmentId, threadId } = parseThreadKey(key);
++    const release = threadFamilies.mountRows(
++      appAtomRegistry,
++      environmentId,
++      `sub-threads:${key}`,
++      subThreadRowsAtom(key),
++    );
++    // A failed read would otherwise last until this client reconnects.
++    if (
++      threadFamilyRead(appAtomRegistry.get(threadFamilies.familyAtom(environmentId, threadId))) ===
++      "failed"
++    ) {
++      threadFamilies.refresh(appAtomRegistry, environmentId, threadId);
++    }
++    return release;
++  }, [enabled, key]);
++  return useAtomValue(environmentThreadShells.subThreadsAtom(ref));
++}
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 38b1e6bf2b..ba57060eec 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -415,6 +415,10 @@
+       "types": "./src/state/threadActivityAnnouncement.ts",
+       "default": "./src/state/threadActivityAnnouncement.ts"
+     },
++    "./state/sub-threads": {
++      "types": "./src/state/subThreads.ts",
++      "default": "./src/state/subThreads.ts"
++    },
+     "./state/subagent-display": {
+       "types": "./src/state/subagentDisplay.ts",
+       "default": "./src/state/subagentDisplay.ts"
+diff --git a/packages/client-runtime/src/state/subThreads.test.ts b/packages/client-runtime/src/state/subThreads.test.ts
+new file mode 100644
+index 0000000000..fe7b7337fd
+--- /dev/null
++++ b/packages/client-runtime/src/state/subThreads.test.ts
+@@ -0,0 +1,109 @@
++import { EnvironmentId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { presentThreadShell } from "./models.ts";
++import { v2Now, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
++import {
++  compareSubThreads,
++  isSubThreadOf,
++  isSubThreadPutAway,
++  subThreadOrder,
++} from "./subThreads.ts";
++
++const environmentId = EnvironmentId.make("environment");
++const remoteEnvironmentId = EnvironmentId.make("remote");
++const parent = { environmentId, threadId: ThreadId.make("parent") };
++
++const child = {
++  ...v2ThreadShell,
++  id: ThreadId.make("child"),
++  creationSource: "mcp" as const,
++  lineage: {
++    rootThreadId: parent.threadId,
++    parentThreadId: parent.threadId,
++    relationshipToParent: "subagent" as const,
++  },
++};
++const delegated = {
++  ...v2ThreadShell,
++  id: ThreadId.make("delegated"),
++  delegatedFrom: { ...parent, title: "Parent" },
++};
++
++describe("sub threads", () => {
++  it("are the threads the agent started that take messages, here or on linked machines", () => {
++    expect(isSubThreadOf(parent, environmentId, child)).toBe(true);
++    expect(isSubThreadOf(parent, remoteEnvironmentId, delegated)).toBe(true);
++    // The provider's own subagents take no messages.
++    expect(isSubThreadOf(parent, environmentId, { ...child, creationSource: "provider" })).toBe(
++      false,
++    );
++    // The same thread id in another environment is another thread.
++    expect(isSubThreadOf(parent, remoteEnvironmentId, child)).toBe(false);
++    expect(
++      isSubThreadOf({ ...parent, environmentId: remoteEnvironmentId }, environmentId, delegated),
++    ).toBe(false);
++    expect(
++      isSubThreadOf(parent, environmentId, {
++        ...child,
++        lineage: { ...child.lineage, relationshipToParent: "fork" },
++      }),
++    ).toBe(false);
++    expect(
++      isSubThreadOf(parent, environmentId, {
++        ...child,
++        lineage: { ...child.lineage, sideChat: true },
++      }),
++    ).toBe(false);
++    expect(isSubThreadOf(parent, environmentId, v2ThreadShell)).toBe(false);
++  });
++
++  it("list those that need the user first, then running ones, then the most recent", () => {
++    const shell = (id: string, patch: Partial<ReturnType<typeof presentThreadShell>> = {}) => ({
++      ...presentThreadShell(environmentId, { ...child, id: ThreadId.make(id) }),
++      runtime: null,
++      ...patch,
++    });
++    const running = presentThreadShell(environmentId, {
++      ...child,
++      latestRunId: RunId.make("run"),
++      status: "running",
++      activityRunStatus: "running",
++    }).runtime;
++    const rows = [
++      shell("old"),
++      shell("recent", { latestUserMessageAt: "2036-01-01T00:00:00.000Z" }),
++      shell("running", { runtime: running }),
++      shell("asking", { hasPendingApprovals: true }),
++    ];
++    expect(
++      rows
++        .map((thread) => ({ id: thread.id, order: subThreadOrder(thread) }))
++        .sort((left, right) => compareSubThreads(left.order, right.order))
++        .map(({ id }) => id),
++    ).toEqual(["asking", "running", "recent", "old"]);
++  });
++
++  it("put settled and archived ones away unless they need the user again", () => {
++    const settled = {
++      ...presentThreadShell(environmentId, child),
++      settledOverride: "settled" as const,
++      runtime: null,
++    };
++    expect(isSubThreadPutAway({ ...settled, settledOverride: null })).toBe(false);
++    expect(isSubThreadPutAway(settled)).toBe(true);
++    expect(
++      isSubThreadPutAway({ ...settled, settledOverride: null, archivedAt: settled.createdAt }),
++    ).toBe(true);
++    expect(isSubThreadPutAway({ ...settled, hasPendingUserInput: true })).toBe(false);
++    const asking = presentThreadShell(environmentId, {
++      ...child,
++      pendingRuntimeRequest: {
++        id: RuntimeRequestId.make("request"),
++        kind: "command",
++        createdAt: v2Now,
++      },
++    });
++    expect(isSubThreadPutAway({ ...asking, settledOverride: "settled" })).toBe(false);
++  });
++});
+diff --git a/packages/client-runtime/src/state/subThreads.ts b/packages/client-runtime/src/state/subThreads.ts
+new file mode 100644
+index 0000000000..d4ec5ce3de
+--- /dev/null
++++ b/packages/client-runtime/src/state/subThreads.ts
+@@ -0,0 +1,93 @@
++import {
++  type EnvironmentId,
++  isProviderNativeSubagentThread,
++  type OrchestrationV2ThreadShell,
++  type ScopedThreadRef,
++} from "@t3tools/contracts";
++
++import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
++
++/**
++ * Whether `thread` is a sub thread of `parent`: one its agent started with a thread of its own
++ * that the user can talk to. Provider-native subagents take no messages, so they are not.
++ */
++export function isSubThreadOf(
++  parent: ScopedThreadRef,
++  environmentId: EnvironmentId,
++  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource" | "delegatedFrom">,
++): boolean {
++  // Stored as null at runtime when the thread was not delegated from a linked environment.
++  if (thread.delegatedFrom != null) {
++    return (
++      thread.delegatedFrom.environmentId === parent.environmentId &&
++      thread.delegatedFrom.threadId === parent.threadId
++    );
++  }
++  return (
++    environmentId === parent.environmentId &&
++    thread.lineage.parentThreadId === parent.threadId &&
++    thread.lineage.relationshipToParent === "subagent" &&
++    thread.lineage.sideChat !== true &&
++    !isProviderNativeSubagentThread(thread)
++  );
++}
++
++type SubThreadShell = Pick<
++  EnvironmentThreadShell,
++  | "hasPendingApprovals"
++  | "hasPendingUserInput"
++  | "pendingSubagentRequest"
++  | "runtime"
++  | "settledOverride"
++  | "archivedAt"
++  | "latestRun"
++  | "latestUserMessageAt"
++  | "createdAt"
++>;
++
++export function subThreadNeedsUser(thread: SubThreadShell): boolean {
++  return (
++    thread.hasPendingApprovals ||
++    thread.hasPendingUserInput ||
++    (thread.pendingSubagentRequest ?? null) !== null
++  );
++}
++
++/** A settled or archived sub thread is put away, unless it runs or needs the user again. */
++export function isSubThreadPutAway(thread: SubThreadShell): boolean {
++  return (
++    (thread.settledOverride === "settled" || thread.archivedAt !== null) &&
++    !subThreadNeedsUser(thread) &&
++    !threadRuntimeIsActive(thread.runtime)
++  );
++}
++
++/** Where a sub thread sorts: those that need the user, then running ones, then the most recent. */
++export interface SubThreadOrder {
++  readonly rank: "needsUser" | "running" | "idle";
++  /** When something last happened in it, in epoch milliseconds. */
++  readonly at: number;
++}
++
++export function subThreadOrder(thread: SubThreadShell): SubThreadOrder {
++  return {
++    rank: subThreadNeedsUser(thread)
++      ? "needsUser"
++      : threadRuntimeIsActive(thread.runtime)
++        ? "running"
++        : "idle",
++    at: Math.max(
++      ...[
++        thread.createdAt,
++        thread.latestUserMessageAt,
++        thread.latestRun?.requestedAt,
++        thread.latestRun?.completedAt,
++      ].map((at) => (at ? Date.parse(at) : 0)),
++    ),
++  };
++}
++
++const SUB_THREAD_RANKS = { needsUser: 0, running: 1, idle: 2 } as const;
++
++export const compareSubThreads = (left: SubThreadOrder, right: SubThreadOrder): number =>
++  SUB_THREAD_RANKS[left.rank] - SUB_THREAD_RANKS[right.rank] || right.at - left.at;
+diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
+index 9210949afb..f4fb46d616 100644
+--- a/packages/client-runtime/src/state/threadShell.test.ts
++++ b/packages/client-runtime/src/state/threadShell.test.ts
+@@ -61,6 +61,44 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
+ }
+ 
+ describe("v2 thread shell lists", () => {
++  it("lists a thread's sub threads from every environment and keeps the list while nothing changes", () => {
++    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
++    const parent = v2ThreadShell;
++    const child = {
++      ...v2ThreadShell,
++      id: ThreadId.make("child"),
++      creationSource: "mcp" as const,
++      lineage: {
++        rootThreadId: parent.id,
++        parentThreadId: parent.id,
++        relationshipToParent: "subagent" as const,
++      },
++    };
++    const native = { ...child, id: ThreadId.make("native"), creationSource: "provider" as const };
++    const task = {
++      ...v2ThreadShell,
++      id: ThreadId.make("remote-task"),
++      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
++    };
++    const snapshot = { ...v2ShellSnapshot, threads: [parent, child, native] };
++    registry.set(snapshotAtom(environmentId), snapshot);
++    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [task] });
++    const subThreads = threads.subThreadsAtom({ environmentId, threadId: parent.id });
++    const dispose = registry.mount(subThreads);
++    const before = registry.get(subThreads);
++    expect(before.map((thread) => `${thread.environmentId}/${thread.id}`)).toEqual([
++      `${environmentId}/child`,
++      `${remoteEnvironmentId}/remote-task`,
++    ]);
++    registry.set(snapshotAtom(environmentId), {
++      ...snapshot,
++      threads: [{ ...parent, title: "Renamed" }, child, native],
++    });
++    expect(registry.get(subThreads)).toBe(before);
++    dispose();
++    registry.dispose();
++  });
++
+   it("builds no child index while no child asks for input", () => {
+     const { registry, threads, snapshotAtom } = makeHarness();
+     let parentIdReads = 0;
+diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
+index 5aeda960fa..5e2805eea9 100644
+--- a/packages/client-runtime/src/state/threadShell.ts
++++ b/packages/client-runtime/src/state/threadShell.ts
+@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
+ 
+ import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+ import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
++import { isSubThreadOf } from "./subThreads.ts";
+ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
+ import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+ import {
+@@ -608,6 +609,28 @@ export function createEnvironmentThreadShellAtoms(input: {
+     }).pipe(Atom.withLabel(`environment-side-chats:${key}`));
+   });
+ 
++  // The threads this one's agent started and the user can talk to, in every connected
++  // environment. Children of linked environments carry the parent they were delegated from.
++  const subThreadsAtomFamily = Atom.family((key: string) => {
++    const ref = parseThreadKey(key);
++    let previous = EMPTY_THREAD_SHELLS;
++    return Atom.make((get) => {
++      const next: EnvironmentThreadShell[] = [];
++      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
++        for (const thread of get(environmentThreadsAtom(environmentId))) {
++          if (!isSubThreadOf(ref, environmentId, thread)) continue;
++          const shell = get(
++            quietThreadShellAtomFamily(threadKey({ environmentId, threadId: thread.id })),
++          );
++          if (shell !== null) next.push(shell);
++        }
++      }
++      if (arrayElementsEqual(previous, next)) return previous;
++      previous = next;
++      return next;
++    }).pipe(Atom.withLabel(`environment-sub-threads:${key}`));
++  });
++
+   const threadShellsForProjectRefsAtomFamily = Atom.family((key: string) => {
+     const projectRefs = parseProjectRefCollectionKey(key);
+     let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+@@ -811,5 +834,6 @@ export function createEnvironmentThreadShellAtoms(input: {
+     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
+     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
+     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
++    subThreadsAtom: (ref: ScopedThreadRef) => subThreadsAtomFamily(threadKey(ref)),
+   };
+ }
