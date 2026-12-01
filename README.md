@@ -139,88 +139,145 @@ On macOS, open **T3 Code (Customized)** from Spotlight, Launchpad or `~/Applicat
 
 ## Update
 
-There are two kinds of update. The command is the same:
+### 1. Find your case
 
-| What is new | Do this |
+Look at the T3 Code version in **Settings > About** and at the newest patch set under
+[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13**).
+
+| Installed T3 Code | Case |
 | --- | --- |
-| A T3 Code release | Update the **official app** first, then run `t3code-customize` |
-| Only these patches | Run `t3code-customize`; leave the official app alone |
+| Older than the newest patch set, or a new T3 Code release you want | **A**: update the official app, then the patches |
+| Same as the newest patch set | **B**: update the patches only |
 
-`t3code-customize` pulls the branch its checkout follows, reads the installed version and
-rebuilds if either changed. New features and fixes go into the newest patch set only:
-rebuilding an older T3 Code gives you that release's frozen patches, so update the
-official app to get them.
+With an older T3 Code, case B changes nothing: the tool rebuilds that release's frozen
+patches, so new features and fixes never arrive. Use case A. If you want a T3 Code newer
+than the newest patch set, see [When a nightly breaks the patches](#when-a-nightly-breaks-the-patches).
 
-Building does not touch a running T3 Code; the new build is used the next time T3 Code
-starts. **Quitting or restarting T3 Code ends the sessions its backends are running**,
-so wait for them to finish first.
+Before either case:
 
-### Windows Desktop with a WSL runtime
+- **Quitting or restarting T3 Code ends the sessions its backends are running.** Wait for
+  them to finish.
+- Run the tool in a terminal **outside T3 Code**; T3 Code's own terminal closes with it.
+- Building does not touch a running T3 Code. You only have to quit it where the steps say so.
 
-For a T3 Code release:
+### 2. Follow the steps for your host
 
-1. Quit the customized app fully.
-2. Update the official app: run the new installer, or open stock **T3 Code** from its
-   own shortcut, let it update, and quit it again.
-3. In a WSL terminal **outside T3 Code** (for example Windows Terminal, in the distro you
-   built from), run `t3code-customize`.
-4. Open **T3 Code (Customized)** from the Start menu. The first start installs the new
-   WSL runtime.
+#### Windows Desktop with a WSL runtime
 
-For the patches only, do step 3 at any time, then quit T3 Code and do step 4.
+**A. T3 Code and patches**
 
-### Windows (PowerShell)
+1. Close every T3 Code window, stock and customized.
+2. In Windows, install the official release: download `T3-Code-<version>-x64.exe` from the
+   [T3 Code releases](https://github.com/pingdotgg/t3code/releases) and run it. If it
+   opens stock T3 Code afterwards, close it again.
+3. Open Windows Terminal, in the WSL distro you built from (`wsl -l -v` lists them).
+4. Run `t3code-customize` and wait for `Done in … min: T3 Code <version> …`.
+5. Run `t3code-customize status`. **Customized build** must show the new version and
+   **Next launch opens** must say `customized build`.
+6. Open **T3 Code (Customized)** from the Start menu. The first start installs the new WSL
+   runtime.
 
-The same steps, but run the tool in PowerShell; there is no WSL runtime to install. If `t3code-customize` is not on PATH, use
-`%LOCALAPPDATA%\t3code-customize\bin\t3code-customize.cmd`, or
-`python .\t3code-customize build` in the checkout.
+**B. Patches only**
 
-### macOS
+1. Open Windows Terminal, in the WSL distro you built from.
+2. Run `t3code-customize`. It ends with `Done in … min`, or `Already up to date` if there
+   was nothing new.
+3. Run `t3code-customize status`. **Customized build** must show the new build time and
+   **Next launch opens** must say `customized build`.
+4. Close every T3 Code window.
+5. Open **T3 Code (Customized)** from the Start menu. The first start installs the new WSL
+   runtime.
 
-1. For a T3 Code release, let T3 Code update itself as usual.
-2. In Terminal, run `t3code-customize` (or `~/.local/bin/t3code-customize`).
-3. Quit T3 Code fully (Cmd+Q) and open it again: as usual if the tool says so (the
-   `boot.cjs` route), otherwise with **T3 Code (Customized)**.
+#### Windows (PowerShell)
 
-A T3 Code update also replaces the `boot.cjs` line, so T3 Code starts stock until step 2.
+If `t3code-customize` is not on PATH, use
+`& "$env:LOCALAPPDATA\t3code-customize\bin\t3code-customize.cmd"` in its place.
+
+**A. T3 Code and patches**
+
+1. Close every T3 Code window, stock and customized.
+2. Download `T3-Code-<version>-x64.exe` from the
+   [T3 Code releases](https://github.com/pingdotgg/t3code/releases) and run it. If it
+   opens stock T3 Code afterwards, close it again.
+3. Open PowerShell, run `t3code-customize` and wait for `Done in … min: T3 Code <version> …`.
+4. Run `t3code-customize status` and check the version and `customized build`.
+5. Open **T3 Code (Customized)** from the Start menu.
+
+**B. Patches only**
+
+1. Open PowerShell and run `t3code-customize`.
+2. Run `t3code-customize status` and check the build time and `customized build`.
+3. Close every T3 Code window.
+4. Open **T3 Code (Customized)** from the Start menu.
+
+#### macOS
+
+If `t3code-customize` is not on PATH, use `~/.local/bin/t3code-customize` in its place.
+
+**A. T3 Code and patches**
+
+1. Let T3 Code update itself as usual. It starts stock until the next steps are done; on the
+   `boot.cjs` route the update removes the added line.
+2. Open Terminal, run `t3code-customize` and wait for `Done in … min: T3 Code <version> …`.
+3. Run `t3code-customize status` and check the version and `customized build`.
+4. Quit T3 Code fully (Cmd+Q) and open it again the way the tool's last lines say: as usual
+   on the `boot.cjs` route, otherwise with **T3 Code (Customized)**.
+
+**B. Patches only**
+
+1. Open Terminal and run `t3code-customize`.
+2. Run `t3code-customize status` and check the build time and `customized build`.
+3. Quit T3 Code fully (Cmd+Q) and open it again the way the tool's last lines say.
+
 See the [macOS guide](docs/macos.md) for permissions and problems.
 
-### Linux desktop (AppImage)
+#### Linux desktop (AppImage)
 
-1. For a T3 Code release, let T3 Code update itself, or replace the AppImage.
-2. Run `t3code-customize` in a terminal.
-3. Quit T3 Code fully and open **T3 Code (Customized)**.
+**A. T3 Code and patches**
 
-### Hosts that only run a T3 Code backend (SSH, VPS)
+1. Let T3 Code update itself, or close it and replace the AppImage.
+2. In a terminal, run `t3code-customize` and wait for `Done in … min: T3 Code <version> …`.
+3. Run `t3code-customize status` and check the version and `customized build`.
+4. Close T3 Code and open **T3 Code (Customized)** from the app launcher.
+
+**B. Patches only**
+
+1. In a terminal, run `t3code-customize`.
+2. Run `t3code-customize status` and check the build time and `customized build`.
+3. Close T3 Code and open **T3 Code (Customized)** from the app launcher.
+
+#### Hosts that only run a T3 Code backend (SSH, VPS)
 
 Not supported: the tool patches the desktop app and the WSL runtime inside it. Update T3
 Code there the way you installed it; that backend stays stock, so values that the patched
 server measures are missing for its threads.
 
-### Check that it worked
+### 3. Check in T3 Code
 
-- `t3code-customize status` shows the version under **Customized build** and
-  **Next launch opens: customized build**.
-- **Settings > About** shows the same version with "(Customized)".
-- With a WSL runtime, `t3code-customize check` reports the running runtime, read-only.
+- **Settings > About** shows the version with "(Customized)".
+- With a WSL runtime, `t3code-customize check` (read-only) shows
+  `Running runtime: … (customized, …)` and `Windows desktop: customized`.
 
-If T3 Code was updated but the tool was not run yet, the launcher opens stock T3 Code and
-nothing is lost. Windows customized copies of 0.1.13 and later check the official update
-feed but never download or install: when a new release is out, the sidebar, the version
-row in **Settings > About** and the update button's tooltip say so. Builds from the 0.1.12
-set do not check, so look for new releases yourself.
+### If something is off
 
-### Change the branch of an existing checkout
+- **Stock T3 Code opened:** the official app was updated after the last build. Run
+  `t3code-customize` again. Nothing is lost.
+- **The version or a fix is still the old one:** the official app is older than the newest
+  patch set. Do case A.
+- **`Already up to date`, but you expected new patches:** the checkout follows another
+  branch. `cat ~/.local/bin/t3code-customize` shows where the checkout is (`install.sh` uses
+  `~/.local/share/t3code-customize/repo`, `install.ps1` uses
+  `%LOCALAPPDATA%\t3code-customize\repo`). If it was cloned from this repository, run there:
 
-`t3code-customize` follows whatever branch its checkout is on. The wrapper shows where that
-checkout is (`cat ~/.local/bin/t3code-customize`; `install.sh` uses
-`~/.local/share/t3code-customize/repo`, `install.ps1` uses
-`%LOCALAPPDATA%\t3code-customize\repo`). If it was cloned from this repository, switch it there:
+  ```sh
+  git fetch origin
+  git switch wsl-runtime
+  ```
 
-```sh
-git fetch origin
-git switch wsl-runtime
-```
+- **No update notice:** Windows customized copies of 0.1.13 and later check the official
+  feed, never download or install, and show a new release in the sidebar, in
+  **Settings > About** and on the update button. The 0.1.12 set does not check, so look
+  for new releases yourself.
 
 ## When a nightly breaks the patches
 

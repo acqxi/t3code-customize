@@ -91,66 +91,118 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 
 ## 更新
 
-更新分成兩種，執行的指令相同：
+### 1. 先確認是哪一種情況
 
-| 有什麼更新 | 怎麼做 |
+看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡最新的 patch 組（目前是 **0.1.13**）。
+
+| 已安裝的 T3 Code | 情況 |
 | --- | --- |
-| T3 Code 出新版 | 先更新**官方 App**，再執行 `t3code-customize` |
-| 只有這裡的 patch 更新 | 執行 `t3code-customize`，官方 App 不用動 |
+| 比最新的 patch 組舊，或你想升級到 T3 Code 新版 | **A**：先更新官方 App，再更新 patch |
+| 跟最新的 patch 組相同 | **B**：只更新 patch |
 
-`t3code-customize` 會抓取它所在分支的最新內容、讀取已安裝的版本，任一項有變動就重新建置。新功能與修正只會加進最新的 patch 組：在較舊的 T3 Code 上重新建置，拿到的是該版本凍結的 patch，所以要先更新官方 App 才會有。
+T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版本凍結的 patch，拿不到新功能與修正，所以要做 A。想用的 T3 Code 比最新的 patch 組還新時，請見〈[nightly 更新讓 patch 失效時](#nightly-更新讓-patch-失效時)〉。
 
-建置不會影響執行中的 T3 Code，下次啟動 T3 Code 才會用到新的建置結果。**結束或重新啟動 T3 Code 會中斷它的後端正在執行的工作階段**，請先等工作跑完。
+不論哪一種，先注意：
 
-### 後端在 WSL 執行的 Windows 桌面版
+- **結束或重新啟動 T3 Code 會中斷它的後端正在執行的工作階段**，請先等工作跑完。
+- 在 **T3 Code 以外**的終端機執行工具；T3 Code 內建的終端機會跟著它一起關閉。
+- 建置不會影響執行中的 T3 Code，只有步驟寫到時才需要關閉它。
 
-T3 Code 出新版時：
+### 2. 照你的主機操作
 
-1. 完全結束客製版。
-2. 更新官方 App：執行新版安裝程式；或從原本的捷徑開啟原版 **T3 Code**，讓它更新完再結束。
-3. 在 **T3 Code 以外**的 WSL 終端機（例如 Windows Terminal，開啟當初建置用的發行版）執行 `t3code-customize`。
-4. 從「開始」功能表開啟 **T3 Code (Customized)**。第一次啟動會安裝新的 WSL runtime。
+#### 後端在 WSL 執行的 Windows 桌面版
 
-只有 patch 更新時，隨時可以先做步驟 3，之後結束 T3 Code 再做步驟 4。
+**A. 更新 T3 Code 與 patch**
 
-### Windows（PowerShell）
+1. 關閉所有 T3 Code 視窗，原版與客製版都要關。
+2. 在 Windows 安裝官方新版：從 [T3 Code releases](https://github.com/pingdotgg/t3code/releases) 下載 `T3-Code-<版本>-x64.exe` 並執行。安裝完如果自動開啟原版，請再關掉。
+3. 開啟 Windows Terminal，進入當初建置用的 WSL 發行版（`wsl -l -v` 可列出）。
+4. 執行 `t3code-customize`，等到出現 `Done in … min: T3 Code <版本> …`。
+5. 執行 `t3code-customize status`：**Customized build** 要是新版本，**Next launch opens** 要是 `customized build`。
+6. 從「開始」功能表開啟 **T3 Code (Customized)**。第一次啟動會安裝新的 WSL runtime。
 
-步驟相同，但在 PowerShell 執行工具，也沒有新的 WSL runtime 要安裝。如果 `t3code-customize` 不在 PATH 中，請用 `%LOCALAPPDATA%\t3code-customize\bin\t3code-customize.cmd`，或在儲存庫資料夾執行 `python .\t3code-customize build`。
+**B. 只更新 patch**
 
-### macOS
+1. 開啟 Windows Terminal，進入當初建置用的 WSL 發行版。
+2. 執行 `t3code-customize`。結束時會顯示 `Done in … min`；沒有新內容則顯示 `Already up to date`。
+3. 執行 `t3code-customize status`：**Customized build** 要是新的建置時間，**Next launch opens** 要是 `customized build`。
+4. 關閉所有 T3 Code 視窗。
+5. 從「開始」功能表開啟 **T3 Code (Customized)**。第一次啟動會安裝新的 WSL runtime。
 
-1. T3 Code 出新版時，照平常讓 T3 Code 自己更新。
-2. 在「終端機」執行 `t3code-customize`（或 `~/.local/bin/t3code-customize`）。
-3. 完全結束 T3 Code（Cmd+Q）再開啟：工具說照平常開啟時（`boot.cjs` 方式）就照平常開，否則開 **T3 Code (Customized)**。
+#### Windows（PowerShell）
 
-T3 Code 更新時也會換掉 `boot.cjs` 那一行，所以在步驟 2 之前開啟的是原版。權限與疑難排解請見 [macOS 說明](docs/macos.md)。
+如果 `t3code-customize` 不在 PATH 中，請改用 `& "$env:LOCALAPPDATA\t3code-customize\bin\t3code-customize.cmd"`。
 
-### Linux 桌面版（AppImage）
+**A. 更新 T3 Code 與 patch**
 
-1. T3 Code 出新版時，讓 T3 Code 自己更新，或換掉 AppImage。
-2. 在終端機執行 `t3code-customize`。
-3. 完全結束 T3 Code，再開啟 **T3 Code (Customized)**。
+1. 關閉所有 T3 Code 視窗，原版與客製版都要關。
+2. 從 [T3 Code releases](https://github.com/pingdotgg/t3code/releases) 下載 `T3-Code-<版本>-x64.exe` 並執行。安裝完如果自動開啟原版，請再關掉。
+3. 開啟 PowerShell，執行 `t3code-customize`，等到出現 `Done in … min: T3 Code <版本> …`。
+4. 執行 `t3code-customize status`，確認版本與 `customized build`。
+5. 從「開始」功能表開啟 **T3 Code (Customized)**。
 
-### 只執行 T3 Code 後端的主機（SSH、VPS）
+**B. 只更新 patch**
+
+1. 開啟 PowerShell，執行 `t3code-customize`。
+2. 執行 `t3code-customize status`，確認建置時間與 `customized build`。
+3. 關閉所有 T3 Code 視窗。
+4. 從「開始」功能表開啟 **T3 Code (Customized)**。
+
+#### macOS
+
+如果 `t3code-customize` 不在 PATH 中，請改用 `~/.local/bin/t3code-customize`。
+
+**A. 更新 T3 Code 與 patch**
+
+1. 照平常讓 T3 Code 自己更新。做完後面的步驟之前，開啟的是原版；使用 `boot.cjs` 方式時，更新會換掉加上去的那一行。
+2. 開啟「終端機」，執行 `t3code-customize`，等到出現 `Done in … min: T3 Code <版本> …`。
+3. 執行 `t3code-customize status`，確認版本與 `customized build`。
+4. 完全結束 T3 Code（Cmd+Q），再依工具最後幾行的說明開啟：`boot.cjs` 方式照平常開啟，否則開 **T3 Code (Customized)**。
+
+**B. 只更新 patch**
+
+1. 開啟「終端機」，執行 `t3code-customize`。
+2. 執行 `t3code-customize status`，確認建置時間與 `customized build`。
+3. 完全結束 T3 Code（Cmd+Q），再依工具最後幾行的說明開啟。
+
+權限與疑難排解請見 [macOS 說明](docs/macos.md)。
+
+#### Linux 桌面版（AppImage）
+
+**A. 更新 T3 Code 與 patch**
+
+1. 讓 T3 Code 自己更新，或關閉它再換掉 AppImage。
+2. 在終端機執行 `t3code-customize`，等到出現 `Done in … min: T3 Code <版本> …`。
+3. 執行 `t3code-customize status`，確認版本與 `customized build`。
+4. 關閉 T3 Code，再從應用程式選單開啟 **T3 Code (Customized)**。
+
+**B. 只更新 patch**
+
+1. 在終端機執行 `t3code-customize`。
+2. 執行 `t3code-customize status`，確認建置時間與 `customized build`。
+3. 關閉 T3 Code，再從應用程式選單開啟 **T3 Code (Customized)**。
+
+#### 只執行 T3 Code 後端的主機（SSH、VPS）
 
 不支援：工具只修改桌面 App 與它內含的 WSL runtime。請照當初的安裝方式更新那台的 T3 Code；那個後端維持原版，所以它的對話串不會有由客製伺服器測量的數值。
 
-### 確認是否成功
+### 3. 在 T3 Code 裡確認
 
-- `t3code-customize status` 的 **Customized build** 顯示新的版本，而且是 **Next launch opens: customized build**。
-- **Settings > About** 顯示同一個版本與「(Customized)」。
-- 使用 WSL runtime 時，`t3code-customize check` 會以唯讀方式回報執行中的 runtime。
+- **Settings > About** 顯示版本與「(Customized)」。
+- 使用 WSL runtime 時，`t3code-customize check`（唯讀）會顯示 `Running runtime: … (customized, …)` 與 `Windows desktop: customized`。
 
-如果 T3 Code 已更新但還沒執行工具，啟動器會改開原版 T3 Code，不會遺失任何東西。0.1.13 以後的 Windows 客製版會檢查官方的更新來源，但不會下載或安裝；有新版本時，側欄、**Settings > About** 的版本列與更新按鈕的提示都會告訴你。用 0.1.12 那組 patch 建置的版本不會檢查，請自行留意新版本。
+### 結果不對時
 
-### 切換既有儲存庫的分支
+- **開啟的是原版**：上次建置之後官方 App 又更新了，再執行一次 `t3code-customize`。不會遺失任何東西。
+- **版本或修正還是舊的**：官方 App 比最新的 patch 組舊，請做 A。
+- **顯示 `Already up to date`，但應該有新的 patch**：儲存庫在別的分支。`cat ~/.local/bin/t3code-customize` 會顯示儲存庫位置（`install.sh` 用 `~/.local/share/t3code-customize/repo`，`install.ps1` 用 `%LOCALAPPDATA%\t3code-customize\repo`）。如果是從本儲存庫複製的，在該資料夾執行：
 
-`t3code-customize` 會跟著儲存庫目前所在的分支。包裝程式裡寫著儲存庫的位置（`cat ~/.local/bin/t3code-customize`；`install.sh` 用 `~/.local/share/t3code-customize/repo`，`install.ps1` 用 `%LOCALAPPDATA%\t3code-customize\repo`）。如果它是從本儲存庫複製的，請在該資料夾執行：
+  ```sh
+  git fetch origin
+  git switch wsl-runtime
+  ```
 
-```sh
-git fetch origin
-git switch wsl-runtime
-```
+- **沒有出現更新提醒**：0.1.13 以後的 Windows 客製版會檢查官方的更新來源，但不會下載或安裝；有新版時會顯示在側欄、**Settings > About** 與更新按鈕。0.1.12 那組不會檢查，請自行留意新版本。
 
 ## nightly 更新讓 patch 失效時
 
