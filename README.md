@@ -24,16 +24,24 @@ reused. Windows signature changes and platform restrictions are described below.
 
 ## Supported T3 Code versions
 
-Each supported release has its own patch set. The newest lives in `patches/<version>/`;
-older ones are frozen in git tags named `patches-<version>`, so the tree holds one copy.
-The tool reads your installed T3 Code's upstream commit and picks the matching set, from
-the tree or from its tag, so machines on different releases build from the same checkout.
-New features go into the newest set only.
+There are two versions, and they are independent:
 
-| T3 Code | Patch set | Status |
+- the **T3 Code version**, such as 0.1.13, is the official release you have installed;
+- the **patch version**, such as 1.0.0, is the release of these patches. One patch release
+  covers every supported T3 Code version, so updating the patches gives you the latest
+  ones for the T3 Code you have.
+
+**Settings > About** shows both, for example `0.1.12 (Customized 1.0.0)`, and so does
+`t3code-customize status`. Patch releases are tagged `release-<patch version>`.
+
+Each supported T3 Code version has its own set in `patches/<T3 Code version>/`; the tool
+reads your installed T3 Code's upstream commit and picks the matching one. The newest three
+stable releases are kept up to date, starting with 0.1.12.
+
+| T3 Code | Patch set | Differences |
 | --- | --- | --- |
-| 0.1.13 | `patches/0.1.13` | supported |
-| 0.1.12 | tag `patches-0.1.12` | supported, frozen |
+| 0.1.13 | `patches/0.1.13` | |
+| 0.1.12 | `patches/0.1.12` | Antigravity commands on approval cards are shown trimmed, as that release does |
 
 A release without its own set is built from the closest older set. If those patches
 no longer apply, see [When a nightly breaks the patches](#when-a-nightly-breaks-the-patches);
@@ -148,17 +156,16 @@ Do this for each machine on its own. Run the commands on the machine you want to
 T3 Code can show several (its Environments map lists them, for example two PCs that each
 have their own WSL distro), and each has its own T3 Code version, checkout and build.
 
-Look at the T3 Code version in **Settings > About** and at the newest patch set under
-[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13**).
+Look at the T3 Code version in **Settings > About** and at the patch sets under
+[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.12** and **0.1.13**).
 
 | Installed T3 Code | Case |
 | --- | --- |
-| Older than the newest patch set, or a new T3 Code release you want | **A**: update the official app, then the patches |
-| Same as the newest patch set | **B**: update the patches only |
+| Older than every patch set, or you want a newer T3 Code release | **A**: update the official app, then the patches |
+| Has a patch set | **B**: update the patches only |
 
-With an older T3 Code, case B changes nothing: the tool rebuilds that release's frozen
-patches, so new features and fixes never arrive. Use case A. If you want a T3 Code newer
-than the newest patch set, see [When a nightly breaks the patches](#when-a-nightly-breaks-the-patches).
+A T3 Code older than every patch set cannot get new patches; use case A. If you want a T3
+Code newer than the newest patch set, see [When a nightly breaks the patches](#when-a-nightly-breaks-the-patches).
 
 Before either case:
 
@@ -291,8 +298,8 @@ server measures are missing for its threads.
 
 - **Stock T3 Code opened:** the official app was updated after the last build. Run
   `t3code-customize` again. Nothing is lost.
-- **The version or a fix is still the old one:** the official app is older than the newest
-  patch set. Do case A.
+- **The patches are still the old ones:** compare `Patches here` with `Customized build` in
+  `t3code-customize status`. If they differ, build again and restart T3 Code (Customized).
 - **`Already up to date`, but you expected new patches:** the checkout follows another
   branch. `cat ~/.local/bin/t3code-customize` shows where the checkout is (`install.sh` uses
   `~/.local/share/t3code-customize/repo`, `install.ps1` uses
@@ -304,9 +311,9 @@ server measures are missing for its threads.
   ```
 
 - **No update offered, or "Automatic updates are disabled":** the build or its launcher is
-  older than this change. Run `t3code-customize` once and restart T3 Code (Customized). The
-  frozen 0.1.12 set does not offer updates the first time: install the official release by
-  hand (manual steps under your host).
+  older than this change. Run `t3code-customize` once, then close T3 Code and open T3 Code
+  (Customized) from the Start menu. To update by hand instead, see the manual steps under
+  your host.
 
 ## When a nightly breaks the patches
 
@@ -340,9 +347,9 @@ installed app, except for that one `boot.cjs` line on macOS releases with the in
 
 ## The patches
 
-The 0.1.13 set in `patches/0.1.13/`, applied in this order. Each patch adds its own
+The sets in `patches/<T3 Code version>/` hold the same patches, applied in this order. Each patch adds its own
 tests (listed in `checks.json`) and its strings in every web locale; later patches
-build on earlier ones. Frozen sets in tags keep their own numbering.
+build on earlier ones.
 
 | Patch | Feature | Mainly changes |
 | --- | --- | --- |

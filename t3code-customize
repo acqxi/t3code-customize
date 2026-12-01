@@ -195,25 +195,47 @@ def save(path, value):
     os.replace(temporary, path)
 
 
-# One patch set per supported T3 Code release: patches/<version>/ holds the
-# patches, base.txt (the upstream commit they apply to) and checks.json. Only the
-# newest set lives in the tree; older ones stay frozen in tags named
-# patches-<version>, and are read from those tags when an install needs them.
+# One patch set per T3 Code release: patches/<T3 Code version>/ holds the patches,
+# base.txt (the upstream commit they apply to) and checks.json. Every supported T3 Code
+# version is in the tree, so a pull brings the latest patches for all of them. The patches
+# have a version of their own (PATCH_VERSION), and each release of them is tagged
+# release-<patch version>. Sets that are no longer in the tree are read from the newest
+# release that still had them. Tags never move: a moved tag makes git fetch --tags fail.
 PATCH_SET = None
-ARCHIVE_TAG = 'patches-'
+RELEASE_TAG = 'release-'
+# One tag per T3 Code version, from before the patches had a version.
+LEGACY_TAG = 'patches-'
 
 
-def archived_sets():
-    """Older releases' sets, extracted from their tags into the cache."""
-    listed = subprocess.run(['git', 'tag', '--list', ARCHIVE_TAG + '*'], cwd=REPO,
-                            capture_output=True, text=True)
-    if listed.returncode:
-        return []
+def patch_version():
+    try:
+        return (REPO / 'PATCH_VERSION').read_text().strip()
+    except OSError:
+        return 'unknown'
+
+
+def git_lines(*args):
+    result = subprocess.run(['git', *args], cwd=REPO, capture_output=True, text=True)
+    return result.stdout.split() if result.returncode == 0 else []
+
+
+def archived_sets(current):
+    """Sets that left the tree, extracted from release tags into the cache."""
+    tags = git_lines('tag', '--list', RELEASE_TAG + '*', LEGACY_TAG + '*')
+    releases = sorted((tag for tag in tags if re.fullmatch(re.escape(RELEASE_TAG) + r'\d+(\.\d+)*', tag)),
+                      key=lambda tag: [int(part) for part in tag[len(RELEASE_TAG):].split('.')], reverse=True)
+    source = {}
+    for tag in releases:
+        for folder in git_lines('ls-tree', '--name-only', tag, 'patches/'):
+            source.setdefault(folder.rsplit('/', 1)[-1], tag)
+    for tag in tags:
+        if tag.startswith(LEGACY_TAG):
+            source.setdefault(tag[len(LEGACY_TAG):], tag)
     found = []
-    for tag in listed.stdout.split():
-        version = tag[len(ARCHIVE_TAG):]
-        commit = subprocess.run(['git', 'rev-parse', tag + '^{commit}'], cwd=REPO,
-                                capture_output=True, text=True).stdout.strip()
+    for version, tag in source.items():
+        if version in current:
+            continue
+        commit = ''.join(git_lines('rev-parse', tag + '^{commit}'))
         folder = CACHE / 'patch-sets' / version
         if (folder / '.tag').exists() and (folder / '.tag').read_text().strip() == commit:
             found.append(folder)
@@ -242,8 +264,7 @@ def patch_sets():
         return [root]
     current = [d for d in root.iterdir() if (d / 'base.txt').exists()]
     names = {d.name for d in current}
-    older = [d for d in archived_sets() if d.name not in names]
-    return sorted(current + older, key=version_key)
+    return sorted(current + archived_sets(names), key=version_key)
 
 
 def patch_dir():
@@ -281,6 +302,8 @@ def choose_patch_set(target):
 
 def recipe_hash():
     digest = hashlib.sha256()
+    # The patch version is shown in the app, so a new release of the patches is rebuilt too.
+    digest.update(patch_version().encode())
     for path in patches() + [patch_dir() / 'base.txt', checks_file(),
                              REPO / NAME, REPO / 'platform_support.py']:
         digest.update(path.name.encode() + path.read_bytes())
@@ -300,6 +323,10 @@ def extract_tar(archive, destination):
 
 
 # --- Finding the installed AppImage -------------------------------------------------
+
+def version_number(name):
+    return [int(part) for part in re.findall(r'\d+', name)]
+
 
 def version_key(path):
     return [int(part) if part.isdigit() else part for part in re.split(r'(\d+)', path.name)]
@@ -696,7 +723,8 @@ def typecheck_command(package):
 def build_bundles(env, version, stock_root, config, log, runtime=False):
     step('Building T3 Code...')
     # GITHUB_REPOSITORY points release-notes links at upstream, as in official builds.
-    env = dict(env, APP_VERSION=version, TMPDIR=str(CACHE / 'tmp'), GITHUB_REPOSITORY='pingdotgg/t3code', **config)
+    env = dict(env, APP_VERSION=version, TMPDIR=str(CACHE / 'tmp'), GITHUB_REPOSITORY='pingdotgg/t3code',
+               VITE_T3CODE_CUSTOMIZE_VERSION=patch_version(), **config)
     Path(env['TMPDIR']).mkdir(parents=True, exist_ok=True)
     packages = [SOURCE / 'apps' / app / 'package.json' for app in ('web', 'server', 'desktop')]
     # The desktop build regenerates this tracked file; put the committed copy back afterwards.
@@ -1107,7 +1135,8 @@ def build(args):
     app = installed_app(args.app)
     if args.app:
         save(CONFIG / 'config.json', {**load(CONFIG / 'config.json', {}), 'app': str(app.path)})
-    say('T3 Code: ' + str(app.path))
+    say(f'T3 Code: {app.path}')
+    say(f'Patches: {patch_version()}')
     route = mac_route(app) if MAC else None
     stock_fingerprint = fingerprint(app)
     state = load(STATE, {})
@@ -1167,7 +1196,7 @@ def build(args):
             say(f'    No patch set for {version} yet; porting the {PATCH_SET.name} set.')
         node_bin = ensure_node(log, required_node(target))
         env = build_env(node_bin)
-        step('Applying the patches...')
+        step(f'Applying the patches ({patch_version()}, for T3 Code {PATCH_SET.name})...')
         attempts = 2
         resume = ported = args.resume
         agent = None
@@ -1216,6 +1245,7 @@ def build(args):
                 say(f'    Added the loader line to {app.resources / "app.asar"}.')
             stock_fingerprint = fingerprint(app)
         save(STATE, {'stock': stock_fingerprint, 'version': version, 'commit': target, 'recipe': recipe_hash(),
+                     'patchVersion': patch_version(),
                      'build': str(destination), 'connect': len(config) == len(PUBLIC_CONFIG),
                      **({'wslRuntime': 'sha256-' + runtime_digest} if not MAC and runtime_digest else {}),
                      **({'macRoute': route} if route else {}),
@@ -1229,7 +1259,7 @@ def build(args):
         wsl.windows_remove_tree(app_job)
     install_launcher(app)
     minutes = max(1, round((time.time() - started) / 60))
-    say(f'\nDone in {minutes} min: T3 Code {version} with the stats bar.')
+    say(f'\nDone in {minutes} min: T3 Code {version} with patches {patch_version()}.')
     if ported:
         say(f'The ported patches were saved to {REPO / "patches" / version}.')
     if DISABLED.exists():
@@ -1390,7 +1420,10 @@ def cmd_status(args):
     state = load(STATE, {})
     target, notice = launch_target()
     say('Installed T3 Code:  ' + str(app.path))
-    say('Customized build:   ' + (f"{state['version']} (built {state['builtAt']})" if state else 'none yet'))
+    say('Customized build:   ' + (f"T3 Code {state['version']}, patches {state.get('patchVersion', 'before 1.0.0')} "
+                                  f"(built {state['builtAt']})" if state else 'none yet'))
+    say('Patches here:       ' + patch_version() + ' for T3 Code ' + ', '.join(sorted(
+        (d.name for d in (REPO / 'patches').iterdir() if (d / 'base.txt').exists()), key=version_number)))
     say('Switched:           ' + ('off' if DISABLED.exists() else 'on'))
     say('Next launch opens:  ' + ('customized build' if target != stock_target(app) else 'stock T3 Code'))
     if WINDOWS_FROM_WSL:
@@ -1537,6 +1570,7 @@ def cmd_uninstall(args):
 def main():
     parser = argparse.ArgumentParser(prog=NAME, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      epilog='With no command, it updates the patches and builds for your installed T3 Code.')
+    parser.add_argument('--version', action='version', version=f'patches {patch_version()}')
     sub = parser.add_subparsers(dest='command')
 
     def build_options(p):
@@ -1562,7 +1596,7 @@ def main():
     verify.add_argument('--patch-set', default='all', help='one release, such as 0.1.13, or all (default)')
     sub.add_parser('uninstall', help='remove the launcher, builds and caches')
     argv = sys.argv[1:]
-    if not argv or argv[0].startswith('-') and argv[0] not in ('-h', '--help'):
+    if not argv or argv[0].startswith('-') and argv[0] not in ('-h', '--help', '--version'):
         argv = ['build', *argv]
     args = parser.parse_args(argv)
     if not args.command:

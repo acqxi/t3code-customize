@@ -1,0 +1,2910 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Fri, 27 Nov 2026 01:36:00 +0800
+Subject: [PATCH 08/17] Usage limits: every provider in the composer and Thread
+ details
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Every enabled provider that reports limits, the thread's provider
+  first, each with its icon and its tightest window in the provider's
+  accent color (the theme's primary without one). Thread details lists
+  them grouped per provider. Each provider keeps only the windows that
+  apply to the model it runs, or last ran, in the thread.
+- A provider the thread or its subagents used that reports no limits, such
+  as Antigravity, says "Not reported" instead of dropping out. When its own
+  error told of a reached limit, the row counts down to that reset.
+- statsForNerdsUsageLimitsScope ("all" by default, or "current") limits
+  both to the thread's provider.
+- Each window is one row: label, a bar with a tick at an even pace, and
+  "55% left · 1d 6h" (statsForNerdsUsageLimitsDisplay: "left" by default,
+  or "used"). Spending ahead of pace tints the figure; the reading time,
+  source and pace live in the tooltip, and a provider heading shows how
+  old its newest reading is.
+- Both settings sit in Appearance > Stats for nerds, with reset buttons
+  and search entries. New catalog keys in every web locale.
+---
+ apps/web/src/components/ChatView.tsx          |  40 +-
+ .../chat/ComposerStats.logic.test.ts          | 430 ++++++++++++++++++
+ .../components/chat/ComposerStats.logic.ts    | 329 +++++++++++++-
+ .../web/src/components/chat/ComposerStats.tsx | 355 +++++++++++----
+ .../chat/ThreadDetailsUsage.logic.test.ts     | 131 ++++++
+ .../chat/ThreadDetailsUsage.logic.ts          | 115 +++++
+ .../components/chat/ThreadDetailsUsage.tsx    | 320 +++++++++++--
+ .../components/settings/SettingsPanels.tsx    |  10 +
+ .../settings/StatsForNerdsSettings.tsx        | 116 ++++-
+ .../src/components/settings/settingsSearch.ts |  16 +
+ apps/web/src/i18n/translations/de.json        |  21 +
+ apps/web/src/i18n/translations/en.json        |  21 +
+ apps/web/src/i18n/translations/es.json        |  21 +
+ apps/web/src/i18n/translations/fr.json        |  21 +
+ apps/web/src/i18n/translations/ja.json        |  21 +
+ apps/web/src/i18n/translations/ko.json        |  21 +
+ apps/web/src/i18n/translations/pt-BR.json     |  21 +
+ apps/web/src/i18n/translations/ru.json        |  21 +
+ apps/web/src/i18n/translations/sv.json        |  21 +
+ apps/web/src/i18n/translations/zh.json        |  21 +
+ packages/contracts/src/settings.ts            |  10 +
+ 21 files changed, 1935 insertions(+), 147 deletions(-)
+
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 89126ef24f..114fff2c34 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -358,7 +358,13 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
+ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
+ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
+ import { ComposerStats } from "./chat/ComposerStats";
+-import { selectComposerStatsTurns, selectRecordedCompactions } from "./chat/ComposerStats.logic";
++import {
++  lastModelsByProviderInstance,
++  usedProviderInstances,
++  selectComposerStatsTurns,
++  selectRecordedCompactions,
++  selectUsageLimitProviders,
++} from "./chat/ComposerStats.logic";
+ import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
+ import {
+   ComposerTurnPerformance,
+@@ -1469,6 +1475,18 @@ export default function ChatView(props: ChatViewProps) {
+       composerModelSelectionApplies ? composerSelectedModelSelection : null,
+       activeThread?.modelSelection,
+     ].find((selection) => selection?.instanceId === activeProviderInstanceId)?.model ?? null;
++  // Usage limits show each provider's pools for the model it runs (or last ran) in this thread.
++  const threadUsageModels = (() => {
++    const models = new Map(
++      serverProjection === null ? [] : lastModelsByProviderInstance(serverProjection),
++    );
++    if (activeProviderInstanceId !== null && activeUsageModel !== null) {
++      models.set(activeProviderInstanceId, activeUsageModel);
++    }
++    return models;
++  })();
++  const threadUsedProviders =
++    serverProjection === null ? undefined : usedProviderInstances(serverProjection);
+   const conversationProviderStatus =
+     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
+     activeProviderStatus;
+@@ -1613,7 +1631,6 @@ export default function ChatView(props: ChatViewProps) {
+     activeThreadLiveTokenUsage,
+     activeProviderThread,
+   );
+-  const activeUsageLimits = activeProviderStatus?.usageLimits;
+   // The model the composer shows, so the switch keeps it while changing subscription.
+   const subscriptionSwitchDraft = useComposerDraftModelState(composerDraftTarget);
+   const { selectedModel: subscriptionSwitchModel } = deriveEffectiveComposerModelState({
+@@ -1626,13 +1643,19 @@ export default function ChatView(props: ChatViewProps) {
+     projectModelSelection: activeProjectDefaultModelSelection,
+     settings,
+   });
+-  const activeProviderName =
+-    activeProviderStatus?.displayName?.trim() || activeProviderStatus?.instanceId || "";
+   const composerStats = (() => {
+     if (!settings.statsForNerdsEnabled) return null;
+-    const usageLimits = activeUsageLimits
+-      ? { limits: activeUsageLimits, providerName: activeProviderName }
+-      : null;
++    // Picker order and the project's enabled state, so a provider turned off here stays hidden.
++    const usageLimits = selectUsageLimitProviders(
++      providerInstanceEntries.map((entry) =>
++        entry.enabled === entry.snapshot.enabled
++          ? entry.snapshot
++          : { ...entry.snapshot, enabled: entry.enabled },
++      ),
++      activeProviderInstanceId,
++      settings.statsForNerdsUsageLimitsScope,
++      threadUsageModels,
++    );
+     if (!serverProjection)
+       return {
+         turn: null,
+@@ -4351,6 +4374,9 @@ export default function ChatView(props: ChatViewProps) {
+                   usage={{
+                     providerInstanceId: activeProviderInstanceId,
+                     model: activeUsageModel,
++                    models: threadUsageModels,
++                    ...(threadUsedProviders === undefined ? {} : { used: threadUsedProviders }),
++                    environmentId: activeThread.environmentId,
+                     providers: providerStatuses,
+                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+                     contextWindow: activeContextWindow,
+diff --git a/apps/web/src/components/chat/ComposerStats.logic.test.ts b/apps/web/src/components/chat/ComposerStats.logic.test.ts
+index 79b01fd80e..9fb2ce1954 100644
+--- a/apps/web/src/components/chat/ComposerStats.logic.test.ts
++++ b/apps/web/src/components/chat/ComposerStats.logic.test.ts
+@@ -1,6 +1,10 @@
+ import {
+   NodeId,
+   ProviderDriverKind,
++  EnvironmentId,
++  ProviderInstanceId,
++  type ServerProvider,
++  type ServerProviderUsageWindow,
+   ThreadId,
+   TurnItemId,
+   type OrchestrationV2TurnItem,
+@@ -12,7 +16,13 @@ import * as DateTime from "effect/DateTime";
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  composerLimitChips,
+   composerLimitDisplay,
++  formatLimitCountdown,
++  formatReadingAge,
++  limitDisplayPercent,
++  limitPaceTick,
++  newestReadingAgeMs,
+   composerLimitsFreshness,
+   deriveContextCompaction,
+   deriveResponseRate,
+@@ -22,6 +32,13 @@ import {
+   selectComposerLimitWindows,
+   selectComposerStatsTurns,
+   selectRecordedCompactions,
++  selectTightestLimitWindow,
++  selectUsageLimitProviders,
++  lastModelsByProviderInstance,
++  usedProviderInstances,
++  limitWindowModelScope,
++  shortLimitLabel,
++  type UsageLimitProviderEntry,
+ } from "./ComposerStats.logic";
+ 
+ const start = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
+@@ -533,3 +550,416 @@ describe("context compaction pressure", () => {
+     ).toMatchObject({ remainingTokens: 220_000, pressurePercentage: 90 });
+   });
+ });
++
++describe("usage limits across providers", () => {
++  const now = Date.parse("2026-10-04T16:00:00.000Z");
++  const checkedAt = new Date(now - 60_000).toISOString();
++  const limitWindow = (
++    id: string,
++    kind: "session" | "weekly",
++    usedPercent: number,
++    overrides: Partial<ServerProviderUsageWindow> = {},
++  ): ServerProviderUsageWindow => ({
++    id,
++    kind,
++    label: id,
++    usedPercent,
++    windowDurationMins: kind === "session" ? 300 : 10_080,
++    ...overrides,
++  });
++  const provider = (
++    instanceId: string,
++    windows: ReadonlyArray<ServerProviderUsageWindow> | null,
++    overrides: Partial<ServerProvider> = {},
++  ) =>
++    ({
++      instanceId: ProviderInstanceId.make(instanceId),
++      driver: "codex",
++      enabled: true,
++      installed: true,
++      ...(windows === null ? {} : { usageLimits: { checkedAt, windows: [...windows] } }),
++      ...overrides,
++    }) as ServerProvider;
++  const ids = (entries: ReadonlyArray<{ provider: ServerProvider }>) =>
++    entries.map((entry) => entry.provider.instanceId);
++
++  const codex = provider("codex", [limitWindow("five_hour", "session", 10)]);
++  const claude = provider("claude", [limitWindow("seven_day", "weekly", 40)]);
++  const antigravity = provider("antigravity", [limitWindow("five_hour", "session", 70)]);
++
++  it("lists the thread's provider first, then the others in their order", () => {
++    const entries = selectUsageLimitProviders(
++      [codex, claude, antigravity],
++      ProviderInstanceId.make("claude"),
++      "all",
++    );
++    expect(ids(entries)).toEqual(["claude", "codex", "antigravity"]);
++    expect(entries.map((entry) => entry.current)).toEqual([true, false, false]);
++  });
++
++  it("keeps only the thread's provider when scoped to it", () => {
++    expect(
++      ids(selectUsageLimitProviders([codex, claude], ProviderInstanceId.make("codex"), "current")),
++    ).toEqual(["codex"]);
++    expect(selectUsageLimitProviders([codex, claude], null, "current")).toEqual([]);
++  });
++
++  it("skips other providers that are off, missing or report no windows", () => {
++    const entries = selectUsageLimitProviders(
++      [
++        codex,
++        provider("disabled", [limitWindow("five_hour", "session", 5)], { enabled: false }),
++        provider("missing", [limitWindow("five_hour", "session", 5)], { installed: false }),
++        provider("offline", [limitWindow("five_hour", "session", 5)], {
++          availability: "unavailable",
++        }),
++        provider("none", null),
++        provider("empty", []),
++        claude,
++      ],
++      null,
++      "all",
++    );
++    expect(ids(entries)).toEqual(["codex", "claude"]);
++  });
++
++  it("picks the readable window closest to running out", () => {
++    const limits = {
++      checkedAt,
++      windows: [limitWindow("five_hour", "session", 30), limitWindow("seven_day", "weekly", 80)],
++    };
++    expect(selectTightestLimitWindow(limits, now)?.window.id).toBe("seven_day");
++  });
++
++  it("prefers a fresh window over a stale, higher one", () => {
++    const limits = {
++      checkedAt,
++      windows: [
++        limitWindow("five_hour", "session", 30),
++        limitWindow("seven_day", "weekly", 95, {
++          checkedAt: new Date(now - 10 * 60_000).toISOString(),
++        }),
++      ],
++    };
++    expect(selectTightestLimitWindow(limits, now)?.window.id).toBe("five_hour");
++  });
++
++  it("treats a window past its reset as empty", () => {
++    const limits = {
++      checkedAt,
++      windows: [
++        limitWindow("five_hour", "session", 99, {
++          resetsAt: new Date(now - 60_000).toISOString(),
++        }),
++        limitWindow("seven_day", "weekly", 20),
++      ],
++    };
++    expect(selectTightestLimitWindow(limits, now)?.window.id).toBe("seven_day");
++    expect(selectTightestLimitWindow(undefined, now)).toBeNull();
++  });
++
++  it("keeps every window for one provider and the tightest for several", () => {
++    const both = provider("both", [
++      limitWindow("five_hour", "session", 30),
++      limitWindow("seven_day", "weekly", 60),
++    ]);
++    const single = selectUsageLimitProviders([both], ProviderInstanceId.make("both"), "all");
++    expect(
++      composerLimitChips(single, now).map(({ chips }) => chips.map(({ shortLabel }) => shortLabel)),
++    ).toEqual([["5h", "Week"]]);
++
++    const several = selectUsageLimitProviders(
++      [both, codex],
++      ProviderInstanceId.make("both"),
++      "all",
++    );
++    expect(
++      composerLimitChips(several, now).map(({ entry, chips }) => [
++        entry.provider.instanceId,
++        chips.map(({ window }) => window.id),
++      ]),
++    ).toEqual([
++      ["both", ["seven_day"]],
++      ["codex", ["five_hour"]],
++    ]);
++  });
++});
++
++describe("usage limits for the thread's models", () => {
++  const now = Date.parse("2026-11-27T12:00:00.000Z");
++  const checkedAt = new Date(now - 60_000).toISOString();
++  const longAgo = new Date(now - 2 * 60 * 60_000).toISOString();
++  const window = (
++    id: string,
++    kind: ServerProviderUsageWindow["kind"],
++    label: string,
++    usedPercent: number,
++    overrides: Partial<ServerProviderUsageWindow> = {},
++  ): ServerProviderUsageWindow => ({
++    id,
++    kind,
++    label,
++    usedPercent,
++    windowDurationMins: kind === "session" ? 300 : 10_080,
++    ...overrides,
++  });
++  const provider = (
++    instanceId: string,
++    driver: string,
++    windows: ReadonlyArray<ServerProviderUsageWindow>,
++  ) =>
++    ({
++      instanceId: ProviderInstanceId.make(instanceId),
++      driver: ProviderDriverKind.make(driver),
++      enabled: true,
++      installed: true,
++      usageLimits: { checkedAt, windows: [...windows] },
++    }) as unknown as ServerProvider;
++  // The reported case: Claude's Fable pool has no reading, and of Antigravity's pools only the
++  // Gemini ones cover gemini-4-neon.
++  const claude = provider("claude", "claudeAgent", [
++    window("seven_day", "weekly", "Weekly", 49),
++    window("seven_day_fable", "weekly", "Weekly · Fable", 0, { checkedAt: longAgo }),
++  ]);
++  const codex = provider("codex", "codex", [window("seven_day", "weekly", "Weekly", 51)]);
++  const antigravity = provider("antigravity", "antigravity", [
++    window("3p-5h", "session", "Claude & GPT (shared) · 5-hour", 20),
++    window("gemini-5h", "session", "Gemini · 5-hour", 10, { checkedAt: longAgo }),
++    window("3p-weekly", "weekly", "Claude & GPT (shared) · Weekly", 30),
++    window("gemini-weekly", "weekly", "Gemini · Weekly", 40),
++    window("gemini-argon-weekly", "weekly", "Gemini Argon · Weekly", 95),
++  ]);
++  const shown = (entries: ReadonlyArray<{ entry: UsageLimitProviderEntry }>) =>
++    entries.map(({ entry }) => [entry.provider.instanceId, entry.limits.windows.map((w) => w.id)]);
++  const antigravityThread = new Map([[ProviderInstanceId.make("antigravity"), "gemini-4-neon"]]);
++
++  it("shows only the pools covering the thread's model, with a reading", () => {
++    const entries = selectUsageLimitProviders(
++      [claude, codex, antigravity],
++      ProviderInstanceId.make("antigravity"),
++      "all",
++      antigravityThread,
++    );
++    expect(shown(composerLimitChips(entries, now))).toEqual([
++      ["antigravity", ["gemini-weekly"]],
++      ["claude", ["seven_day"]],
++      ["codex", ["seven_day"]],
++    ]);
++  });
++
++  it("picks the tightest chip from the same pools", () => {
++    const entries = selectUsageLimitProviders(
++      [antigravity, codex],
++      ProviderInstanceId.make("antigravity"),
++      "all",
++      antigravityThread,
++    );
++    // Argon's 95% does not meter gemini-4-neon, so it never becomes the chip.
++    expect(
++      composerLimitChips(entries, now).map(({ chips }) => chips.map((chip) => chip.window.id)),
++    ).toEqual([["gemini-weekly"], ["seven_day"]]);
++  });
++
++  it("drops a provider whose windows have no reading, heading and all", () => {
++    const stale = provider("antigravity", "antigravity", [
++      window("3p-5h", "session", "Claude & GPT (shared) · 5-hour", 0, { checkedAt: longAgo }),
++      window("gemini-5h", "session", "Gemini · 5-hour", 0, { checkedAt: longAgo }),
++      window("3p-weekly", "weekly", "Claude & GPT (shared) · Weekly", 0, { checkedAt: longAgo }),
++      window("gemini-weekly", "weekly", "Gemini · Weekly", 0, { checkedAt: longAgo }),
++    ]);
++    const entries = selectUsageLimitProviders(
++      [claude, codex, stale],
++      ProviderInstanceId.make("antigravity"),
++      "all",
++      antigravityThread,
++    );
++    expect(shown(composerLimitChips(entries, now))).toEqual([
++      ["claude", ["seven_day"]],
++      ["codex", ["seven_day"]],
++    ]);
++  });
++
++  it("keeps a model's pool when the thread ran that model", () => {
++    const fresh = provider("claude", "claudeAgent", [
++      window("seven_day", "weekly", "Weekly", 49),
++      window("seven_day_fable", "weekly", "Weekly · Fable", 12),
++    ]);
++    const ids = (model: string | null) =>
++      selectUsageLimitProviders(
++        [fresh],
++        ProviderInstanceId.make("claude"),
++        "all",
++        model === null ? new Map() : new Map([[ProviderInstanceId.make("claude"), model]]),
++      )[0]!.limits.windows.map((w) => w.id);
++    expect(ids("claude-fable-5-2")).toEqual(["seven_day", "seven_day_fable"]);
++    expect(ids("claude-opus-5-5")).toEqual(["seven_day"]);
++    expect(ids(null)).toEqual(["seven_day"]);
++  });
++
++  it("reads pool membership from model ids, Claude's names and Antigravity's buckets", () => {
++    const covers = (driver: string, w: ServerProviderUsageWindow, model: string) =>
++      limitWindowModelScope(ProviderDriverKind.make(driver), w)?.(model) ?? "general";
++    const listed = window("pool", "weekly", "Pool", 1, { modelIds: ["gpt-5.5"] });
++    expect(covers("codex", listed, "gpt-5.5")).toBe(true);
++    expect(covers("codex", listed, "hub/gpt-5.5")).toBe(true);
++    expect(covers("codex", listed, "gpt-5.5-mini")).toBe(false);
++    expect(covers("antigravity", window("3p-weekly", "weekly", "", 1), "claude-opus-5")).toBe(true);
++    expect(covers("antigravity", window("3p-weekly", "weekly", "", 1), "gemini-4-neon")).toBe(
++      false,
++    );
++    expect(
++      covers("antigravity", window("gemini-argon-weekly", "weekly", "", 1), "gemini-4-argon"),
++    ).toBe(true);
++    // Unknown membership counts as general.
++    expect(covers("antigravity", window("credits", "other", "", 1), "gemini-4-neon")).toBe(
++      "general",
++    );
++    expect(covers("codex", window("seven_day", "weekly", "", 1), "gpt-5.5")).toBe("general");
++  });
++
++  it("remembers the model each provider last ran in the thread", () => {
++    const at = (iso: string) => DateTime.makeUnsafe(iso);
++    const models = lastModelsByProviderInstance({
++      providerThreads: [
++        { id: ProviderThreadId.make("a"), providerInstanceId: ProviderInstanceId.make("claude") },
++        { id: ProviderThreadId.make("b"), providerInstanceId: ProviderInstanceId.make("codex") },
++      ],
++      providerTurns: [
++        {
++          providerThreadId: ProviderThreadId.make("a"),
++          ordinal: 2,
++          startedAt: at("2026-11-27T10:05:00Z"),
++          model: "claude-fable-5-2",
++        },
++        {
++          providerThreadId: ProviderThreadId.make("a"),
++          ordinal: 1,
++          startedAt: at("2026-11-27T10:00:00Z"),
++          model: "claude-opus-5-5",
++        },
++        { providerThreadId: ProviderThreadId.make("b"), ordinal: 1, startedAt: null },
++      ],
++    });
++    expect([...models]).toEqual([["claude", "claude-fable-5-2"]]);
++  });
++
++  it("counts the providers of a thread and of its subagents, but not of other machines", () => {
++    const id = (value: string) => ProviderInstanceId.make(value);
++    const used = usedProviderInstances({
++      providerThreads: [{ providerInstanceId: id("claude") }],
++      subagents: [
++        { providerInstanceId: id("antigravity") },
++        { providerInstanceId: id("claude") },
++        {
++          providerInstanceId: id("grok"),
++          remoteChild: {
++            label: "Other machine",
++            environmentId: EnvironmentId.make("other-machine"),
++            threadId: ThreadId.make("remote"),
++          },
++        },
++      ],
++    });
++    expect([...used]).toEqual(["claude", "antigravity"]);
++  });
++
++  it.each([
++    ["Claude & GPT (shared) · 5-hour", "Claude & GPT · 5h"],
++    ["Gemini · Weekly", "Gemini · Week"],
++    ["Weekly · Fable", "Week · Fable"],
++    ["Session", "Session"],
++    ["Monthly spend", "Monthly spend"],
++    ["Gemini Argon · 7-day", "Gemini Argon · 7d"],
++  ])("shortens %s to %s", (label, short) => {
++    expect(shortLimitLabel(label)).toBe(short);
++  });
++});
++
++describe("limit countdown", () => {
++  const s = 1_000;
++  const m = 60 * s;
++  const h = 60 * m;
++  const d = 24 * h;
++  it.each([
++    [3 * d + 8 * h + 5 * m, "3d 8h"],
++    [2 * h + 4 * m + 30 * s, "2h 4m"],
++    [45 * m + 12 * s + 900, "45m 12s"],
++    [9 * s, "9s"],
++    [1 * d + 6 * h, "1d 6h"],
++    [2 * h + 30 * s, "2h"],
++    [5 * d, "5d"],
++    [99 * d + 23 * h, "99d 23h"],
++    [120 * d + 5 * h, "120d"],
++    [400, "0s"],
++  ])("%d ms reads %s", (ms, text) => {
++    expect(formatLimitCountdown(ms)).toBe(text);
++  });
++
++  it("has nothing to count down once the reset has passed", () => {
++    expect(formatLimitCountdown(0)).toBeNull();
++    expect(formatLimitCountdown(-5_000)).toBeNull();
++    expect(formatLimitCountdown(Number.NaN)).toBeNull();
++  });
++});
++
++describe("reading age", () => {
++  it.each([
++    [0, "0s"],
++    [59_999, "59s"],
++    [60_000, "1m"],
++    [99 * 60_000, "99m"],
++    [100 * 60_000, "2h"],
++    [263 * 60_000, "4h"],
++    [99 * 3_600_000, "99h"],
++    [100 * 3_600_000, "4d"],
++    [-5_000, "0s"],
++  ])("%d ms reads %s", (ms, text) => {
++    expect(formatReadingAge(ms)).toBe(text);
++  });
++
++  it("dates a provider by its newest window", () => {
++    const now = Date.parse("2026-10-04T16:00:00.000Z");
++    const at = (minsAgo: number) => new Date(now - minsAgo * 60_000).toISOString();
++    expect(newestReadingAgeMs([{ checkedAt: at(5) }, { checkedAt: at(2) }], undefined, now)).toBe(
++      2 * 60_000,
++    );
++    expect(newestReadingAgeMs([{}], at(7), now)).toBe(7 * 60_000);
++    expect(newestReadingAgeMs([{}], undefined, now)).toBeNull();
++  });
++});
++
++describe("left or used", () => {
++  const now = Date.parse("2026-10-04T16:00:00.000Z");
++  const window = {
++    id: "five_hour",
++    kind: "session" as const,
++    label: "5h",
++    usedPercent: 45,
++    checkedAt: new Date(now - 60_000).toISOString(),
++    windowDurationMins: 300,
++    resetsAt: new Date(now + 4 * 3_600_000).toISOString(),
++  };
++
++  it("shows the share left or the share used", () => {
++    expect(limitDisplayPercent(45, "left")).toBe(55);
++    expect(limitDisplayPercent(45, "used")).toBe(45);
++    expect(limitDisplayPercent(130, "left")).toBe(0);
++    expect(composerLimitDisplay(window, undefined, now, "left").percentText).toBe("55%");
++    expect(composerLimitDisplay(window, undefined, now).percentText).toBe("45%");
++    expect(composerLimitDisplay(window, undefined, now, "left").displayPercent).toBe(55);
++  });
++
++  it("puts the pace tick where an even pace would have the fill", () => {
++    // One hour into a five-hour window: an even pace has used 20%.
++    expect(limitPaceTick(window, now, "used")).toBeCloseTo(20);
++    expect(limitPaceTick(window, now, "left")).toBeCloseTo(80);
++    expect(limitPaceTick({ windowDurationMins: 300 }, now, "used")).toBeNull();
++    expect(limitPaceTick({ resetsAt: window.resetsAt }, now, "used")).toBeNull();
++  });
++
++  it("reads a passed reset as an empty window either way", () => {
++    const reset = { ...window, resetsAt: new Date(now - 1).toISOString() };
++    expect(composerLimitDisplay(reset, undefined, now, "left").percentText).toBe("100%");
++    expect(composerLimitDisplay(reset, undefined, now, "used").percentText).toBe("0%");
++  });
++});
+diff --git a/apps/web/src/components/chat/ComposerStats.logic.ts b/apps/web/src/components/chat/ComposerStats.logic.ts
+index 7d344f7d90..c9e3182d02 100644
+--- a/apps/web/src/components/chat/ComposerStats.logic.ts
++++ b/apps/web/src/components/chat/ComposerStats.logic.ts
+@@ -2,6 +2,8 @@ import type {
+   OrchestrationV2ProviderTurn,
+   OrchestrationV2ThreadProjection,
+   OrchestrationV2TurnItem,
++  ProviderInstanceId,
++  ServerProvider,
+   ServerProviderUsageLimits,
+   ServerProviderUsageWindow,
+   TurnTokenUsage,
+@@ -166,6 +168,256 @@ export function selectComposerLimitWindows(
+   });
+ }
+ 
++export type UsageLimitsScope = "current" | "all";
++
++export interface UsageLimitProviderEntry {
++  readonly provider: ServerProvider;
++  readonly limits: ServerProviderUsageLimits;
++  readonly current: boolean;
++}
++
++// Antigravity meters Gemini Argon, Gemini Carbon, other Gemini, and Claude/GPT models apart.
++const antigravityFamily = (id: string) =>
++  !id.startsWith("gemini")
++    ? "shared"
++    : id.includes("argon")
++      ? "argon"
++      : id.includes("carbon")
++        ? "carbon"
++        : "gemini";
++
++function antigravityBucketCovers(bucketId: string, model: string): boolean {
++  // A hub can prefix model ids; an alias such as "fast" may route to either quota.
++  const base = model.slice(model.lastIndexOf("/") + 1);
++  return (
++    !/^(gemini|claude|gpt)/.test(base) || antigravityFamily(bucketId) === antigravityFamily(base)
++  );
++}
++
++const slugOf = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "_");
++
++/**
++ * Which models a window meters when it meters only some of them; null when it covers every model,
++ * or when its membership cannot be told, so it shows as a general window.
++ */
++export function limitWindowModelScope(
++  driver: ServerProvider["driver"],
++  window: Pick<ServerProviderUsageWindow, "id" | "modelIds">,
++): ((model: string) => boolean) | null {
++  if (window.modelIds !== undefined && window.modelIds.length > 0) {
++    const ids = window.modelIds;
++    // A hub can prefix model ids, such as "ag/gemini-3.1-pro".
++    return (model) => ids.includes(model) || ids.includes(model.slice(model.lastIndexOf("/") + 1));
++  }
++  // Claude names its per-model weeklies after the model: seven_day_opus, seven_day_fable.
++  const scope = /^seven_day_(.+)$/.exec(window.id)?.[1];
++  if (scope !== undefined) return (model) => slugOf(model).includes(slugOf(scope));
++  // Antigravity buckets meter one model family each; other bucket ids say nothing about models.
++  if (driver === "antigravity" && /^(gemini|3p-|claude|gpt)/.test(window.id)) {
++    return (model) => antigravityBucketCovers(window.id, model);
++  }
++  return null;
++}
++
++/** A provider's windows that apply to `model`; with no model known, only its general windows. */
++export function windowsForThreadModel(
++  driver: ServerProvider["driver"],
++  windows: ReadonlyArray<ServerProviderUsageWindow>,
++  model: string | null,
++): ReadonlyArray<ServerProviderUsageWindow> {
++  return windows.filter((window) => {
++    const covers = limitWindowModelScope(driver, window);
++    return covers === null || (model !== null && covers(model));
++  });
++}
++
++/** The model each provider instance last ran in this thread, from its turns' reported models. */
++export function lastModelsByProviderInstance(projection: {
++  readonly providerThreads: ReadonlyArray<
++    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "id" | "providerInstanceId">
++  >;
++  readonly providerTurns: ReadonlyArray<
++    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "startedAt" | "ordinal" | "model">
++  >;
++}): ReadonlyMap<ProviderInstanceId, string> {
++  const instanceOf = new Map(
++    projection.providerThreads.map((thread) => [thread.id, thread.providerInstanceId]),
++  );
++  const startOf = (turn: (typeof projection.providerTurns)[number]) =>
++    turn.startedAt === null ? Number.NEGATIVE_INFINITY : DateTime.toEpochMillis(turn.startedAt);
++  const models = new Map<ProviderInstanceId, string>();
++  for (const turn of projection.providerTurns.toSorted(
++    (a, b) => startOf(a) - startOf(b) || a.ordinal - b.ordinal,
++  )) {
++    const instanceId = instanceOf.get(turn.providerThreadId);
++    if (instanceId !== undefined && turn.model !== undefined) models.set(instanceId, turn.model);
++  }
++  return models;
++}
++
++/**
++ * Provider instances that worked in this thread: its own provider threads, and the subagents it
++ * sent out on this environment. A linked environment's instance IDs are its own, so they stay out.
++ */
++export function usedProviderInstances(projection: {
++  readonly providerThreads: ReadonlyArray<
++    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "providerInstanceId">
++  >;
++  readonly subagents: ReadonlyArray<
++    Pick<OrchestrationV2ThreadProjection["subagents"][number], "providerInstanceId" | "remoteChild">
++  >;
++}): ReadonlySet<ProviderInstanceId> {
++  return new Set([
++    ...projection.providerThreads.map((thread) => thread.providerInstanceId),
++    ...projection.subagents.flatMap((subagent) =>
++      subagent.remoteChild === undefined ? [subagent.providerInstanceId] : [],
++    ),
++  ]);
++}
++
++/**
++ * Providers whose limits Stats for nerds shows: the thread's provider first, then every other
++ * enabled provider that reports limit windows, in the configured order. Each keeps only the
++ * windows that apply to its model in this thread (`models`), so pools for other models stay out.
++ */
++export function selectUsageLimitProviders(
++  providers: ReadonlyArray<ServerProvider>,
++  currentInstanceId: ProviderInstanceId | null,
++  scope: UsageLimitsScope,
++  models: ReadonlyMap<ProviderInstanceId, string> = new Map(),
++): ReadonlyArray<UsageLimitProviderEntry> {
++  const entryOf = (provider: ServerProvider, limits: ServerProviderUsageLimits) => ({
++    provider,
++    limits: {
++      ...limits,
++      windows: [
++        ...windowsForThreadModel(
++          provider.driver,
++          limits.windows,
++          models.get(provider.instanceId) ?? null,
++        ),
++      ],
++    },
++  });
++  const current = providers.find((provider) => provider.instanceId === currentInstanceId);
++  const entries: UsageLimitProviderEntry[] =
++    current?.usageLimits !== undefined
++      ? [{ ...entryOf(current, current.usageLimits), current: true }]
++      : [];
++  if (scope === "current") return entries;
++  for (const provider of providers) {
++    if (
++      provider === current ||
++      !provider.enabled ||
++      !provider.installed ||
++      provider.availability === "unavailable" ||
++      provider.usageLimits === undefined
++    )
++      continue;
++    const entry = entryOf(provider, provider.usageLimits);
++    if (selectComposerLimitWindows(entry.limits).length === 0) continue;
++    entries.push({ ...entry, current: false });
++  }
++  return entries;
++}
++
++/** Windows with a figure to show: a reading recent enough to trust, or a passed reset. */
++export function readableLimitWindows(
++  limits: ServerProviderUsageLimits,
++  nowMs: number,
++): ReadonlyArray<ServerProviderUsageWindow> {
++  return limits.windows.filter(
++    (window) => composerLimitDisplay(window, limits.checkedAt, nowMs).displayPercent !== null,
++  );
++}
++
++/** Entries reduced to their readable windows; a provider left with none drops out entirely. */
++export function readableUsageLimitEntries(
++  entries: ReadonlyArray<UsageLimitProviderEntry>,
++  nowMs: number,
++): ReadonlyArray<UsageLimitProviderEntry> {
++  return entries.flatMap((entry) => {
++    const windows = readableLimitWindows(entry.limits, nowMs);
++    return windows.length === 0
++      ? []
++      : [{ ...entry, limits: { ...entry.limits, windows: [...windows] } }];
++  });
++}
++
++const PERIOD_WORDS: Readonly<Record<string, string>> = {
++  Weekly: "Week",
++  Monthly: "Month",
++  Daily: "Day",
++  Hourly: "Hour",
++};
++
++/**
++ * "Claude & GPT (shared) · 5-hour" reads "Claude & GPT · 5h": each part of a pool label loses its
++ * parenthetical and a period word shortens. The full label stays in the tooltip.
++ */
++export function shortLimitLabel(label: string): string {
++  const short = label
++    .split(" · ")
++    .map((part) => {
++      const bare = part.replace(/\s*\([^)]*\)/g, "").trim();
++      const span = /^(\d+)[- ]?(hour|day|minute)s?$/i.exec(bare);
++      if (span)
++        return `${span[1]}${span[2]!.toLowerCase() === "minute" ? "m" : span[2]![0]!.toLowerCase()}`;
++      return PERIOD_WORDS[bare] ?? bare;
++    })
++    .filter((part) => part.length > 0)
++    .join(" · ");
++  return short.length > 0 ? short : label;
++}
++
++/**
++ * The account-wide window closest to running out. Readable windows beat dimmed ones (stale,
++ * expired or awaiting a reset reading), so an old high reading never hides a live one.
++ */
++export function selectTightestLimitWindow(
++  limits: ServerProviderUsageLimits | undefined,
++  nowMs: number,
++): { readonly window: ServerProviderUsageWindow; readonly shortLabel: string } | null {
++  const ranked = selectComposerLimitWindows(limits).map((chip) => {
++    const display = composerLimitDisplay(chip.window, limits?.checkedAt, nowMs);
++    return { chip, readable: !display.dimmed, percent: display.displayPercent ?? -1 };
++  });
++  const best = ranked.reduce<(typeof ranked)[number] | null>(
++    (top, entry) =>
++      top === null ||
++      (entry.readable && !top.readable) ||
++      (entry.readable === top.readable && entry.percent > top.percent)
++        ? entry
++        : top,
++    null,
++  );
++  return best?.chip ?? null;
++}
++
++/**
++ * One provider keeps every account-wide window; several show only each one's tightest. Both pick
++ * from the readable windows alone, which the popover lists too.
++ */
++export function composerLimitChips(
++  entries: ReadonlyArray<UsageLimitProviderEntry>,
++  nowMs: number,
++): ReadonlyArray<{
++  readonly entry: UsageLimitProviderEntry;
++  readonly chips: ReadonlyArray<{
++    readonly window: ServerProviderUsageWindow;
++    readonly shortLabel: string;
++  }>;
++}> {
++  const readable = readableUsageLimitEntries(entries, nowMs);
++  return readable.flatMap((entry) => {
++    const chips =
++      readable.length === 1
++        ? selectComposerLimitWindows(entry.limits)
++        : [selectTightestLimitWindow(entry.limits, nowMs)].filter((chip) => chip !== null);
++    return chips.length === 0 ? [] : [{ entry, chips }];
++  });
++}
++
+ export const COMPOSER_STATS_CLOCK_MS = 30_000;
+ 
+ /** Age of the newest valid fetch among the displayed windows. */
+@@ -210,10 +462,78 @@ export function composerLimitSourceLabel(
+   return source === "account" ? "account" : source === "turn" ? "turn" : "CLI estimate";
+ }
+ 
++export type UsageLimitsDisplay = "left" | "used";
++
++/** The figure a limit shows: room left or share used. Tone always follows the share used. */
++export function limitDisplayPercent(usedPercent: number, mode: UsageLimitsDisplay): number {
++  const used = Math.max(0, Math.min(100, usedPercent));
++  return mode === "left" ? 100 - used : used;
++}
++
++/** Where the bar's tick sits: the fill an even pace would have reached by now. */
++export function limitPaceTick(
++  window: Pick<ServerProviderUsageWindow, "resetsAt" | "windowDurationMins">,
++  nowMs: number,
++  mode: UsageLimitsDisplay,
++): number | null {
++  const resetsAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
++  const minutes = window.windowDurationMins;
++  if (!Number.isFinite(resetsAt) || minutes === undefined || minutes <= 0) return null;
++  const elapsed = Math.max(0, Math.min(1, 1 - (resetsAt - nowMs) / (minutes * 60_000)));
++  return limitDisplayPercent(elapsed * 100, mode);
++}
++
++const COUNTDOWN_UNITS = [
++  ["d", 86_400_000],
++  ["h", 3_600_000],
++  ["m", 60_000],
++  ["s", 1_000],
++] as const;
++
++/** "3d 8h", "2h 4m", "45m 12s", "9s": the two largest non-zero units; past 99 days, days alone. */
++export function formatLimitCountdown(ms: number): string | null {
++  if (!Number.isFinite(ms) || ms <= 0) return null;
++  let rest = Math.floor(ms / 1_000) * 1_000;
++  const parts: string[] = [];
++  for (const [unit, size] of COUNTDOWN_UNITS) {
++    const value = Math.floor(rest / size);
++    rest -= value * size;
++    if (unit === "d" && value > 99) return `${value}d`;
++    if (value > 0 || parts.length > 0) parts.push(`${value}${unit}`);
++    if (parts.length === 2) break;
++  }
++  const shown = parts.filter((part) => !/^0\D$/.test(part));
++  return shown.length > 0 ? shown.join(" ") : "0s";
++}
++
++/** A reading's age at most two digits per unit: "59s", "1m" to "99m", then hours, then days. */
++export function formatReadingAge(ms: number): string {
++  const seconds = Math.max(0, Math.floor(ms / 1_000));
++  if (seconds < 60) return `${seconds}s`;
++  const minutes = Math.floor(seconds / 60);
++  if (minutes < 100) return `${minutes}m`;
++  const hours = Math.round(minutes / 60);
++  if (hours < 100) return `${hours}h`;
++  return `${Math.round(hours / 24)}d`;
++}
++
++/** Age of the newest reading among a provider's windows, for the age on its heading. */
++export function newestReadingAgeMs(
++  windows: ReadonlyArray<Pick<ServerProviderUsageWindow, "checkedAt">>,
++  fallbackCheckedAt: string | undefined,
++  nowMs: number,
++): number | null {
++  const times = windows
++    .map((window) => Date.parse(window.checkedAt ?? fallbackCheckedAt ?? ""))
++    .filter(Number.isFinite);
++  return times.length === 0 ? null : Math.max(0, nowMs - Math.max(...times));
++}
++
+ export function composerLimitDisplay(
+   window: ServerProviderUsageWindow,
+   fallbackCheckedAt: string | undefined,
+   nowMs: number,
++  mode: UsageLimitsDisplay = "used",
+ ): {
+   readonly freshness: ReturnType<typeof composerLimitsFreshness>;
+   readonly resetPending: boolean;
+@@ -227,8 +547,8 @@ export function composerLimitDisplay(
+     return {
+       freshness,
+       resetPending: true,
+-      displayPercent: 0,
+-      percentText: "0%",
++      displayPercent: limitDisplayPercent(0, mode),
++      percentText: `${limitDisplayPercent(0, mode)}%`,
+       dimmed: true,
+     };
+   }
+@@ -243,11 +563,12 @@ export function composerLimitDisplay(
+   }
+   const age =
+     freshness.status === "stale" && freshness.ageMins !== null ? ` · ${freshness.ageMins}m` : "";
++  const percent = limitDisplayPercent(window.usedPercent, mode);
+   return {
+     freshness,
+     resetPending: false,
+-    displayPercent: window.usedPercent,
+-    percentText: `${Math.round(window.usedPercent)}%${age}`,
++    displayPercent: percent,
++    percentText: `${Math.round(percent)}%${age}`,
+     dimmed: freshness.status !== "fresh",
+   };
+ }
+diff --git a/apps/web/src/components/chat/ComposerStats.tsx b/apps/web/src/components/chat/ComposerStats.tsx
+index 4273e4ef05..a093fc2146 100644
+--- a/apps/web/src/components/chat/ComposerStats.tsx
++++ b/apps/web/src/components/chat/ComposerStats.tsx
+@@ -3,12 +3,16 @@ import type {
+   OrchestrationV2TurnItem,
+   ProviderInstanceId,
+   ServerProvider,
+-  ServerProviderUsageLimits,
+   ServerProviderUsageWindow,
+ } from "@t3tools/contracts";
++import {
++  normalizeProviderAccentColor,
++  resolveProviderInstanceDisplayName,
++} from "@t3tools/client-runtime/state/provider-instance-display";
+ import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+-import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
++import { paceOf, type LimitPace } from "@t3tools/shared/usageLimits";
+ import * as DateTime from "effect/DateTime";
++import { msg, T, useGT, useMessages } from "gt-react";
+ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+ 
+ import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+@@ -19,8 +23,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+ import { composerFloatingLayerProps } from "./composerEventScope";
+ import {
+   COMPOSER_STATS_CLOCK_MS,
++  composerLimitChips,
+   composerLimitDisplay,
+   composerLimitSourceLabel,
++  formatLimitCountdown,
++  formatReadingAge,
++  limitPaceTick,
++  newestReadingAgeMs,
+   composerLimitsFreshness,
+   deriveContextCompaction,
+   deriveResponseRate,
+@@ -28,7 +37,12 @@ import {
+   formatCachePercentage,
+   deriveTurnElapsedMs,
+   selectComposerLimitWindows,
++  shortLimitLabel,
++  type UsageLimitProviderEntry,
++  type UsageLimitsDisplay,
+ } from "./ComposerStats.logic";
++import { useClientSettings } from "../../hooks/useSettings";
++import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+ import { recommendSubscriptionSwitch } from "./SubscriptionSwitch.logic";
+ 
+ function ElapsedTime({ turn }: { turn: OrchestrationV2ProviderTurn }) {
+@@ -101,29 +115,76 @@ function Meter({
+   displayPercent,
+   percentText,
+   dimmed,
++  accentColor,
++  tick = null,
++  pace = null,
+ }: {
+   label: string;
++  /** Share used; tone always follows it, whichever figure is shown. */
+   percent: number;
+   displayPercent: number | null;
+   percentText: string;
+   dimmed: boolean;
++  /** The provider's accent; the theme's primary color when it has none. */
++  accentColor?: string | null | undefined;
++  tick?: number | null;
++  pace?: LimitPace | null;
+ }) {
+-  const tone = toneOf(percent);
++  const tone = limitTone(percent, pace);
+   return (
+     <span className={`inline-flex items-center gap-1.5 ${dimmed ? "opacity-50" : ""}`}>
+       <Label>{label}</Label>
+-      <span
+-        aria-hidden="true"
+-        className="block h-[3px] w-7 overflow-hidden rounded-full bg-foreground/10"
+-      >
++      <LimitBar
++        className="w-7"
++        fill={displayPercent}
++        tick={dimmed ? null : tick}
++        fillClassName={
++          dimmed ? "bg-muted-foreground/60" : accentColor === undefined ? TONE_FILL[tone] : ""
++        }
++        fillColor={dimmed || accentColor === undefined ? null : (accentColor ?? "var(--primary)")}
++      />
++      <span className={dimmed ? "text-muted-foreground" : TONE_TEXT[tone]}>{percentText}</span>
++    </span>
++  );
++}
++
++/** Close to running out wins; otherwise spending ahead of an even pace reads as a warning. */
++function limitTone(usedPercent: number, pace: LimitPace | null | undefined): Tone {
++  const tone = toneOf(usedPercent);
++  return tone === "normal" && pace === "ahead" ? "warning" : tone;
++}
++
++/** A hairline track, its fill, and a tick where an even pace would have it. */
++function LimitBar({
++  fill,
++  tick,
++  fillClassName,
++  fillColor,
++  className,
++}: {
++  fill: number | null;
++  tick: number | null;
++  fillClassName: string;
++  fillColor: string | null;
++  className?: string;
++}) {
++  return (
++    <span aria-hidden="true" className={`relative block h-[3px] ${className ?? ""}`}>
++      <span className="absolute inset-0 overflow-hidden rounded-full bg-foreground/10">
+         <span
+-          className={`block h-full ${dimmed ? "bg-muted-foreground/60" : TONE_FILL[tone]}`}
++          className={`block h-full ${fillClassName}`}
+           style={{
+-            width: `${displayPercent === null ? 0 : Math.max(0, Math.min(100, displayPercent))}%`,
++            width: `${fill === null ? 0 : Math.max(0, Math.min(100, fill))}%`,
++            ...(fillColor === null ? {} : { backgroundColor: fillColor }),
+           }}
+         />
+       </span>
+-      <span className={dimmed ? "text-muted-foreground" : TONE_TEXT[tone]}>{percentText}</span>
++      {tick !== null && (
++        <span
++          className="absolute -top-[2px] h-[7px] w-px -translate-x-1/2 bg-foreground/70"
++          style={{ left: `clamp(0.5px, ${tick}%, calc(100% - 0.5px))` }}
++        />
++      )}
+     </span>
+   );
+ }
+@@ -140,96 +201,147 @@ function formatUsageTimestamp(value: string | undefined): string {
+   }).format(new Date(timeMs));
+ }
+ 
+-function usageReadingLabel(
+-  window: ServerProviderUsageWindow,
+-  fallbackCheckedAt: string | undefined,
+-  now: number,
+-): string {
+-  const checkedAt = window.checkedAt ?? fallbackCheckedAt;
+-  const freshness = composerLimitsFreshness([checkedAt], now);
+-  const age =
+-    freshness.ageMins === null
+-      ? "age unknown"
+-      : freshness.ageMins === 0
+-        ? "just now"
+-        : `${freshness.ageMins}m ago`;
+-  return `as of ${formatUsageTimestamp(checkedAt)} (${age}) · ${composerLimitSourceLabel(
+-    window.source,
+-  )}`;
+-}
++const PACE_TEXT: Record<LimitPace, string> = {
++  ahead: msg("Ahead of pace"),
++  on: msg("On pace"),
++  under: msg("Under pace"),
++};
+ 
+-/** Ages and reset countdowns share the summary clock while the popover is open. */
++/** One row per window: label, bar with a pace tick, and the figure with its reset countdown. */
+ function UsageLimitRows({
+   windows,
+   checkedAt,
+   now,
++  mode,
++  accentColor,
+ }: {
+   windows: ReadonlyArray<ServerProviderUsageWindow>;
+   checkedAt: string | undefined;
+   now: number;
++  mode: UsageLimitsDisplay;
++  accentColor: string | null;
+ }) {
++  const gt = useGT();
++  const m = useMessages();
++  const percentLabel = (percent: number) =>
++    mode === "left" ? gt("{left}% left", { left: percent }) : gt("{used}% used", { used: percent });
+   return (
+-    <dl className="space-y-2">
++    <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3">
+       {windows.map((window) => {
+-        const display = composerLimitDisplay(window, checkedAt, now);
++        const display = composerLimitDisplay(window, checkedAt, now, mode);
++        const expired = !display.resetPending && display.freshness.status === "expired";
++        const pace = display.dimmed ? null : paceOf(window, now);
++        const tone = limitTone(window.usedPercent, pace);
++        const resetsAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
++        const countdown =
++          expired || display.resetPending ? null : formatLimitCountdown(resetsAt - now);
++        const percent = Math.round(display.displayPercent ?? 0);
++        const value = expired
++          ? "—"
++          : countdown === null
++            ? percentLabel(percent)
++            : `${percentLabel(percent)} · ${countdown}`;
++        const readAt = window.checkedAt ?? checkedAt;
++        const readAtMs = readAt === undefined ? Number.NaN : Date.parse(readAt);
+         return (
+-          <div key={window.id} className="space-y-1">
+-            <div className="flex items-baseline justify-between gap-4">
+-              <dt className="text-muted-foreground">{window.label}</dt>
+-              <dd
+-                className={`text-right tabular-nums ${display.dimmed ? "text-muted-foreground opacity-50" : toneOf(window.usedPercent) === "normal" ? "" : TONE_TEXT[toneOf(window.usedPercent)]}`}
++          <Tooltip key={window.id}>
++            <TooltipTrigger
++              render={
++                <div
++                  tabIndex={0}
++                  data-usage-limit-window={window.id}
++                  aria-label={gt("{label}: {value}", {
++                    label: window.label,
++                    value: pace === null ? value : `${value}, ${m(PACE_TEXT[pace])}`,
++                  })}
++                  className={`col-span-3 grid h-5 grid-cols-subgrid items-center rounded-sm -outline-offset-2 ${display.dimmed ? "opacity-60" : ""}`}
++                />
++              }
++            >
++              <span className="whitespace-nowrap text-muted-foreground">
++                {shortLimitLabel(window.label)}
++              </span>
++              <LimitBar
++                fill={expired ? null : display.displayPercent}
++                tick={display.dimmed ? null : limitPaceTick(window, now, mode)}
++                fillClassName={display.dimmed ? "bg-muted-foreground/60" : ""}
++                fillColor={display.dimmed ? null : (accentColor ?? "var(--primary)")}
++              />
++              <span
++                className={`text-end tabular-nums ${display.dimmed ? "text-muted-foreground" : TONE_TEXT[tone]}`}
+               >
+-                {display.resetPending
+-                  ? "0% used"
+-                  : display.freshness.status === "expired"
+-                    ? "—"
+-                    : `${Math.round(window.usedPercent)}% used`}
+-              </dd>
+-            </div>
+-            <div className={display.dimmed ? "opacity-50" : ""}>
+-              <ContextBar percentage={display.displayPercent ?? 0} />
+-            </div>
+-            <p className="text-right text-muted-foreground tabular-nums">
+-              {usageReadingLabel(window, checkedAt, now)}
+-            </p>
+-            {display.resetPending ? (
+-              <p className="text-right text-muted-foreground tabular-nums">
+-                {window.resetsAt
+-                  ? `Reset at ${formatUsageTimestamp(window.resetsAt)}, waiting for a new reading`
+-                  : "Waiting for a new reading"}
+-              </p>
+-            ) : (
+-              formatResetsIn(window, now) && (
+-                <p className="text-right text-muted-foreground tabular-nums">
+-                  {formatResetsIn(window, now)}
+-                </p>
+-              )
+-            )}
+-          </div>
++                {value}
++              </span>
++            </TooltipTrigger>
++            <TooltipPopup {...composerFloatingLayerProps} className="max-w-72">
++              <div className="flex flex-col gap-0.5">
++                <span>{gt("{label}: {value}", { label: window.label, value })}</span>
++                {pace !== null && (
++                  <span className="text-muted-foreground">{m(PACE_TEXT[pace])}</span>
++                )}
++                {display.resetPending ? (
++                  <span className="text-muted-foreground">
++                    {gt("Reset passed, waiting for a new reading")}
++                  </span>
++                ) : Number.isFinite(resetsAt) ? (
++                  <span className="text-muted-foreground">
++                    {gt("Resets {time}", { time: formatUsageTimestamp(window.resetsAt) })}
++                  </span>
++                ) : null}
++                <span className="text-muted-foreground">
++                  {Number.isFinite(readAtMs)
++                    ? gt("Read {time} ({age} ago) · {source}", {
++                        time: formatUsageTimestamp(readAt),
++                        age: formatReadingAge(now - readAtMs),
++                        source: composerLimitSourceLabel(window.source),
++                      })
++                    : composerLimitSourceLabel(window.source)}
++                </span>
++              </div>
++            </TooltipPopup>
++          </Tooltip>
+         );
+       })}
+-    </dl>
++    </div>
+   );
+ }
+ 
+-function UsageLimitsSummary({
+-  limits,
+-  providerName,
+-}: {
+-  limits: ServerProviderUsageLimits;
+-  providerName: string;
+-}) {
++function ProviderMark({ provider }: { provider: ServerProvider }) {
++  return (
++    <ProviderInstanceIcon
++      driverKind={provider.driver}
++      displayName={resolveProviderInstanceDisplayName(provider)}
++      accentColor={provider.accentColor}
++      {...(provider.driver === "acpRegistry" && provider.iconUrl
++        ? { acpRegistryIconUrl: provider.iconUrl }
++        : {})}
++      className="z-auto"
++      iconClassName="size-3"
++    />
++  );
++}
++
++/**
++ * Every provider that reports limits, the thread's own first, each as its icon and its tightest
++ * window. One clipped line: providers that do not fit wrap out of view, the thread's provider last.
++ */
++function UsageLimitsSummary({ entries }: { entries: ReadonlyArray<UsageLimitProviderEntry> }) {
++  const gt = useGT();
++  const mode = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
+   const [now, setNow] = useState(Date.now);
+   useEffect(() => {
+     const timer = window.setInterval(() => setNow(Date.now()), COMPOSER_STATS_CLOCK_MS);
+     return () => window.clearInterval(timer);
+   }, []);
+-  const chips = selectComposerLimitWindows(limits);
++  const groups = composerLimitChips(entries, now);
++  if (groups.length === 0) return null;
+   const freshness = composerLimitsFreshness(
+-    chips.map(({ window }) => window.checkedAt ?? limits.checkedAt),
++    groups.flatMap(({ entry, chips }) =>
++      chips.map(({ window }) => window.checkedAt ?? entry.limits.checkedAt),
++    ),
+     now,
+   );
+-  if (chips.length === 0) return null;
++  const showMarks = groups.length > 1 || groups.some(({ entry }) => !entry.current);
+   return (
+     <Popover>
+       <PopoverTrigger
+@@ -240,34 +352,79 @@ function UsageLimitsSummary({
+           <button
+             type="button"
+             aria-label="Usage limit details"
+-            className="flex h-4 min-w-0 flex-wrap items-center gap-x-4 overflow-hidden rounded-sm text-left -outline-offset-2"
++            className="flex h-4 min-w-0 flex-wrap items-center gap-x-3 overflow-hidden rounded-sm text-left -outline-offset-2"
+           />
+         }
+       >
+-        {chips.map(({ window, shortLabel }) => {
+-          const display = composerLimitDisplay(window, limits.checkedAt, now);
++        {groups.map(({ entry, chips }) => {
++          const accentColor = normalizeProviderAccentColor(entry.provider.accentColor) ?? null;
+           return (
+-            <Meter
+-              key={window.id}
+-              label={shortLabel}
+-              percent={window.usedPercent}
+-              displayPercent={display.displayPercent}
+-              percentText={display.percentText}
+-              dimmed={display.dimmed}
+-            />
++            <span
++              key={entry.provider.instanceId}
++              data-usage-limits-provider={entry.provider.instanceId}
++              className="inline-flex h-4 shrink-0 items-center gap-x-1.5"
++            >
++              {showMarks && <ProviderMark provider={entry.provider} />}
++              {chips.map(({ window, shortLabel }) => {
++                const display = composerLimitDisplay(window, entry.limits.checkedAt, now, mode);
++                return (
++                  <Meter
++                    key={window.id}
++                    label={shortLabel}
++                    percent={window.usedPercent}
++                    displayPercent={display.displayPercent}
++                    percentText={display.percentText}
++                    dimmed={display.dimmed}
++                    accentColor={accentColor}
++                    tick={limitPaceTick(window, now, mode)}
++                    pace={display.dimmed ? null : paceOf(window, now)}
++                  />
++                );
++              })}
++            </span>
+           );
+         })}
+       </PopoverTrigger>
+       <PopoverPopup {...composerFloatingLayerProps} side="top" align="start" width="md">
+-        <div className="flex flex-col gap-3 text-xs">
+-          <div className="flex items-baseline justify-between gap-4">
+-            <h3 className="font-medium">Usage limits</h3>
+-            <span className="truncate text-muted-foreground">{providerName}</span>
+-          </div>
+-          <UsageLimitRows windows={limits.windows} checkedAt={limits.checkedAt} now={now} />
++        <div className="flex max-h-[70vh] flex-col gap-3 overflow-y-auto text-xs">
++          <h3 className="font-medium">Usage limits</h3>
++          {groups.map(({ entry }) => {
++            const ageMs = newestReadingAgeMs(entry.limits.windows, entry.limits.checkedAt, now);
++            return (
++              <section key={entry.provider.instanceId} className="flex flex-col gap-1">
++                <div className="flex items-center gap-1.5">
++                  <ProviderMark provider={entry.provider} />
++                  <span className="truncate font-medium">
++                    {resolveProviderInstanceDisplayName(entry.provider)}
++                  </span>
++                  {ageMs !== null && (
++                    <span
++                      className={`shrink-0 tabular-nums ${ageMs > 60 * 60_000 ? "text-warning/80" : "text-muted-foreground"}`}
++                    >
++                      · {gt("{age} ago", { age: formatReadingAge(ageMs) })}
++                    </span>
++                  )}
++                  {entry.current && groups.length > 1 && (
++                    <span className="ms-auto shrink-0 text-muted-foreground">
++                      <T>This thread</T>
++                    </span>
++                  )}
++                </div>
++                <UsageLimitRows
++                  windows={entry.limits.windows}
++                  checkedAt={entry.limits.checkedAt}
++                  now={now}
++                  mode={mode}
++                  accentColor={normalizeProviderAccentColor(entry.provider.accentColor) ?? null}
++                />
++              </section>
++            );
++          })}
+           <p className="text-muted-foreground">
+-            Usage comes from account and turn readings, with CLI estimates filling gaps. Stale
+-            values show their age; readings older than 15 minutes are hidden.
++            Usage comes from account and turn readings, with CLI estimates filling gaps. Readings
++            older than 15 minutes are hidden. The tick marks an even pace through each window.
++            {groups.length > 1 &&
++              ` ${gt("The line shows each provider's window closest to running out.")}`}
+             {freshness.ageMins === null
+               ? " Check time unavailable."
+               : ` Checked ${freshness.ageMins === 0 ? "just now" : `${freshness.ageMins} min ago`}.`}
+@@ -359,7 +516,8 @@ export function ComposerStats({
+   context: ContextWindowSnapshot | null;
+   turn: OrchestrationV2ProviderTurn | null;
+   compactions: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "compaction" }>>;
+-  usageLimits: { limits: ServerProviderUsageLimits; providerName: string } | null;
++  /** Providers whose limits to show, the thread's provider first. */
++  usageLimits: ReadonlyArray<UsageLimitProviderEntry>;
+   contextDriver: string | undefined;
+   configuredClaudeThreshold: unknown;
+   onCompact: () => void;
+@@ -390,7 +548,7 @@ export function ComposerStats({
+     !hasTokens &&
+     responseRate === null &&
+     compactions.length === 0 &&
+-    selectComposerLimitWindows(usageLimits?.limits).length === 0 &&
++    usageLimits.every((entry) => selectComposerLimitWindows(entry.limits).length === 0) &&
+     subscriptionSwitch === null &&
+     performance === null &&
+     compactDisabled
+@@ -652,14 +810,9 @@ export function ComposerStats({
+       aria-label="Stats for nerds"
+       className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 pt-1.5 text-2xs leading-4 text-muted-foreground tabular-nums"
+     >
+-      {(usageLimits || subscriptionSwitch) && (
++      {(usageLimits.length > 0 || subscriptionSwitch) && (
+         <div className="flex min-w-0 max-w-max flex-[1_1_0%] items-center gap-x-3">
+-          {usageLimits && (
+-            <UsageLimitsSummary
+-              limits={usageLimits.limits}
+-              providerName={usageLimits.providerName}
+-            />
+-          )}
++          <UsageLimitsSummary entries={usageLimits} />
+           {subscriptionSwitch && <SubscriptionSwitchChip {...subscriptionSwitch} />}
+         </div>
+       )}
+diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts b/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
+index ed65bf14cd..0ea9ed679a 100644
+--- a/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
++++ b/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
+@@ -1,4 +1,5 @@
+ import {
++  EnvironmentId,
+   ProviderDriverKind,
+   ProviderInstanceId,
+   type ServerProvider,
+@@ -9,9 +10,13 @@ import {
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  latestUsageLimitHit,
+   poolSources,
+   resolveThreadDetailsLimits,
+   resolveThreadHttpQuotas,
++  selectThreadDetailsWindows,
++  selectUnreportedProviders,
++  type UsageLimitThread,
+ } from "./ThreadDetailsUsage.logic";
+ 
+ const now = Date.parse("2026-10-30T12:00:00.000Z");
+@@ -176,3 +181,129 @@ describe("resolveThreadHttpQuotas", () => {
+     expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
+   });
+ });
++
++describe("selectThreadDetailsWindows", () => {
++  const antigravity = ProviderDriverKind.make("antigravity");
++  const old = "2026-10-30T09:00:00.000Z";
++  const limits: ServerProviderUsageLimits = {
++    checkedAt,
++    windows: [
++      { id: "3p-weekly", kind: "weekly", label: "Claude & GPT (shared) · Weekly", usedPercent: 30 },
++      {
++        id: "gemini-5h",
++        kind: "session",
++        label: "Gemini · 5-hour",
++        usedPercent: 5,
++        checkedAt: old,
++      },
++      { id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent: 40 },
++    ],
++  };
++  const ids = (resolved: ReturnType<typeof selectThreadDetailsWindows>) =>
++    resolved?.kind === "instance" ? resolved.limits.windows.map((window) => window.id) : resolved;
++
++  it("keeps the readable pools that cover the thread's model", () => {
++    expect(
++      ids(
++        selectThreadDetailsWindows({ kind: "instance", limits }, antigravity, "gemini-4-neon", now),
++      ),
++    ).toEqual(["gemini-weekly"]);
++  });
++
++  it("drops the provider when nothing is left, but keeps a notice", () => {
++    expect(
++      selectThreadDetailsWindows({ kind: "instance", limits }, antigravity, null, now),
++    ).toBeNull();
++    const notice = { kind: "instance", limits: unsupported } as const;
++    expect(selectThreadDetailsWindows(notice, claude, null, now)).toBe(notice);
++  });
++});
++
++describe("providers that report no limits", () => {
++  const antigravity = ProviderInstanceId.make("antigravity");
++  const opencode = ProviderInstanceId.make("opencode");
++  const unreported = (id: ProviderInstanceId): ServerProvider => {
++    const { usageLimits: _limits, ...provider } = claudeInstance(limitsAt(10));
++    return { ...provider, instanceId: id };
++  };
++  const providers = [claudeInstance(limitsAt(10)), unreported(antigravity), unreported(opencode)];
++  const ids = (
++    used: ReadonlyArray<ProviderInstanceId>,
++    scope: "all" | "current",
++    current = instanceId,
++  ) =>
++    selectUnreportedProviders(providers, current, new Set(used), scope).map(
++      (provider) => provider.instanceId,
++    );
++
++  it("lists those the thread or its subagents used, and the thread's own", () => {
++    expect(ids([instanceId, antigravity], "all")).toEqual([antigravity]);
++    expect(ids([], "all")).toEqual([]);
++    expect(ids([], "all", opencode)).toEqual([opencode]);
++  });
++
++  it("keeps to the thread's own provider in the current scope", () => {
++    expect(ids([antigravity], "current")).toEqual([]);
++    expect(ids([antigravity], "current", antigravity)).toEqual([antigravity]);
++  });
++
++  it("leaves out a provider that is off", () => {
++    const off = { ...unreported(antigravity), enabled: false };
++    expect(selectUnreportedProviders([off], null, new Set([antigravity]), "all")).toEqual([]);
++  });
++
++  const here = EnvironmentId.make("here");
++  const thread = (
++    at: string,
++    overrides: {
++      readonly resetAt?: string;
++      readonly model?: string;
++      readonly environmentId?: EnvironmentId;
++    } = {},
++  ): UsageLimitThread => ({
++    environmentId: overrides.environmentId ?? here,
++    modelSelection: { instanceId: antigravity, model: overrides.model ?? "gemini-4-carbon" },
++    runtime: {
++      providerInstanceId: antigravity,
++      lastErrorClass: overrides.resetAt === undefined ? null : "usage_limit",
++      usageLimitResetAt: overrides.resetAt ?? null,
++    },
++    latestRun: {
++      status: overrides.resetAt === undefined ? "completed" : "failed",
++      completedAt: at,
++    },
++  });
++  const limited = thread("2026-10-30T11:00:00.000Z", { resetAt: "2026-10-30T14:10:00.000Z" });
++  const hit = (threads: ReadonlyArray<UsageLimitThread>) =>
++    latestUsageLimitHit(threads, here, antigravity, now);
++
++  it("takes the reset from the newest run that stopped at a limit", () => {
++    const newer = thread("2026-10-30T11:30:00.000Z", {
++      resetAt: "2026-10-30T15:00:00.000Z",
++      model: "gemini-4-argon",
++    });
++    expect(hit([limited])).toEqual({
++      model: "gemini-4-carbon",
++      resetsAt: "2026-10-30T14:10:00.000Z",
++    });
++    expect(hit([newer, limited])?.model).toBe("gemini-4-argon");
++  });
++
++  it("drops a limit once it reset, or once the same model ran again", () => {
++    expect(hit([thread("2026-10-30T09:00:00.000Z", { resetAt: "2026-10-30T11:59:00.000Z" })])).toBe(
++      null,
++    );
++    expect(hit([limited, thread("2026-10-30T11:30:00.000Z")])).toBe(null);
++    expect(hit([limited, thread("2026-10-30T10:30:00.000Z")])).not.toBe(null);
++    expect(hit([limited, thread("2026-10-30T11:30:00.000Z", { model: "other" })])).not.toBe(null);
++  });
++
++  it("ignores another machine's threads and another provider", () => {
++    const elsewhere = thread("2026-10-30T11:00:00.000Z", {
++      resetAt: "2026-10-30T14:10:00.000Z",
++      environmentId: EnvironmentId.make("there"),
++    });
++    expect(hit([elsewhere])).toBe(null);
++    expect(latestUsageLimitHit([limited], here, opencode, now)).toBe(null);
++  });
++});
+diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts b/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
+index d968638ed6..3f181ce237 100644
+--- a/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
++++ b/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
+@@ -1,5 +1,6 @@
+ import {
+   EnvironmentId,
++  type OrchestrationV2ProviderFailureClass,
+   type ProviderInstanceId,
+   type ServerProvider,
+   type ServerProviderUsageLimits,
+@@ -17,6 +18,12 @@ import {
+ } from "@t3tools/shared/usageLimits";
+ import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+ 
++import {
++  limitWindowModelScope,
++  readableLimitWindows,
++  windowsForThreadModel,
++} from "./ComposerStats.logic";
++
+ export type ThreadDetailsLimits =
+   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
+   | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
+@@ -46,6 +53,114 @@ export function resolveThreadDetailsLimits(
+   return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+ }
+ 
++/**
++ * The windows a provider's group shows: those that apply to its model in this thread and have a
++ * reading. Null when none are left, so the provider drops out; a notice (signed out, unsupported)
++ * still shows as one row.
++ */
++export function selectThreadDetailsWindows(
++  resolved: ThreadDetailsLimits | null,
++  driver: ServerProvider["driver"],
++  model: string | null,
++  now: number,
++): ThreadDetailsLimits | null {
++  if (resolved === null) return null;
++  if (resolved.kind === "pool") {
++    const windows = resolved.windows.filter((window) => {
++      const covers = limitWindowModelScope(driver, window);
++      return covers === null || (model !== null && covers(model));
++    });
++    return windows.length === 0 ? null : { kind: "pool", windows };
++  }
++  if (limitsNotice(resolved.limits) !== null) return resolved;
++  const limits = {
++    ...resolved.limits,
++    windows: [...windowsForThreadModel(driver, resolved.limits.windows, model)],
++  };
++  const windows = readableLimitWindows(limits, now);
++  return windows.length === 0
++    ? null
++    : { kind: "instance", limits: { ...limits, windows: [...windows] } };
++}
++
++/**
++ * Providers this thread used that report no limits at all, so their group says so instead of
++ * dropping out. The thread's own provider counts even before its first turn.
++ */
++export function selectUnreportedProviders(
++  providers: readonly ServerProvider[],
++  currentInstanceId: ProviderInstanceId | null,
++  used: ReadonlySet<ProviderInstanceId>,
++  scope: "all" | "current",
++): readonly ServerProvider[] {
++  return providers.filter(
++    (provider) =>
++      provider.enabled &&
++      provider.installed &&
++      provider.availability !== "unavailable" &&
++      provider.usageLimits === undefined &&
++      (provider.instanceId === currentInstanceId ||
++        (scope === "all" && used.has(provider.instanceId))),
++  );
++}
++
++/** The parts of a thread's shell that tell whether its provider ran into a limit. */
++export interface UsageLimitThread {
++  readonly environmentId: EnvironmentId;
++  readonly modelSelection: { readonly instanceId: ProviderInstanceId; readonly model: string };
++  readonly runtime: {
++    readonly providerInstanceId: ProviderInstanceId;
++    readonly lastErrorClass?: OrchestrationV2ProviderFailureClass | null | undefined;
++    readonly usageLimitResetAt?: string | null | undefined;
++  } | null;
++  readonly latestRun: {
++    readonly status: string;
++    readonly completedAt: string | null;
++  } | null;
++}
++
++export interface UsageLimitHit {
++  readonly model: string | null;
++  readonly resetsAt: string;
++}
++
++/**
++ * The limit a provider's own error reported, for one that reports no readings: the newest run on
++ * this environment that stopped at a limit whose reset is still ahead. A later run of the same
++ * model that completed means the limit is gone.
++ */
++export function latestUsageLimitHit(
++  threads: ReadonlyArray<UsageLimitThread>,
++  environmentId: EnvironmentId,
++  instanceId: ProviderInstanceId,
++  now: number,
++): UsageLimitHit | null {
++  const modelOf = (thread: UsageLimitThread) =>
++    thread.modelSelection.instanceId === instanceId ? thread.modelSelection.model : null;
++  const endOf = (thread: UsageLimitThread) => Date.parse(thread.latestRun?.completedAt ?? "");
++  const own = threads.filter(
++    (thread) =>
++      thread.environmentId === environmentId && thread.runtime?.providerInstanceId === instanceId,
++  );
++  let hit: { readonly thread: UsageLimitThread; readonly resetsAt: string } | null = null;
++  for (const thread of own) {
++    const resetsAt = thread.runtime?.usageLimitResetAt;
++    if (thread.runtime?.lastErrorClass !== "usage_limit" || !resetsAt) continue;
++    if (!(Date.parse(resetsAt) > now) || !Number.isFinite(endOf(thread))) continue;
++    if (hit === null || endOf(thread) > endOf(hit.thread)) hit = { thread, resetsAt };
++  }
++  if (hit === null) return null;
++  const { thread: limited, resetsAt } = hit;
++  const model = modelOf(limited);
++  const cleared = own.some(
++    (thread) =>
++      thread.latestRun?.status === "completed" &&
++      endOf(thread) > endOf(limited) &&
++      (model === null || modelOf(thread) === model),
++  );
++  return cleared ? null : { model, resetsAt };
++}
++
+ export function resolveThreadHttpQuotas(
+   providerInstanceId: ProviderInstanceId | null,
+   sources: UsageLimitSourceSnapshots,
+diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+index 3eac602eb5..9f82788e60 100644
+--- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+@@ -1,4 +1,5 @@
+ import type {
++  EnvironmentId,
+   ProviderInstanceId,
+   ServerProvider,
+   ServerProviderUsageLimits,
+@@ -15,22 +16,43 @@ import {
+ import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+ import { Link } from "@tanstack/react-router";
+ import { msg, useGT, useLocale, useMessages } from "gt-react";
+-import type { ReactNode } from "react";
++import { Fragment, type ReactNode } from "react";
+ 
+-import { usePrimarySettings } from "../../hooks/useSettings";
++import {
++  normalizeProviderAccentColor,
++  resolveProviderInstanceDisplayName,
++} from "@t3tools/client-runtime/state/provider-instance-display";
++import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+ import { useNowMinute } from "../../hooks/useNowMinute";
++import { useQuietThreadShells } from "../../state/entities";
+ import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+ import { formatContextWindowTokens } from "../../lib/contextWindow";
+ import { cn } from "../../lib/utils";
+ import { formatUpcomingTimestamp } from "../../timestampFormat";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+ import { formatContextWindowCompactionMessage } from "./compaction.logic";
++import {
++  composerLimitDisplay,
++  composerLimitSourceLabel,
++  formatLimitCountdown,
++  formatReadingAge,
++  limitDisplayPercent,
++  limitPaceTick,
++  newestReadingAgeMs,
++  selectUsageLimitProviders,
++  shortLimitLabel,
++} from "./ComposerStats.logic";
++import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
++import { UNAVAILABLE_TEXT } from "./TurnPerformance.logic";
+ import { ThreadDetailsSection } from "./ThreadDetailsSection";
+ import {
++  latestUsageLimitHit,
+   nextPoolReset,
+   poolSources,
+   resolveThreadDetailsLimits,
+   resolveThreadHttpQuotas,
++  selectThreadDetailsWindows,
++  selectUnreportedProviders,
+ } from "./ThreadDetailsUsage.logic";
+ 
+ const PACE_LABEL: Record<LimitPace, string> = {
+@@ -42,6 +64,11 @@ const PACE_LABEL: Record<LimitPace, string> = {
+ export interface ThreadDetailsUsageInput {
+   readonly providerInstanceId: ProviderInstanceId | null;
+   readonly model: string | null;
++  /** The model each other provider last ran in this thread, to pick its model-scoped pools. */
++  readonly models?: ReadonlyMap<ProviderInstanceId, string>;
++  /** Every provider that worked in this thread, so one that reports no limits still shows. */
++  readonly used?: ReadonlySet<ProviderInstanceId>;
++  readonly environmentId: EnvironmentId;
+   readonly providers: readonly ServerProvider[];
+   readonly sources: UsageLimitSourceSnapshots;
+   readonly contextWindow: ContextWindowSnapshot | null;
+@@ -49,25 +76,76 @@ export interface ThreadDetailsUsageInput {
+ 
+ type UsageTone = "error" | "warning" | null;
+ 
+-function limitTone(left: number): UsageTone {
++function limitTone(left: number, pace: LimitPace | null = null): UsageTone {
+   if (left <= 10) return "error";
+   if (left <= 20) return "warning";
+-  return null;
++  // Spending ahead of an even pace reads as a warning before the window runs low.
++  return pace === "ahead" ? "warning" : null;
++}
++
++function useLimitFigure() {
++  const gt = useGT();
++  const mode = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
++  return {
++    mode,
++    /** "55% left · 1d 6h", or "45% used · 1d 6h"; the countdown only when a reset is known. */
++    text: (left: number, resetInMs: number | null) => {
++      const figure =
++        mode === "left" ? gt("{left}% left", { left }) : gt("{used}% used", { used: 100 - left });
++      const countdown = resetInMs === null ? null : formatLimitCountdown(resetInMs);
++      return countdown === null ? figure : `${figure} · ${countdown}`;
++    },
++  };
+ }
+ 
+-/** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
++/**
++ * Limit windows per provider: the thread's provider first, then, unless Stats for nerds is set to
++ * the current provider only, every other provider that reports limits. One this thread used that
++ * reports none says so. Each row reads as room left and opens the usage page.
++ */
+ export function ThreadDetailsUsage({
+   providerInstanceId,
+   model,
++  models,
++  used,
++  environmentId,
+   providers,
+   sources,
+ }: Omit<ThreadDetailsUsageInput, "contextWindow">) {
+   const gt = useGT();
+   const nowMinute = useNowMinute();
+   const now = Date.parse(`${nowMinute}:00Z`);
+-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
+-  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+-  if (!resolved && quotas.length === 0) return null;
++  const scope = useClientSettings((settings) => settings.statsForNerdsUsageLimitsScope);
++  const threadModels = new Map(models);
++  if (providerInstanceId !== null && model !== null) threadModels.set(providerInstanceId, model);
++  const others = selectUsageLimitProviders(
++    providers,
++    providerInstanceId,
++    scope,
++    threadModels,
++  ).flatMap((entry) => (entry.current ? [] : [entry.provider]));
++  const current = providers.find((provider) => provider.instanceId === providerInstanceId);
++  const unreported = selectUnreportedProviders(
++    providers,
++    providerInstanceId,
++    used ?? new Set(),
++    scope,
++  );
++  const listed = [...new Set([...(current ? [current] : []), ...others, ...unreported])];
++  const groups = listed.flatMap((provider) => {
++    const providerModel = threadModels.get(provider.instanceId) ?? null;
++    const resolved = selectThreadDetailsWindows(
++      resolveThreadDetailsLimits(provider.instanceId, providerModel, providers, sources, now),
++      provider.driver,
++      providerModel,
++      now,
++    );
++    const quotas = resolveThreadHttpQuotas(provider.instanceId, sources);
++    if (resolved || quotas.length > 0) return [{ provider, resolved, quotas, reported: true }];
++    return unreported.includes(provider) ? [{ provider, resolved, quotas, reported: false }] : [];
++  });
++  if (groups.length === 0) return null;
++  const grouped = groups.length > 1;
+ 
+   return (
+     <ThreadDetailsSection
+@@ -76,26 +154,156 @@ export function ThreadDetailsUsage({
+       showHeading={false}
+     >
+       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+-        {resolved?.kind === "pool"
+-          ? resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
+-          : resolved &&
+-            (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
+-              <InstanceRows limits={resolved.limits} now={now} />
+-            )}
+-        {quotas.map(({ key, accountLabel, window }) => (
+-          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+-        ))}
++        {groups.map(({ provider, resolved, quotas, reported }) => {
++          const accentColor = normalizeProviderAccentColor(provider.accentColor) ?? null;
++          return (
++            <Fragment key={provider.instanceId}>
++              {grouped ? (
++                <ProviderGroupHeading
++                  provider={provider}
++                  ageMs={
++                    resolved?.kind === "instance"
++                      ? newestReadingAgeMs(resolved.limits.windows, resolved.limits.checkedAt, now)
++                      : null
++                  }
++                />
++              ) : null}
++              {reported ? null : (
++                <UnreportedRow provider={provider} environmentId={environmentId} now={now} />
++              )}
++              {resolved?.kind === "pool"
++                ? resolved.windows.map((window) => (
++                    <PoolRow key={window.id} window={window} now={now} accentColor={accentColor} />
++                  ))
++                : resolved &&
++                  (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
++                    <InstanceRows limits={resolved.limits} now={now} accentColor={accentColor} />
++                  )}
++              {quotas.map(({ key, accountLabel, window }) => (
++                <LimitRow
++                  key={key}
++                  window={window}
++                  now={now}
++                  accountLabel={accountLabel}
++                  accentColor={accentColor}
++                />
++              ))}
++            </Fragment>
++          );
++        })}
+       </div>
+     </ThreadDetailsSection>
+   );
+ }
+ 
++function ProviderGroupHeading({
++  provider,
++  ageMs,
++}: {
++  readonly provider: ServerProvider;
++  readonly ageMs: number | null;
++}) {
++  const gt = useGT();
++  const displayName = resolveProviderInstanceDisplayName(provider);
++  return (
++    <div
++      data-usage-limits-provider={provider.instanceId}
++      className="col-span-3 flex h-6 min-w-0 items-center gap-1.5 px-2.5 text-2xs font-medium text-muted-foreground"
++    >
++      <ProviderInstanceIcon
++        driverKind={provider.driver}
++        displayName={displayName}
++        accentColor={provider.accentColor}
++        {...(provider.driver === "acpRegistry" && provider.iconUrl
++          ? { acpRegistryIconUrl: provider.iconUrl }
++          : {})}
++        className="z-auto"
++        iconClassName="size-3"
++      />
++      <span className="truncate">{displayName}</span>
++      {ageMs !== null ? (
++        <span
++          className={cn(
++            "shrink-0 font-normal tabular-nums",
++            ageMs > 60 * 60_000 ? "text-warning-foreground/80" : "text-muted-foreground/80",
++          )}
++        >
++          · {gt("{age} ago", { age: formatReadingAge(ageMs) })}
++        </span>
++      ) : null}
++    </div>
++  );
++}
++
++/** A provider without readings: that it reports none, or the limit its last error told of. */
++function UnreportedRow({
++  provider,
++  environmentId,
++  now,
++}: {
++  readonly provider: ServerProvider;
++  readonly environmentId: EnvironmentId;
++  readonly now: number;
++}) {
++  const gt = useGT();
++  const m = useMessages();
++  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
++  const hit = latestUsageLimitHit(useQuietThreadShells(), environmentId, provider.instanceId, now);
++  const label = gt("Limits", { $context: "usage limits row label" });
++  const name = resolveProviderInstanceDisplayName(provider);
++  const notReported = (
++    <span className={hit === null ? "text-foreground" : "text-muted-foreground"}>
++      {gt("{provider} does not report its remaining usage to T3 Code.", { provider: name })}
++    </span>
++  );
++  if (hit === null) {
++    return (
++      <UsageRow
++        label={label}
++        fill={null}
++        tone={null}
++        value={gt("Not reported", { $context: "usage limits a provider does not report" })}
++        tooltip={notReported}
++        opensUsage
++      />
++    );
++  }
++  const resetsInMs = Date.parse(hit.resetsAt) - now;
++  const countdown = formatLimitCountdown(resetsInMs);
++  const reached = gt("Limit reached");
++  return (
++    <UsageRow
++      label={label}
++      fill={null}
++      tone="error"
++      value={countdown === null ? reached : `${reached} · ${countdown}`}
++      tooltip={
++        <>
++          <span className="text-foreground">
++            {gt("{model} reached its usage limit.", { model: hit.model ?? name })}
++          </span>
++          <span className="text-muted-foreground">
++            {gt("Resets in {duration} · {time}", {
++              duration: formatDuration(resetsInMs, m),
++              time: formatUpcomingTimestamp(hit.resetsAt, timestampFormat, now, undefined, m),
++            })}
++          </span>
++          {notReported}
++        </>
++      }
++      opensUsage
++    />
++  );
++}
++
+ function InstanceRows({
+   limits,
+   now,
++  accentColor,
+ }: {
+   readonly limits: ServerProviderUsageLimits;
+   readonly now: number;
++  readonly accentColor: string | null;
+ }) {
+   const gt = useGT();
+   const m = useMessages();
+@@ -112,7 +320,9 @@ function InstanceRows({
+       />
+     );
+   }
+-  return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
++  return limits.windows.map((window) => (
++    <LimitRow key={window.id} window={window} now={now} accentColor={accentColor} />
++  ));
+ }
+ 
+ /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
+@@ -186,32 +396,55 @@ function LimitRow({
+   window,
+   now,
+   accountLabel,
++  accentColor,
+ }: {
+   readonly window: ServerProviderUsageWindow;
+   readonly now: number;
+   readonly accountLabel?: string;
++  readonly accentColor: string | null;
+ }) {
+   const gt = useGT();
+   const m = useMessages();
+   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
++  const figure = useLimitFigure();
+   const left = remainingPercent(window);
+-  const pace = paceOf(window, now);
+-  const timeLeft = paceRemainingPercent(window, now);
+   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
++  const display = composerLimitDisplay(window, undefined, now, figure.mode);
++  // A reading too old to trust shows a dash, with no reset line.
++  const expired =
++    !display.resetPending &&
++    window.checkedAt !== undefined &&
++    display.freshness.status === "expired";
++  const pace = expired ? null : paceOf(window, now);
++  const timeLeft = paceRemainingPercent(window, now);
++  const value = expired
++    ? UNAVAILABLE_TEXT
++    : figure.text(left, resetsAt > now ? resetsAt - now : null);
++  const readAt = window.checkedAt;
+   return (
+     <UsageRow
+       label={window.label}
+-      fill={left}
+-      tone={limitTone(left)}
+-      tick={timeLeft}
+-      value={`${left}%`}
+-      ariaValue={gt("{left}% left", { left })}
++      fill={expired ? null : limitDisplayPercent(100 - left, figure.mode)}
++      tone={expired ? null : limitTone(left, pace)}
++      accentColor={accentColor}
++      tick={expired ? null : limitPaceTick(window, now, figure.mode)}
++      value={value}
++      ariaValue={pace === null ? value : `${value}, ${m(PACE_LABEL[pace])}`}
+       opensUsage
+       tooltip={
+         <>
+           <span className="text-foreground">
+             {gt("{label}: {left}% left", { label: window.label, left })}
+           </span>
++          {readAt ? (
++            <span className="text-muted-foreground">
++              {gt("Read {time} ({age} ago) · {source}", {
++                time: formatUpcomingTimestamp(readAt, timestampFormat, now, undefined, m),
++                age: formatReadingAge(now - Date.parse(readAt)),
++                source: composerLimitSourceLabel(window.source),
++              })}
++            </span>
++          ) : null}
+           {accountLabel ? <span className="text-muted-foreground">{accountLabel}</span> : null}
+           {pace && timeLeft !== null ? (
+             <span className="text-muted-foreground">
+@@ -232,10 +465,19 @@ function LimitRow({
+   );
+ }
+ 
+-function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly now: number }) {
++function PoolRow({
++  window,
++  now,
++  accentColor,
++}: {
++  readonly window: LimitPoolWindow;
++  readonly now: number;
++  readonly accentColor: string | null;
++}) {
+   const gt = useGT();
+   const m = useMessages();
+   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
++  const figure = useLimitFigure();
+   const left = window.remainingPercent;
+   const accounts = window.members.length;
+   const from = poolSources(window);
+@@ -252,10 +494,10 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
+   return (
+     <UsageRow
+       label={window.label}
+-      fill={left}
+-      tone={limitTone(left)}
+-      value={`${left}%`}
+-      ariaValue={gt("{left}% left", { left })}
++      fill={limitDisplayPercent(100 - left, figure.mode)}
++      tone={limitTone(left, window.pace ?? null)}
++      accentColor={accentColor}
++      value={figure.text(left, next ? next.at - now : null)}
+       opensUsage
+       tooltip={
+         <>
+@@ -297,6 +539,7 @@ function UsageRow({
+   label,
+   fill,
+   tone,
++  accentColor,
+   tick = null,
+   value,
+   ariaValue = value,
+@@ -308,6 +551,8 @@ function UsageRow({
+   /** Bar fill from 0 to 100. Null hides the bar. */
+   readonly fill: number | null;
+   readonly tone: UsageTone;
++  /** Limit bars take the provider's accent, or the theme's primary color without one. */
++  readonly accentColor?: string | null;
+   /** A marker on the bar, from 0 to 100. */
+   readonly tick?: number | null;
+   readonly value: string;
+@@ -333,8 +578,8 @@ function UsageRow({
+           opensUsage ? <Link to="/usage" {...rowProps} /> : <div tabIndex={0} {...rowProps} />
+         }
+       >
+-        <span className="max-w-28 truncate text-muted-foreground group-hover:text-foreground">
+-          {label}
++        <span className="whitespace-nowrap text-muted-foreground group-hover:text-foreground">
++          {shortLimitLabel(label)}
+         </span>
+         {fill !== null ? (
+           <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
+@@ -348,9 +593,16 @@ function UsageRow({
+                       ? "bg-warning"
+                       : muted
+                         ? "bg-muted-foreground"
+-                        : "bg-foreground/80",
++                        : accentColor === undefined
++                          ? "bg-foreground/80"
++                          : null,
+                 )}
+-                style={{ width: `max(${fill}%, 6px)` }}
++                style={{
++                  width: `max(${fill}%, 6px)`,
++                  ...(tone === null && !muted && accentColor !== undefined
++                    ? { backgroundColor: accentColor ?? "var(--primary)" }
++                    : {}),
++                }}
+               />
+             ) : null}
+             {tick !== null ? (
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index abc632f61a..a7c7ca2822 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -602,6 +602,14 @@ export function useSettingsRestore(onRestored?: () => void) {
+     settings.statsForNerdsShowPerReply !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowPerReply
+       ? [gt("Where stats show")]
+       : []),
++    ...(settings.statsForNerdsUsageLimitsScope !==
++    DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsScope
++      ? [gt("Usage limits to show")]
++      : []),
++    ...(settings.statsForNerdsUsageLimitsDisplay !==
++    DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsDisplay
++      ? [gt("Show limits as")]
++      : []),
+     ...(settings.statsForNerdsHiddenMetrics.length > 0 ? [gt("Stats for nerds metrics")] : []),
+     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
+       ? [gt("Open subagents and side chats in")]
+@@ -742,6 +750,8 @@ export function useSettingsRestore(onRestored?: () => void) {
+       statsForNerdsShowInComposer: DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowInComposer,
+       statsForNerdsShowPerReply: DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowPerReply,
+       statsForNerdsHiddenMetrics: DEFAULT_UNIFIED_SETTINGS.statsForNerdsHiddenMetrics,
++      statsForNerdsUsageLimitsScope: DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsScope,
++      statsForNerdsUsageLimitsDisplay: DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsDisplay,
+       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
+diff --git a/apps/web/src/components/settings/StatsForNerdsSettings.tsx b/apps/web/src/components/settings/StatsForNerdsSettings.tsx
+index 7d58821ec7..7c75d797a8 100644
+--- a/apps/web/src/components/settings/StatsForNerdsSettings.tsx
++++ b/apps/web/src/components/settings/StatsForNerdsSettings.tsx
+@@ -1,7 +1,8 @@
+ import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+-import { T, useGT, useMessages, Var } from "gt-react";
++import { msg, T, useGT, useMessages, Var } from "gt-react";
+ import { ChevronDownIcon } from "lucide-react";
+ 
++import type { UsageLimitsDisplay, UsageLimitsScope } from "../chat/ComposerStats.logic";
+ import {
+   isDefaultStatsForNerdsPlacements,
+   resetStatsForNerdsPlacements,
+@@ -22,11 +23,17 @@ import {
+   MenuSeparator,
+   MenuTrigger,
+ } from "../ui/menu";
++import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+ import { Switch } from "../ui/switch";
+ import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+ import { useSearchableSetting } from "./settingsSearch";
+ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+ 
++const USAGE_LIMITS_SCOPE_LABELS: Record<UsageLimitsScope, string> = {
++  all: msg("All providers", { $context: "show usage limits of every provider" }),
++  current: msg("Current provider", { $context: "show usage limits of the thread's provider only" }),
++};
++
+ /** Under each reply, under the composer, in thread details: a checkbox menu like Thread details. */
+ function StatsForNerdsPlacementRow() {
+   const gt = useGT();
+@@ -104,6 +111,111 @@ function StatsForNerdsPlacementRow() {
+   );
+ }
+ 
++function StatsForNerdsUsageLimitsRow() {
++  const gt = useGT();
++  const m = useMessages();
++  const setting = useSearchableSetting();
++  const scope = useScopedSettings((settings) => settings.statsForNerdsUsageLimitsScope);
++  const updateSettings = useUpdateScopedSettings();
++  return (
++    <SettingsRow
++      {...setting("stats-for-nerds-usage-limits")}
++      description={gt("The thread's provider only, or every provider that reports limits.")}
++      resetAction={
++        scope !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsScope ? (
++          <SettingResetButton
++            ariaLabel={gt("Reset usage limits to show to default")}
++            onClick={() =>
++              updateSettings({
++                statsForNerdsUsageLimitsScope:
++                  DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsScope,
++              })
++            }
++          />
++        ) : null
++      }
++      control={
++        <Select
++          value={scope}
++          onValueChange={(value) => {
++            if (value === "all" || value === "current") {
++              updateSettings({ statsForNerdsUsageLimitsScope: value });
++            }
++          }}
++        >
++          <SelectTrigger
++            size="sm"
++            className="w-full sm:w-40"
++            aria-label={gt("Usage limits to show")}
++          >
++            <SelectValue>{m(USAGE_LIMITS_SCOPE_LABELS[scope])}</SelectValue>
++          </SelectTrigger>
++          <SelectPopup align="end" alignItemWithTrigger={false}>
++            {(["all", "current"] as const).map((value) => (
++              <SelectItem hideIndicator key={value} value={value}>
++                {m(USAGE_LIMITS_SCOPE_LABELS[value])}
++              </SelectItem>
++            ))}
++          </SelectPopup>
++        </Select>
++      }
++    />
++  );
++}
++
++const USAGE_LIMITS_DISPLAY_LABELS: Record<UsageLimitsDisplay, string> = {
++  left: msg("Left", { $context: "usage limit shown as the share remaining" }),
++  used: msg("Used", { $context: "usage limit shown as the share consumed" }),
++};
++
++function StatsForNerdsUsageLimitsDisplayRow() {
++  const gt = useGT();
++  const m = useMessages();
++  const setting = useSearchableSetting();
++  const display = useScopedSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
++  const updateSettings = useUpdateScopedSettings();
++  return (
++    <SettingsRow
++      {...setting("stats-for-nerds-usage-limits-display")}
++      description={gt("The share of each limit left, or the share used.")}
++      resetAction={
++        display !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsDisplay ? (
++          <SettingResetButton
++            ariaLabel={gt("Reset show limits as to default")}
++            onClick={() =>
++              updateSettings({
++                statsForNerdsUsageLimitsDisplay:
++                  DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsDisplay,
++              })
++            }
++          />
++        ) : null
++      }
++      control={
++        <Select
++          value={display}
++          onValueChange={(value) => {
++            if (value === "left" || value === "used") {
++              updateSettings({ statsForNerdsUsageLimitsDisplay: value });
++            }
++          }}
++        >
++          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Show limits as")}>
++            <SelectValue>{m(USAGE_LIMITS_DISPLAY_LABELS[display])}</SelectValue>
++          </SelectTrigger>
++          <SelectPopup align="end" alignItemWithTrigger={false}>
++            {(["left", "used"] as const).map((value) => (
++              <SelectItem hideIndicator key={value} value={value}>
++                {m(USAGE_LIMITS_DISPLAY_LABELS[value])}
++              </SelectItem>
++            ))}
++          </SelectPopup>
++        </Select>
++      }
++    />
++  );
++}
++
+ /** Which turn metrics show, as one checkbox menu instead of a row per metric. */
+ function StatsForNerdsMetricsRow() {
+   const gt = useGT();
+@@ -215,6 +327,8 @@ export function StatsForNerdsSettingsSection() {
+       {settings.statsForNerdsEnabled && (
+         <>
+           <StatsForNerdsPlacementRow />
++          <StatsForNerdsUsageLimitsRow />
++          <StatsForNerdsUsageLimitsDisplayRow />
+           <StatsForNerdsMetricsRow />
+         </>
+       )}
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index 171d9b6c93..b3232e3f13 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -427,6 +427,22 @@ export const SETTINGS_SEARCH_ITEMS = [
+       abbr,
+     ]),
+   },
++  {
++    id: "stats-for-nerds-usage-limits-display",
++    title: msg("Show limits as"),
++    to: "/settings/appearance",
++    searchTerms: [msg("stats for nerds usage limits percent left remaining used quota")],
++  },
++  {
++    id: "stats-for-nerds-usage-limits",
++    title: msg("Usage limits to show"),
++    to: "/settings/appearance",
++    searchTerms: [
++      msg(
++        "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
++      ),
++    ],
++  },
+   {
+     id: "effort-display",
+     title: msg("Effort display"),
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 0add102e6e..7eb5c018f7 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -6569,6 +6569,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6576,13 +6581,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} meldet T3 Code nicht, wie viel Nutzung übrig ist.",
++  "f68876d15b94b00d": "Nicht gemeldet",
++  "4d9f05fa09cf6ec2": "Limit erreicht",
++  "073488a157d91aab": "{model} hat das Nutzungslimit erreicht.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 0af7a56844..a675c13dd8 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -6573,6 +6573,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6580,13 +6585,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} does not report its remaining usage to T3 Code.",
++  "f68876d15b94b00d": "Not reported",
++  "4d9f05fa09cf6ec2": "Limit reached",
++  "073488a157d91aab": "{model} reached its usage limit.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index b7e1c25b6f..38b11b0d2a 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -6566,6 +6566,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6573,13 +6578,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} no informa a T3 Code del uso que le queda.",
++  "f68876d15b94b00d": "No informado",
++  "4d9f05fa09cf6ec2": "Límite alcanzado",
++  "073488a157d91aab": "{model} alcanzó su límite de uso.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 4357417278..8340809de1 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -6569,6 +6569,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6576,13 +6581,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} n'indique pas à T3 Code l'utilisation restante.",
++  "f68876d15b94b00d": "Non signalé",
++  "4d9f05fa09cf6ec2": "Limite atteinte",
++  "073488a157d91aab": "{model} a atteint sa limite d'utilisation.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 9b92f1847c..8a107a6ed5 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -6537,6 +6537,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6544,13 +6549,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} は残りの使用量を T3 Code に報告しません。",
++  "f68876d15b94b00d": "報告なし",
++  "4d9f05fa09cf6ec2": "上限に到達",
++  "073488a157d91aab": "{model} が使用量の上限に達しました。",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index d00a338c31..7dd01f7274 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -6535,6 +6535,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6542,13 +6547,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider}에서 남은 사용량을 T3 Code에 보고하지 않습니다.",
++  "f68876d15b94b00d": "보고되지 않음",
++  "4d9f05fa09cf6ec2": "한도 도달",
++  "073488a157d91aab": "{model}이(가) 사용 한도에 도달했습니다.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 30914f42e3..4d2af9457d 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -6569,6 +6569,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6576,13 +6581,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} não informa ao T3 Code o uso restante.",
++  "f68876d15b94b00d": "Não informado",
++  "4d9f05fa09cf6ec2": "Limite atingido",
++  "073488a157d91aab": "{model} atingiu seu limite de uso.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 71ce1537af..784013e195 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -6569,6 +6569,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6576,13 +6581,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} не сообщает T3 Code об оставшемся объёме использования.",
++  "f68876d15b94b00d": "Не сообщается",
++  "4d9f05fa09cf6ec2": "Лимит исчерпан",
++  "073488a157d91aab": "{model}: достигнут лимит использования.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index a20a7dd03a..90bc14df77 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -6572,6 +6572,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6579,13 +6584,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} rapporterar inte återstående användning till T3 Code.",
++  "f68876d15b94b00d": "Rapporteras inte",
++  "4d9f05fa09cf6ec2": "Gränsen nådd",
++  "073488a157d91aab": "{model} har nått sin användningsgräns.",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 5eb0e36bbb..93419ddceb 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -6576,6 +6576,11 @@
+   "112e6f4e8b9d3b4d": "Rate",
+   "077433dde44c0bdb": "Partial: measured from incomplete data.",
+   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
++  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
++  "e2678700a48ee5a5": "{age} ago",
++  "74659304f79806ca": "The line shows each provider's window closest to running out.",
++  "21a392236b8f4581": "This thread",
+   "9805cacd8e73fe3b": "Turn performance",
+   "297c6c47208d0f94": "Current turn",
+   "1b8eb8550d8a5c43": "Last turn",
+@@ -6583,13 +6588,29 @@
+   "eb43ad36fc72f3e2": "Under the composer",
+   "c802444f065ef6a9": "In thread details",
+   "33ce66f9b23fe715": "Where stats show",
++  "57f684d52fc9e328": "Usage limits to show",
++  "cc7f016bb82e36a2": "{provider} 不会向 T3 Code 报告剩余用量。",
++  "f68876d15b94b00d": "未报告",
++  "4d9f05fa09cf6ec2": "已达上限",
++  "073488a157d91aab": "{model} 已达到用量上限。",
++  "e6257b92069eb371": "Show limits as",
+   "f2d09db544ce6b03": "Stats for nerds metrics",
++  "141f235c64ef4b39": "All providers",
++  "5dcc87e26d4dc762": "Current provider",
++  "9b27f25d7340ed67": "Left",
++  "7c5f4a2569845929": "Used",
+   "3ed184bf2a1cebd8": "Reset where stats show to default",
+   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
++  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
++  "33cfca4835c9cda2": "Reset show limits as to default",
+   "77aeb1520122e429": "Show stats",
+   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
++  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
++  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
++  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
+   "4410d8035f25852a": "Choose which turn metrics show.",
+   "56fe29f602e5d96a": "Reset metrics to default",
+   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index 5580bff380..ce74d20d25 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -540,6 +540,14 @@ export const ClientSettingsSchema = Schema.Struct({
+     Schema.withDecodingDefault(Effect.succeed(true)),
+   ),
+   statsForNerdsShowPerReply: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
++  // Usage limits in Stats for nerds: the thread's provider only, or every provider that reports them.
++  statsForNerdsUsageLimitsScope: Schema.Literals(["current", "all"]).pipe(
++    Schema.withDecodingDefault(Effect.succeed("all" as const)),
++  ),
++  // Whether limits read as room left or share used.
++  statsForNerdsUsageLimitsDisplay: Schema.Literals(["left", "used"]).pipe(
++    Schema.withDecodingDefault(Effect.succeed("left" as const)),
++  ),
+ 
+   composerRichTextEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+   sendShortcut: Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"]).pipe(
+@@ -2166,6 +2174,8 @@ export const ClientSettingsPatch = Schema.Struct({
+   statsForNerdsHiddenMetrics: Schema.optionalKey(Schema.Array(Schema.String)),
+   statsForNerdsShowInComposer: Schema.optionalKey(Schema.Boolean),
+   statsForNerdsShowPerReply: Schema.optionalKey(Schema.Boolean),
++  statsForNerdsUsageLimitsScope: Schema.optionalKey(Schema.Literals(["current", "all"])),
++  statsForNerdsUsageLimitsDisplay: Schema.optionalKey(Schema.Literals(["left", "used"])),
+   composerRichTextEnabled: Schema.optionalKey(Schema.Boolean),
+   sendShortcut: Schema.optionalKey(Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"])),
+   followUpBehavior: Schema.optionalKey(Schema.Literals(["queue", "steer"])),

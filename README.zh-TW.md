@@ -23,12 +23,19 @@
 
 ## 支援的 T3 Code 版本
 
-每個支援的版本都有自己的一組 patch。最新的那組放在 `patches/<版本>/`；較舊的凍結在名為 `patches-<版本>` 的 git tag 裡，所以 repo 裡只有一份。工具會讀取已安裝 T3 Code 對應的 upstream commit，自動從資料夾或 tag 選用相符的那一組，所以版本不同的機器可以用同一份程式碼建置。新功能只會加進最新的那組。
+版本分成兩種，彼此獨立：
 
-| T3 Code | Patch 組 | 狀態 |
+- **T3 Code 版本**（例如 0.1.13）：你安裝的官方版本。
+- **補釘版本**（例如 1.0.0）：這些 patch 的發佈版本。每次補釘發佈都涵蓋所有支援的 T3 Code 版本，所以更新補釘後，拿到的就是適用你目前 T3 Code 的最新補釘。
+
+**Settings > About** 會同時顯示兩者，例如 `0.1.12 (Customized 1.0.0)`；`t3code-customize status` 也會。補釘發佈的 tag 是 `release-<補釘版本>`。
+
+每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近三個正式版的補釘，從 0.1.12 開始算。
+
+| T3 Code | Patch 組 | 差異 |
 | --- | --- | --- |
-| 0.1.13 | `patches/0.1.13` | 支援 |
-| 0.1.12 | tag `patches-0.1.12` | 支援（凍結） |
+| 0.1.13 | `patches/0.1.13` | |
+| 0.1.12 | `patches/0.1.12` | 核准卡上的 Antigravity 命令會去掉前後空白，跟該版本原本的行為一致 |
 
 沒有專屬 patch 組的版本，會從最接近的較舊版本那組開始建置。如果那些 patch 套不上去，請見〈nightly 更新讓 patch 失效時〉；移植完成後會另存成新的一組，舊的那幾組都會保留。
 
@@ -97,14 +104,14 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 
 每台機器分開判斷，指令也要在**要更新的那台**執行。T3 Code 可能同時顯示好幾台（Environments 地圖會列出，例如兩台電腦各有自己的 WSL 發行版），每台有各自的 T3 Code 版本、儲存庫與建置。
 
-看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡最新的 patch 組（目前是 **0.1.13**）。
+看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.12** 與 **0.1.13**）。
 
 | 已安裝的 T3 Code | 情況 |
 | --- | --- |
-| 比最新的 patch 組舊，或你想升級到 T3 Code 新版 | **A**：先更新官方 App，再更新 patch |
-| 跟最新的 patch 組相同 | **B**：只更新 patch |
+| 比所有 patch 組都舊，或你想升級到 T3 Code 新版 | **A**：先更新官方 App，再更新 patch |
+| 有對應的 patch 組 | **B**：只更新 patch |
 
-T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版本凍結的 patch，拿不到新功能與修正，所以要做 A。想用的 T3 Code 比最新的 patch 組還新時，請見〈[nightly 更新讓 patch 失效時](#nightly-更新讓-patch-失效時)〉。
+比所有 patch 組都舊的 T3 Code 拿不到新補釘，要做 A。想用的 T3 Code 比最新的 patch 組還新時，請見〈[nightly 更新讓 patch 失效時](#nightly-更新讓-patch-失效時)〉。
 
 不論哪一種，先注意：
 
@@ -211,7 +218,7 @@ T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版
 ### 結果不對時
 
 - **開啟的是原版**：上次建置之後官方 App 又更新了，再執行一次 `t3code-customize`。不會遺失任何東西。
-- **版本或修正還是舊的**：官方 App 比最新的 patch 組舊，請做 A。
+- **補釘還是舊的**：比對 `t3code-customize status` 的 `Patches here` 與 `Customized build`。不一樣就重新建置，再重新啟動 T3 Code (Customized)。
 - **顯示 `Already up to date`，但應該有新的 patch**：儲存庫在別的分支。`cat ~/.local/bin/t3code-customize` 會顯示儲存庫位置（`install.sh` 用 `~/.local/share/t3code-customize/repo`，`install.ps1` 用 `%LOCALAPPDATA%\t3code-customize\repo`）。如果是從本儲存庫複製的，在該資料夾執行：
 
   ```sh
@@ -219,7 +226,7 @@ T3 Code 較舊時，做 B 不會有任何改變：工具只會重新建置該版
   git switch wsl-runtime
   ```
 
-- **沒有更新可裝，或顯示自動更新已停用**：這份建置或啟動器比這項修改舊。執行一次 `t3code-customize`，再重新啟動 T3 Code (Customized)。凍結的 0.1.12 那組第一次不會提供更新，請手動安裝官方版（見你的主機那一節的手動步驟）。
+- **沒有更新可裝，或顯示自動更新已停用**：這份建置或啟動器比這項修改舊。執行一次 `t3code-customize`，關閉 T3 Code，再從「開始」功能表開啟 T3 Code (Customized)。想手動更新，請看你的主機那一節的手動步驟。
 
 ## nightly 更新讓 patch 失效時
 
@@ -250,7 +257,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 
 ## Patch 清單
 
-以下是 `patches/0.1.13/` 的 0.1.13 版 patch，依此順序套用。每個 patch 都附有自己的測試（列在 `checks.json`）以及所有 web 語系的字串；後面的 patch 建立在前面的 patch 之上。凍結在 tag 中的舊版 patch 有各自的編號。
+`patches/<T3 Code 版本>/` 的每一組都是相同的 patch，依此順序套用。每個 patch 都附有自己的測試（列在 `checks.json`）以及所有 web 語系的字串；後面的 patch 建立在前面的 patch 之上。
 
 | Patch | 功能 | 主要修改 |
 | --- | --- | --- |

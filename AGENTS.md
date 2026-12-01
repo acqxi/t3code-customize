@@ -10,12 +10,16 @@ look for it in T3's linked environments, and do not apply this machine's version
 
 These instructions are for a coding agent. A person can follow them too.
 
-Each supported T3 Code release has its own patch set in `patches/<version>/`: the
-patches, `base.txt` (the upstream commit they were made against) and `checks.json`.
-Only the newest set is in the tree; older sets are frozen in tags named
-`patches-<version>`, which the tool reads when an install needs them. It picks the set
-made for the installed commit, or the closest older one to port from. Upstream moves fast, so a new release often needs a port. Your job is to carry the
-patches onto the user's release with every feature still working.
+There are two versions. The **T3 Code version** (0.1.13) is the official release, and each
+one has a patch set in `patches/<T3 Code version>/`: the patches, `base.txt` (the upstream
+commit they were made against) and `checks.json`. The **patch version** (`PATCH_VERSION`)
+is this repo's own; one patch release covers every T3 Code version in the tree.
+
+The tree holds the sets of the newest three stable T3 Code releases (0.1.12 is the oldest
+one so far). They carry the same patches in the same order. The tool picks the set made
+for the installed commit, or the closest older one to port from. Upstream moves fast, so a
+new release often needs a port. Your job is to carry the patches onto the user's release
+with every feature still working.
 
 ## Start
 
@@ -48,6 +52,18 @@ Work only in that private source checkout and this repo.
 
 Do not drop a patch, delete or weaken a test, or skip a check to get green. If a
 feature can't be ported sensibly, stop and explain why.
+
+## Releasing a change to the patches
+
+- Make the change in **every** set in `patches/`, not only the newest. If an older release
+  lacks what a feature builds on, say so in the README's version table.
+- Raise `PATCH_VERSION`: the last number for fixes, the middle one for features.
+- Run `t3code-customize verify`, which checks every set.
+- After the owner approves the push, tag the pushed commit `release-<patch version>`. Never
+  move or reuse a pushed tag: `git fetch --tags` then fails in every existing checkout, and
+  those stop getting updates.
+- For a new stable T3 Code release, add its set and drop the fourth-oldest folder. The tool
+  reads a dropped set from the newest release tag that still has it.
 
 ## Finish
 

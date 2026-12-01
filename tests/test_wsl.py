@@ -373,3 +373,46 @@ class ArchivedPatchSetTests(unittest.TestCase):
             self.assertEqual(sets[1], repo / 'patches/0.1.13')
             # A second call reuses the extracted copy.
             self.assertEqual(customize.patch_sets()[0], sets[0])
+
+    def test_a_dropped_set_is_read_from_the_newest_release_that_had_it(self):
+        tmp = Path(tempfile.mkdtemp())
+        repo = tmp / 'repo'
+        run = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args],
+                                           cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+        folder = repo / 'patches/0.1.12'
+        folder.mkdir(parents=True)
+        (folder / 'base.txt').write_text('a' * 40 + '\n')
+        run('init', '-q')
+        for tag in ('patches-0.1.12', 'release-1.10.0', 'release-1.9.0'):
+            (folder / '0001-x.patch').write_text(tag)
+            run('add', '-A')
+            run('commit', '-q', '-m', tag)
+            run('tag', tag)
+        run('rm', '-rq', 'patches/0.1.12')
+        newest = repo / 'patches/0.1.13'
+        newest.mkdir(parents=True)
+        (newest / 'base.txt').write_text('b' * 40 + '\n')
+        run('add', '-A')
+        run('commit', '-q', '-m', 'dropped')
+        run('tag', 'release-2.0.0')
+        with patch.object(customize, 'REPO', repo), patch.object(customize, 'CACHE', tmp / 'cache'):
+            sets = customize.patch_sets()
+            self.assertEqual([f.name for f in sets], ['0.1.12', '0.1.13'])
+            self.assertEqual((sets[0] / '0001-x.patch').read_text(), 'release-1.10.0')
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_every_supported_version_has_the_same_patches(self):
+        sets = {d.name: sorted(p.name for p in d.glob('*.patch'))
+                for d in (ROOT / 'patches').iterdir() if (d / 'base.txt').exists()}
+        self.assertGreaterEqual(len(sets), 1)
+        self.assertEqual(len({tuple(names) for names in sets.values()}), 1, sets.keys())
+
+    def test_patch_version_is_its_own_number(self):
+        self.assertRegex(customize.patch_version(), r'^\d+\.\d+\.\d+$')
+
+    def test_a_new_patch_version_is_rebuilt(self):
+        with patch.object(customize, 'patch_version', return_value='1.0.0'):
+            old = customize.recipe_hash()
+        with patch.object(customize, 'patch_version', return_value='1.0.1'):
+            self.assertNotEqual(customize.recipe_hash(), old)
