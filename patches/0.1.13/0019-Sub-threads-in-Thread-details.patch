@@ -9,27 +9,27 @@ which the shell leaves out, are read from the thread family. They leave the Line
 settled ones fold away.
 ---
  .../components/chat/ThreadDetailsPanel.tsx    |   5 +-
- ...hreadRelationshipsControl.browser.test.tsx | 130 ++++++-
+ ...hreadRelationshipsControl.browser.test.tsx | 134 ++++++-
  ...hipsControl.remote-parent.browser.test.tsx |   2 +
- .../chat/ThreadRelationshipsControl.tsx       | 353 +++++++++++++++---
+ .../chat/ThreadRelationshipsControl.tsx       | 362 +++++++++++++++---
  .../src/components/chat/threadDetailsItems.ts |   5 +
- apps/web/src/i18n/translations/de.json        |   2 +
- apps/web/src/i18n/translations/en.json        |   2 +
- apps/web/src/i18n/translations/es.json        |   2 +
- apps/web/src/i18n/translations/fr.json        |   2 +
- apps/web/src/i18n/translations/ja.json        |   2 +
- apps/web/src/i18n/translations/ko.json        |   2 +
- apps/web/src/i18n/translations/pt-BR.json     |   2 +
- apps/web/src/i18n/translations/ru.json        |   2 +
- apps/web/src/i18n/translations/sv.json        |   2 +
- apps/web/src/i18n/translations/zh.json        |   2 +
+ apps/web/src/i18n/translations/de.json        |   3 +
+ apps/web/src/i18n/translations/en.json        |   3 +
+ apps/web/src/i18n/translations/es.json        |   3 +
+ apps/web/src/i18n/translations/fr.json        |   3 +
+ apps/web/src/i18n/translations/ja.json        |   3 +
+ apps/web/src/i18n/translations/ko.json        |   3 +
+ apps/web/src/i18n/translations/pt-BR.json     |   3 +
+ apps/web/src/i18n/translations/ru.json        |   3 +
+ apps/web/src/i18n/translations/sv.json        |   3 +
+ apps/web/src/i18n/translations/zh.json        |   3 +
  apps/web/src/state/subThreads.ts              |  61 +++
  packages/client-runtime/package.json          |   4 +
  .../src/state/subThreads.test.ts              | 109 ++++++
  .../client-runtime/src/state/subThreads.ts    |  93 +++++
  .../src/state/threadShell.test.ts             |  38 ++
  .../client-runtime/src/state/threadShell.ts   |  24 ++
- 21 files changed, 781 insertions(+), 63 deletions(-)
+ 21 files changed, 804 insertions(+), 63 deletions(-)
  create mode 100644 apps/web/src/state/subThreads.ts
  create mode 100644 packages/client-runtime/src/state/subThreads.test.ts
  create mode 100644 packages/client-runtime/src/state/subThreads.ts
@@ -55,7 +55,7 @@ index 27aec2262e..7f75ed26c5 100644
                  />
                ) : null}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index da8035c458..9a3851371e 100644
+index da8035c458..a3ef843b4f 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
@@ -180,7 +180,7 @@ index da8035c458..9a3851371e 100644
        showSideChats
      />,
    );
-@@ -554,6 +572,115 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
+@@ -554,6 +572,119 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
    await expect.element(screen.getByText("deleted-fork", { exact: true })).not.toBeInTheDocument();
  });
  
@@ -234,16 +234,19 @@ index da8035c458..9a3851371e 100644
 +    />,
 +    { router: "/environment/fork" },
 +  );
-+  const section = screen.getByRole("region", { name: "Sub threads" });
++  const section = screen.getByRole("region", { name: "Sub threads · 1 waiting for you" });
 +  await expect.element(section.getByText("remote-asking", { exact: true })).toBeVisible();
 +  const labels = () => section.element().textContent ?? "";
-+  expect(labels().indexOf("remote-asking")).toBeLessThan(labels().indexOf("local-idle"));
 +  expect(labels()).toContain("Pending Approval");
 +  expect(labels()).toContain("Remote machine");
 +  expect(labels()).not.toContain("native");
++  // Sub threads that carry on without the user stay folded away, settled ones last.
++  expect(labels()).not.toContain("local-idle");
 +  expect(labels()).not.toContain("remote-settled");
-+  await section.getByRole("button", { name: /Settled/ }).click();
-+  await expect.element(section.getByText("remote-settled", { exact: true })).toBeVisible();
++  await section.getByRole("button", { name: /Not waiting for you/ }).click();
++  await expect.element(section.getByText("local-idle", { exact: true })).toBeVisible();
++  expect(labels().indexOf("remote-asking")).toBeLessThan(labels().indexOf("local-idle"));
++  expect(labels().indexOf("local-idle")).toBeLessThan(labels().indexOf("remote-settled"));
 +  await screen.getByRole("button", { name: /Previous agents/ }).click();
 +  await expect.element(screen.getByText("native", { exact: true })).toBeVisible();
 +
@@ -288,6 +291,7 @@ index da8035c458..9a3851371e 100644
 +    { router: "/environment/fork" },
 +  );
 +  const section = screen.getByRole("region", { name: "Sub threads" });
++  await section.getByRole("button", { name: /Not waiting for you/ }).click();
 +  await expect.element(section.getByText("remote-task", { exact: true })).toBeVisible();
 +  await expect.element(section.getByRole("button", { name: "More thread actions" })).toBeVisible();
 +  expect(document.querySelector("[data-thread-relationships-panel]")).toBeNull();
@@ -296,7 +300,7 @@ index da8035c458..9a3851371e 100644
  it.each([1, 18])("continues scrolling the panel past a list of %i subagents", async (count) => {
    setup();
    const projection = makeThreadProjectionFixture();
-@@ -573,6 +700,7 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
+@@ -573,6 +704,7 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
            environmentId={environmentId}
            threadId={projection.thread.id}
            showLineage
@@ -325,7 +329,7 @@ index 3e32be81a5..34f89ec27b 100644
      />,
      { router: childPath },
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index 0c832fada6..c2575f0cfd 100644
+index 0c832fada6..bd3aeed620 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -13,6 +13,13 @@ import {
@@ -479,7 +483,7 @@ index 0c832fada6..c2575f0cfd 100644
    const hiddenKeys = useHiddenThreadKeys();
    const hidingAnywhere = useAnyEnvironmentHiding();
    const allProjects = useProjects();
-@@ -641,19 +735,102 @@ export function ThreadRelationshipsPanel(props: {
+@@ -641,19 +735,107 @@ export function ThreadRelationshipsPanel(props: {
      active = [],
      previous = [],
      sideChats = [],
@@ -575,17 +579,22 @@ index 0c832fada6..c2575f0cfd 100644
 +          recordedEntry({ remote }, remote.status, remote.completedAt ?? remote.startedAt),
 +        ),
 +      ].sort((left, right) => compareSubThreads(left.order, right.order));
-+  const { open: openSubThreads = [], putAway: putAwaySubThreads = [] } = groupBy(
-+    subThreadEntries,
-+    (entry) => (entry.putAway ? "putAway" : "open"),
++  // Only sub threads waiting for an approval or an answer are listed; the rest, which carry on
++  // without the user, stay folded away with the settled ones last.
++  const {
++    waiting: waitingSubThreads = [],
++    open: otherOpenSubThreads = [],
++    putAway: putAwaySubThreads = [],
++  } = groupBy(subThreadEntries, (entry) =>
++    entry.order.rank === "needsUser" ? "waiting" : entry.putAway ? "putAway" : "open",
 +  );
-+  const runningSubThreads = openSubThreads.filter(({ order }) => order.rank === "running").length;
++  const otherSubThreads = [...otherOpenSubThreads, ...putAwaySubThreads];
 +  const subThreadsVisible = subThreadEntries.length > 0;
 +
    const groups: ReadonlyArray<{
      id: string;
      label: string | null;
-@@ -677,21 +854,24 @@ export function ThreadRelationshipsPanel(props: {
+@@ -677,21 +859,24 @@ export function ThreadRelationshipsPanel(props: {
    // A linked environment's agent may have delegated this thread from there.
    const delegatedFrom = currentThread?.delegatedFrom;
  
@@ -620,7 +629,7 @@ index 0c832fada6..c2575f0cfd 100644
      return null;
    }
  
-@@ -864,6 +1044,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -864,6 +1049,7 @@ export function ThreadRelationshipsPanel(props: {
        : "";
      const project = projects.find((project) => project.id === node?.thread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -628,7 +637,7 @@ index 0c832fada6..c2575f0cfd 100644
      const hint = relationshipHint(edge, props.threadId, isSideChat, m);
      const openProps =
        isSideChat || (isSubagent && !isParent)
-@@ -906,10 +1087,16 @@ export function ThreadRelationshipsPanel(props: {
+@@ -906,10 +1092,16 @@ export function ThreadRelationshipsPanel(props: {
              {threadTitle}
            </span>
          </span>
@@ -647,7 +656,7 @@ index 0c832fada6..c2575f0cfd 100644
            <span
              className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
            >
-@@ -1058,6 +1245,62 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1058,6 +1250,62 @@ export function ThreadRelationshipsPanel(props: {
      );
    };
  
@@ -710,7 +719,7 @@ index 0c832fada6..c2575f0cfd 100644
    return (
      <>
        {lineageVisible ? (
-@@ -1078,31 +1321,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1078,31 +1326,7 @@ export function ThreadRelationshipsPanel(props: {
              delegatedFrom !== undefined
            }
            data-thread-relationships-panel
@@ -743,7 +752,7 @@ index 0c832fada6..c2575f0cfd 100644
          >
            {delegatedFrom === undefined ? null : (
              <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
-@@ -1115,28 +1334,40 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1115,28 +1339,44 @@ export function ThreadRelationshipsPanel(props: {
            )}
            {groups.map((group) => (
              <ThreadLineageGroup key={`${scopedThreadKey(ref)}:${group.id}`} {...group}>
@@ -774,8 +783,10 @@ index 0c832fada6..c2575f0cfd 100644
 +        <ThreadDetailsSection
 +          headingId="thread-details-sub-threads-heading"
 +          title={
-+            runningSubThreads > 0
-+              ? gt("Sub threads · {runningSubThreads} running", { runningSubThreads })
++            waitingSubThreads.length > 0
++              ? gt("Sub threads · {waitingSubThreads} waiting for you", {
++                  waitingSubThreads: waitingSubThreads.length,
++                })
 +              : gt("Sub threads", { $context: "threads this thread's agent started" })
 +          }
 +          data-thread-sub-threads-panel
@@ -784,15 +795,17 @@ index 0c832fada6..c2575f0cfd 100644
 +          <ThreadLineageGroup
 +            key={`${scopedThreadKey(ref)}:sub-threads`}
 +            label={null}
-+            rows={openSubThreads.map(({ row }) => row)}
++            rows={waitingSubThreads.map(({ row }) => row)}
 +            expanded
 +          >
 +            {(visibleRows) => visibleRows.map(renderLineageRow)}
 +          </ThreadLineageGroup>
 +          <ThreadLineageGroup
-+            key={`${scopedThreadKey(ref)}:sub-threads-settled`}
-+            label={gt("Settled", { $context: "thread status" })}
-+            rows={putAwaySubThreads.map(({ row }) => row)}
++            key={`${scopedThreadKey(ref)}:sub-threads-others`}
++            label={gt("Not waiting for you", {
++              $context: "sub threads that need no approval or answer",
++            })}
++            rows={otherSubThreads.map(({ row }) => row)}
 +            expanded={false}
 +          >
 +            {(visibleRows) => visibleRows.map(renderLineageRow)}
@@ -819,131 +832,141 @@ index 94de8e9102..728c731d07 100644
    { id: "usage", label: msg("Usage limits"), defaultVisible: false },
    { id: "context", label: msg("Context window"), defaultVisible: false },
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d4030bfc69..c943bc16d4 100644
+index d4030bfc69..21d3cb45da 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -4449,6 +4449,8 @@
+@@ -4449,6 +4449,9 @@
    "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
    "05d9e1b5134052c8": "Zum Ende scrollen",
    "bd38472c5f411187": "Der Agent hat den Befehl nicht gesendet. Lehne ab und frage, was er ausführen möchte.",
-+  "1fd78e29f1ae33d5": "Unter-Threads · {runningSubThreads} laufen",
++  "25ad9d6834f9c7ff": "Unter-Threads · {waitingSubThreads} warten auf dich",
++  "8d1cc730ea614522": "Warten nicht auf dich",
 +  "2bf91e052800b8d0": "Unter-Threads",
    "01f7783b2627aceb": "Dieser Build ist angepasst. Nach dem offiziellen Update wird die Anpassung in einem Konsolenfenster für die neue Version neu gebaut, was einige Minuten dauert, danach öffnet sich T3 Code. Schlägt das fehl, öffnet sich das originale T3 Code; führe t3code-customize aus, um es erneut zu versuchen.",
    "0b1d4882bad25071": "Dieser Build ist angepasst. Nach dem offiziellen Update öffnet sich das originale T3 Code. Um die Anpassung wiederherzustellen, führe t3code-customize in einem Terminal aus und folge den letzten Zeilen der Ausgabe.",
    "ea106dd9877652ac": "Befehlsgenehmigung",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 1047003cbe..86430f4633 100644
+index 1047003cbe..695405dc10 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -4448,6 +4448,8 @@
+@@ -4448,6 +4448,9 @@
    "f7e17fa98210e03d": "Drop files to attach",
    "05d9e1b5134052c8": "Scroll to end",
    "bd38472c5f411187": "The agent did not send the command. Deny it and ask what it wants to run.",
-+  "1fd78e29f1ae33d5": "Sub threads · {runningSubThreads} running",
++  "25ad9d6834f9c7ff": "Sub threads · {waitingSubThreads} waiting for you",
++  "8d1cc730ea614522": "Not waiting for you",
 +  "2bf91e052800b8d0": "Sub threads",
    "01f7783b2627aceb": "This build is customized. After the official update, the customization is rebuilt for the new version in a console window, which takes a few minutes, and then T3 Code opens. If that fails, stock T3 Code opens; run t3code-customize to try again.",
    "0b1d4882bad25071": "This build is customized. After the official update, stock T3 Code opens. To bring the customization back, run t3code-customize in a terminal and follow its last lines.",
    "ea106dd9877652ac": "Command approval",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 4900f1b59f..449bee343a 100644
+index 4900f1b59f..5b632d0e49 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -4446,6 +4446,8 @@
+@@ -4446,6 +4446,9 @@
    "f7e17fa98210e03d": "Suelta archivos para adjuntarlos",
    "05d9e1b5134052c8": "Desplazarse al final",
    "bd38472c5f411187": "El agente no envió el comando. Deniégalo y pregúntale qué quiere ejecutar.",
-+  "1fd78e29f1ae33d5": "Subhilos · {runningSubThreads} en curso",
++  "25ad9d6834f9c7ff": "Subhilos · {waitingSubThreads} esperan tu respuesta",
++  "8d1cc730ea614522": "No esperan tu respuesta",
 +  "2bf91e052800b8d0": "Subhilos",
    "01f7783b2627aceb": "Esta versión está personalizada. Tras la actualización oficial, la personalización se vuelve a compilar para la nueva versión en una ventana de consola, lo que tarda unos minutos, y después se abre T3 Code. Si falla, se abre T3 Code original; ejecuta t3code-customize para volver a intentarlo.",
    "0b1d4882bad25071": "Esta versión está personalizada. Tras la actualización oficial, se abre T3 Code original. Para recuperar la personalización, ejecuta t3code-customize en un terminal y sigue sus últimas líneas.",
    "ea106dd9877652ac": "Aprobación de comando",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 71dd97d6e1..6776fd51b0 100644
+index 71dd97d6e1..5dc74f6fc1 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -4447,6 +4447,8 @@
+@@ -4447,6 +4447,9 @@
    "f7e17fa98210e03d": "Déposez des fichiers pour les joindre",
    "05d9e1b5134052c8": "Faire défiler jusqu’à la fin",
    "bd38472c5f411187": "L’agent n’a pas envoyé la commande. Refusez et demandez-lui ce qu’il veut exécuter.",
-+  "1fd78e29f1ae33d5": "Sous-fils · {runningSubThreads} en cours",
++  "25ad9d6834f9c7ff": "Sous-fils · {waitingSubThreads} vous attendent",
++  "8d1cc730ea614522": "Ne vous attendent pas",
 +  "2bf91e052800b8d0": "Sous-fils",
    "01f7783b2627aceb": "Cette version est personnalisée. Après la mise à jour officielle, la personnalisation est recompilée pour la nouvelle version dans une fenêtre de console, ce qui prend quelques minutes, puis T3 Code s’ouvre. En cas d’échec, T3 Code d’origine s’ouvre ; exécutez t3code-customize pour réessayer.",
    "0b1d4882bad25071": "Cette version est personnalisée. Après la mise à jour officielle, T3 Code d’origine s’ouvre. Pour retrouver la personnalisation, exécutez t3code-customize dans un terminal et suivez ses dernières lignes.",
    "ea106dd9877652ac": "Approbation de commande",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 169fcc7f3e..e7a8147f77 100644
+index 169fcc7f3e..eae3ef41fa 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -4436,6 +4436,8 @@
+@@ -4436,6 +4436,9 @@
    "f7e17fa98210e03d": "ファイルをドロップして添付",
    "05d9e1b5134052c8": "末尾までスクロール",
    "bd38472c5f411187": "エージェントがコマンドを送信していません。拒否して、何を実行したいのか確認してください。",
-+  "1fd78e29f1ae33d5": "サブスレッド · {runningSubThreads} 件実行中",
++  "25ad9d6834f9c7ff": "サブスレッド · {waitingSubThreads} 件が対応待ち",
++  "8d1cc730ea614522": "対応不要",
 +  "2bf91e052800b8d0": "サブスレッド",
    "01f7783b2627aceb": "このビルドはカスタマイズされています。公式アップデートの後、コンソールウィンドウで新しいバージョン向けにカスタマイズを再ビルドし（数分かかります）、その後 T3 Code が開きます。失敗した場合は標準の T3 Code が開きます。t3code-customize を実行して再試行してください。",
    "0b1d4882bad25071": "このビルドはカスタマイズされています。公式アップデートの後は標準の T3 Code が開きます。カスタマイズを戻すには、ターミナルで t3code-customize を実行し、最後に表示される案内に従ってください。",
    "ea106dd9877652ac": "コマンドの承認",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 3590337baf..3035274cce 100644
+index 3590337baf..23ab6965a6 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -4433,6 +4433,8 @@
+@@ -4433,6 +4433,9 @@
    "f7e17fa98210e03d": "첨부하려면 파일을 놓으세요",
    "05d9e1b5134052c8": "끝으로 스크롤",
    "bd38472c5f411187": "에이전트가 명령을 보내지 않았습니다. 거부하고 무엇을 실행하려는지 물어보세요.",
-+  "1fd78e29f1ae33d5": "하위 스레드 · {runningSubThreads}개 실행 중",
++  "25ad9d6834f9c7ff": "하위 스레드 · {waitingSubThreads}개 응답 대기 중",
++  "8d1cc730ea614522": "응답 필요 없음",
 +  "2bf91e052800b8d0": "하위 스레드",
    "01f7783b2627aceb": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 콘솔 창에서 새 버전에 맞게 사용자 지정을 다시 빌드하며(몇 분 소요) 그다음 T3 Code가 열립니다. 실패하면 기본 T3 Code가 열리며, t3code-customize를 실행해 다시 시도하세요.",
    "0b1d4882bad25071": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 기본 T3 Code가 열립니다. 사용자 지정을 되돌리려면 터미널에서 t3code-customize를 실행하고 마지막에 표시되는 안내를 따르세요.",
    "ea106dd9877652ac": "명령 승인",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 62daf38860..b2d1a5241c 100644
+index 62daf38860..d023b4d2a0 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -4446,6 +4446,8 @@
+@@ -4446,6 +4446,9 @@
    "f7e17fa98210e03d": "Solte os arquivos para anexar",
    "05d9e1b5134052c8": "Rolar até o fim",
    "bd38472c5f411187": "O agente não enviou o comando. Negue e pergunte o que ele quer executar.",
-+  "1fd78e29f1ae33d5": "Subthreads · {runningSubThreads} em execução",
++  "25ad9d6834f9c7ff": "Subthreads · {waitingSubThreads} aguardando você",
++  "8d1cc730ea614522": "Não aguardam você",
 +  "2bf91e052800b8d0": "Subthreads",
    "01f7783b2627aceb": "Esta versão é personalizada. Após a atualização oficial, a personalização é recompilada para a nova versão em uma janela de console, o que leva alguns minutos, e então o T3 Code abre. Se falhar, o T3 Code original abre; execute t3code-customize para tentar novamente.",
    "0b1d4882bad25071": "Esta versão é personalizada. Após a atualização oficial, o T3 Code original abre. Para recuperar a personalização, execute t3code-customize em um terminal e siga as últimas linhas.",
    "ea106dd9877652ac": "Aprovação de comando",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index dbebf3726e..631485696a 100644
+index dbebf3726e..c3ee704932 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -4446,6 +4446,8 @@
+@@ -4446,6 +4446,9 @@
    "f7e17fa98210e03d": "Перетащите файлы, чтобы прикрепить",
    "05d9e1b5134052c8": "Прокрутить в конец",
    "bd38472c5f411187": "Агент не передал команду. Отклоните запрос и спросите, что он хочет выполнить.",
-+  "1fd78e29f1ae33d5": "Вложенные треды · выполняется: {runningSubThreads}",
++  "25ad9d6834f9c7ff": "Вложенные треды · ждут вас: {waitingSubThreads}",
++  "8d1cc730ea614522": "Не ждут вас",
 +  "2bf91e052800b8d0": "Вложенные треды",
    "01f7783b2627aceb": "Эта сборка изменена. После официального обновления изменения пересобираются для новой версии в окне консоли, это занимает несколько минут, затем открывается T3 Code. Если это не удастся, откроется исходный T3 Code; запустите t3code-customize, чтобы повторить попытку.",
    "0b1d4882bad25071": "Эта сборка изменена. После официального обновления откроется исходный T3 Code. Чтобы вернуть изменения, запустите t3code-customize в терминале и следуйте последним строкам вывода.",
    "ea106dd9877652ac": "Подтверждение команды",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 268d13907d..b7d3f25c93 100644
+index 268d13907d..b63a5f0248 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -4447,6 +4447,8 @@
+@@ -4447,6 +4447,9 @@
    "f7e17fa98210e03d": "Släpp filer för att bifoga",
    "05d9e1b5134052c8": "Rulla till slutet",
    "bd38472c5f411187": "Agenten skickade inte kommandot. Neka och fråga vad den vill köra.",
-+  "1fd78e29f1ae33d5": "Undertrådar · {runningSubThreads} körs",
++  "25ad9d6834f9c7ff": "Undertrådar · {waitingSubThreads} väntar på dig",
++  "8d1cc730ea614522": "Väntar inte på dig",
 +  "2bf91e052800b8d0": "Undertrådar",
    "01f7783b2627aceb": "Den här versionen är anpassad. Efter den officiella uppdateringen byggs anpassningen om för den nya versionen i ett konsolfönster, vilket tar några minuter, och sedan öppnas T3 Code. Om det misslyckas öppnas T3 Code i original; kör t3code-customize för att försöka igen.",
    "0b1d4882bad25071": "Den här versionen är anpassad. Efter den officiella uppdateringen öppnas T3 Code i original. Kör t3code-customize i en terminal och följ de sista raderna för att få tillbaka anpassningen.",
    "ea106dd9877652ac": "Godkännande av kommando",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 46e6c053d6..6c20a779ce 100644
+index 46e6c053d6..dfad0f365a 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -4452,6 +4452,8 @@
+@@ -4452,6 +4452,9 @@
    "f7e17fa98210e03d": "松开即可添加附件",
    "05d9e1b5134052c8": "滚动到底部",
    "bd38472c5f411187": "代理没有提供命令内容。请拒绝，并询问它想运行什么。",
-+  "1fd78e29f1ae33d5": "子线程 · {runningSubThreads} 个运行中",
++  "25ad9d6834f9c7ff": "子线程 · {waitingSubThreads} 个等你处理",
++  "8d1cc730ea614522": "无需你处理",
 +  "2bf91e052800b8d0": "子线程",
    "01f7783b2627aceb": "这是自定义版本。官方更新安装后，会在控制台窗口中为新版本重新构建自定义内容（需要几分钟），然后打开 T3 Code。如果失败，会打开原版 T3 Code；运行 t3code-customize 可重试。",
    "0b1d4882bad25071": "这是自定义版本。官方更新安装后会打开原版 T3 Code。要恢复自定义内容，请在终端运行 t3code-customize，并按最后几行提示操作。",
