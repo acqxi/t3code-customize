@@ -6,11 +6,11 @@ Subject: [PATCH 20/21] Antigravity limits from the agy CLI's /usage
 ---
  .../src/provider/AntigravityProvider.ts       |   5 +
  .../src/provider/Drivers/AntigravityDriver.ts |  11 +
- .../src/provider/antigravityCliUsage.test.ts  | 173 +++++++++++++
- .../src/provider/antigravityCliUsage.ts       | 239 ++++++++++++++++++
+ .../src/provider/antigravityCliUsage.test.ts  | 190 +++++++++++++
+ .../src/provider/antigravityCliUsage.ts       | 250 ++++++++++++++++++
  packages/shared/src/usageLimits.test.ts       |   3 +
  packages/shared/src/usageLimits.ts            |  22 ++
- 6 files changed, 453 insertions(+)
+ 6 files changed, 481 insertions(+)
  create mode 100644 apps/server/src/provider/antigravityCliUsage.test.ts
  create mode 100644 apps/server/src/provider/antigravityCliUsage.ts
 
@@ -38,14 +38,14 @@ index fccf11d663..0d9b506b7a 100644
        SubscriptionRef.changes(metadata).pipe(
          Stream.runForEach((state) =>
 diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
-index de557779ab..5a82fc2219 100644
+index de557779ab..5d59f3db6c 100644
 --- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
 +++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
 @@ -72,6 +72,7 @@ import {
  import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
  import { ProviderDriverError } from "../Errors.ts";
  import { makeAntigravityProvider } from "../AntigravityProvider.ts";
-+import { makeAntigravityUsageProbe } from "../antigravityCliUsage.ts";
++import { makeAntigravityUsageProbe, readsAntigravityUsage } from "../antigravityCliUsage.ts";
  import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
  import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
  import {
@@ -62,9 +62,9 @@ index de557779ab..5a82fc2219 100644
        environment: processEnvironment,
        stampIdentity: classifyModels,
        probe,
-+      // Limits come from the agy CLI's own sign-in, shown once this instance is signed in too.
++      // Limits come from the agy CLI's own sign-in, so they show before a session confirms T3's.
 +      pollUsageLimits: (snapshot) =>
-+        snapshot.installed && snapshot.auth.status === "authenticated"
++        readsAntigravityUsage(snapshot)
 +          ? usage.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
 +          : Effect.undefined,
        auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
@@ -72,10 +72,10 @@ index de557779ab..5a82fc2219 100644
        rememberRuntimeModes: (modes) =>
 diff --git a/apps/server/src/provider/antigravityCliUsage.test.ts b/apps/server/src/provider/antigravityCliUsage.test.ts
 new file mode 100644
-index 0000000000..9651ac1fdd
+index 0000000000..f77bde4b7e
 --- /dev/null
 +++ b/apps/server/src/provider/antigravityCliUsage.test.ts
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,190 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { describe, expect, it } from "@effect/vitest";
 +import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -84,7 +84,11 @@ index 0000000000..9651ac1fdd
 +import * as Path from "effect/Path";
 +import * as TestClock from "effect/testing/TestClock";
 +
-+import { antigravityUsageWindows, makeAntigravityUsageProbe } from "./antigravityCliUsage.ts";
++import {
++  antigravityUsageWindows,
++  makeAntigravityUsageProbe,
++  readsAntigravityUsage,
++} from "./antigravityCliUsage.ts";
 +
 +const now = Date.parse("2026-12-02T09:40:00Z");
 +
@@ -194,6 +198,19 @@ index 0000000000..9651ac1fdd
 +  });
 +});
 +
++describe("readsAntigravityUsage", () => {
++  it("reads limits before a session confirms the sign-in, as after a restart", () => {
++    expect(readsAntigravityUsage({ installed: true, auth: { status: "unknown" } })).toBe(true);
++    expect(readsAntigravityUsage({ installed: true, auth: { status: "authenticated" } })).toBe(
++      true,
++    );
++    expect(readsAntigravityUsage({ installed: true, auth: { status: "unauthenticated" } })).toBe(
++      false,
++    );
++    expect(readsAntigravityUsage({ installed: false, auth: { status: "unknown" } })).toBe(false);
++  });
++});
++
 +describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Antigravity usage probe", () => {
 +  it.layer(NodeServices.layer)((it) => {
 +    it.effect("asks the CLI's own sign-in at most every five minutes", () =>
@@ -251,12 +268,13 @@ index 0000000000..9651ac1fdd
 +});
 diff --git a/apps/server/src/provider/antigravityCliUsage.ts b/apps/server/src/provider/antigravityCliUsage.ts
 new file mode 100644
-index 0000000000..6184840a3e
+index 0000000000..3feb557459
 --- /dev/null
 +++ b/apps/server/src/provider/antigravityCliUsage.ts
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,250 @@
 +import type {
 +  AntigravitySettings,
++  ServerProvider,
 +  ServerProviderUsageLimits,
 +  ServerProviderUsageWindow,
 +} from "@t3tools/contracts";
@@ -408,6 +426,16 @@ index 0000000000..6184840a3e
 +        ? {}
 +        : { BROWSER: "true" }),
 +  };
++}
++
++/**
++ * Whether an instance reads limits. T3 learns its own sign-in only when a session starts, so after
++ * a restart an instance not known to be signed out still reads them.
++ */
++export function readsAntigravityUsage(
++  snapshot: Pick<ServerProvider, "installed" | "auth">,
++): boolean {
++  return snapshot.installed && snapshot.auth.status !== "unauthenticated";
 +}
 +
 +export function makeAntigravityUsageProbe(input: {
