@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Wed, 2 Dec 2026 19:43:47 +0800
+Subject: [PATCH 21/21] Codex threads load at the selected reasoning effort
+
+---
+ .../Adapters/CodexAdapterV2.test.ts           | 89 +++++++++++++++++++
+ .../Adapters/CodexAdapterV2.ts                |  9 +-
+ 2 files changed, 97 insertions(+), 1 deletion(-)
+
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+index 94eca6744b..8d9a2e327e 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
+@@ -12748,6 +12748,95 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+       ),
+   );
+ 
++  // regression: a thread loaded without its effort ignored a higher turn/start effort
++  it.effect("resumes and forks a thread at the selected reasoning effort", () =>
++    Effect.gen(function* () {
++      const nativeThreadId = "effort-source";
++      const config = { ...CodexAdapterV2.CODEX_THREAD_CONFIG, model_reasoning_effort: "high" };
++      const exchange = (
++        id: number,
++        method: string,
++        params: unknown,
++        result: unknown,
++      ): Array<CodexReplay.CodexAppServerReplayEntry> => [
++        { type: "expect_outbound", label: method, frame: { id, method, params } },
++        { type: "emit_inbound", label: method, frame: { id, result } },
++      ];
++      const transcript = makeCodexReplayTranscript({
++        scenario: "codex-load-effort",
++        entries: [
++          ...codexReplayPreamble({
++            nativeThreadId,
++            nativeTurnId: "effort-turn",
++            prompt: "unused",
++          }).slice(0, 5),
++          ...exchange(
++            3,
++            "thread/resume",
++            { threadId: nativeThreadId, excludeTurns: true, config },
++            { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
++          ),
++          ...exchange(
++            4,
++            "thread/fork",
++            {
++              threadId: nativeThreadId,
++              lastTurnId: "native-turn-first",
++              excludeTurns: true,
++              config,
++            },
++            codexReplayThreadResult({
++              nativeThreadId: "effort-fork",
++              forkedFromId: nativeThreadId,
++            }),
++          ),
++        ],
++      });
++      const loads = new Map<string, unknown>();
++      const harness = yield* makeCodexReplayHarness(transcript, undefined, (method, params) =>
++        Effect.sync(() => loads.set(method, params)),
++      );
++      const modelSelection = {
++        ...CODEX_TEST_MODEL_SELECTION,
++        options: [{ id: "reasoningEffort", value: "high" }],
++      } satisfies ModelSelection;
++      yield* harness.runtime.resumeThread({
++        providerThread: harness.providerThread,
++        modelSelection,
++        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
++      });
++      const firstTurn = codexReplaySourceTurn({
++        id: "provider-turn-first",
++        ordinal: 1,
++        nativeId: "native-turn-first",
++        providerThreadId: harness.providerThread.id,
++        now: yield* DateTime.now,
++      });
++      yield* harness.runtime.forkThread({
++        sourceProviderThread: harness.providerThread,
++        sourceProviderTurns: [firstTurn],
++        providerTurnId: firstTurn.id,
++        targetThreadId: ThreadId.make("thread-effort-fork"),
++        modelSelection,
++      });
++
++      for (const method of ["thread/resume", "thread/fork"]) {
++        const params = loads.get(method) as { readonly config?: Record<string, unknown> };
++        assert.equal(params.config?.["model_reasoning_effort"], "high", method);
++      }
++    }).pipe(
++      Effect.scoped,
++      Effect.provide(
++        Layer.mergeAll(
++          IdAllocator.layer,
++          McpProviderSessions.layer,
++          NodeServices.layer,
++          NodeCrypto.layer,
++        ),
++      ),
++    ),
++  );
++
+   it.effect("unarchives an archived Codex source thread before forking it", () =>
+     Effect.gen(function* () {
+       const nativeThreadId = "archived-fork-source";
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index 532f1dbe2c..9bc8cf24b8 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -1744,13 +1744,19 @@ function codexThreadRuntimeParams(input: {
+   readonly threadId: ThreadId | null;
+   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
+   readonly stdioMcpServers?: ReadonlyArray<string>;
+-  readonly modelSelection?: { readonly model: string };
++  readonly modelSelection?: ModelSelection;
+   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+ }): {
+   readonly cwd?: string;
+   readonly model?: string;
+   readonly config: Readonly<Record<string, Schema.Json>>;
+ } {
++  // A thread runs at the effort it was loaded with: Codex ignores a higher turn/start effort.
++  const reasoningEffort =
++    input.modelSelection === undefined
++      ? undefined
++      : (getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
++        codexDefaultReasoningEffortOverride(input.modelSelection.model));
+   const { mcpSession } = input;
+   const t3Server =
+     mcpSession === undefined
+@@ -1765,6 +1771,7 @@ function codexThreadRuntimeParams(input: {
+     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+     config: {
+       ...CODEX_THREAD_CONFIG,
++      ...(reasoningEffort === undefined ? {} : { model_reasoning_effort: reasoningEffort }),
+       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
+       ...(input.threadId === null
+         ? {}

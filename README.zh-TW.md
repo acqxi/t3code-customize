@@ -283,6 +283,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0018 | 提及機器與連結卡片會直接使用既有連結，例如 WSL 主機橋接 | 伺服器、web、client-runtime |
 | 0019 | Thread details 的 Sub threads 清單，跨已連線的機器 | web、client-runtime、server、contracts |
 | 0020 | 用 Google 支援的 agy CLI `/usage` 讀取 Antigravity 額度，取代 Google 的內部 API（0.1.12 會讀，0.1.13 已不讀）；上游恢復顯示後就移除 | server、shared |
+| 0021 | Codex thread 在新開、resume、fork 時就套用選定的 reasoning effort；Codex 會忽略高於 thread 載入時的 turn effort。上游發佈修正後就移除（main 已修好新開的 thread，resume 和 fork 尚未） | server |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 

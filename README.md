@@ -376,6 +376,7 @@ build on earlier ones.
 | 0018 | Mentioned machines and link cards use an existing link, such as the WSL host bridge | server, web, client-runtime |
 | 0019 | Sub threads in Thread details, across connected machines | web, client-runtime, server, contracts |
 | 0020 | Antigravity limits from the agy CLI's `/usage`, which Google supports, instead of Google's internal APIs, which 0.1.12 reads and 0.1.13 stopped reading; remove it once upstream shows them again | server, shared |
+| 0021 | Codex threads start, resume and fork at the selected reasoning effort; Codex ignores a turn's effort above the one its thread loaded with. Remove it once upstream ships the fix (new threads are fixed on main; resume and fork are not yet) | server |
 
 Metric definitions are in [docs/performance-metrics.md](docs/performance-metrics.md), the
 host bridge design in [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).

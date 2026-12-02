@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 01:36:00 +0800
-Subject: [PATCH 07/20] Stats for nerds: settings, placement and thread details
+Subject: [PATCH 07/21] Stats for nerds: settings, placement and thread details
 
 - Settings: Stats for nerds moves from Chat to Appearance, with its
   master switch, a "Where stats show" checkbox menu (under each reply,

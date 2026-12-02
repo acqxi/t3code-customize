@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Wed, 2 Dec 2026 03:32:11 +0800
-Subject: [PATCH 19/20] Sub threads in Thread details
+Subject: [PATCH 19/21] Sub threads in Thread details
 
 Thread details gets a Sub threads section: the threads this thread's agent started and the user
 can talk to, on this machine and on connected ones, with what needs the user first. Idle ones,
