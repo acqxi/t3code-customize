@@ -1,0 +1,530 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Wed, 2 Dec 2026 18:47:25 +0800
+Subject: [PATCH 20/20] Antigravity limits from the agy CLI's /usage
+
+---
+ .../src/provider/AntigravityProvider.ts       |   5 +
+ .../src/provider/Drivers/AntigravityDriver.ts |  25 +-
+ .../src/provider/antigravityCliUsage.test.ts  | 173 +++++++++++++
+ .../src/provider/antigravityCliUsage.ts       | 239 ++++++++++++++++++
+ 4 files changed, 428 insertions(+), 14 deletions(-)
+ create mode 100644 apps/server/src/provider/antigravityCliUsage.test.ts
+ create mode 100644 apps/server/src/provider/antigravityCliUsage.ts
+
+diff --git a/apps/server/src/provider/AntigravityProvider.ts b/apps/server/src/provider/AntigravityProvider.ts
+index 434a81a512..e296ae39cf 100644
+--- a/apps/server/src/provider/AntigravityProvider.ts
++++ b/apps/server/src/provider/AntigravityProvider.ts
+@@ -164,6 +164,10 @@ interface AntigravityProviderOptions {
+     EffectAcpErrors.AcpError | ProviderSetupError
+   >;
+   readonly supportsTextGeneration: Effect.Effect<boolean>;
++  /** Reads subscription limits on the managed provider's one-minute cadence. */
++  readonly pollUsageLimits?: (
++    snapshot: ServerProvider,
++  ) => Effect.Effect<ServerProvider["usageLimits"]>;
+   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+   readonly clearUsage?: Effect.Effect<void>;
+   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
+@@ -389,6 +393,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+     haveSettingsChanged: () => false,
+     initialSnapshot: () => getSnapshot,
+     checkProvider: checkProvider(),
++    ...(options.pollUsageLimits ? { pollUsageLimits: options.pollUsageLimits } : {}),
+     enrichSnapshot: ({ publishSnapshot }) =>
+       SubscriptionRef.changes(metadata).pipe(
+         Stream.runForEach((state) =>
+diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+index fa1c5fffa3..9e25517663 100644
+--- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
++++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+@@ -27,7 +27,6 @@ import * as Scope from "effect/Scope";
+ import * as Stream from "effect/Stream";
+ import * as ChildProcess from "effect/process/ChildProcess";
+ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+-import { HttpClient } from "effect/http";
+ import * as AcpErrors from "effect-acp/errors";
+ 
+ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+@@ -71,7 +70,7 @@ import {
+ import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+ import { ProviderDriverError } from "../Errors.ts";
+ import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+-import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
++import { makeAntigravityUsageProbe } from "../antigravityCliUsage.ts";
+ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+ import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+ import {
+@@ -115,7 +114,6 @@ export type AntigravityDriverEnv =
+   | Digest.Digest
+   | SecureRandom.SecureRandom
+   | FileSystem.FileSystem
+-  | HttpClient.HttpClient
+   | IdAllocator.IdAllocatorV2
+   | McpProviderSessions.McpProviderSessions
+   | ModelCatalog.ModelCatalog
+@@ -143,7 +141,6 @@ export const AntigravityDriver: ProviderDriver<
+     const digest = yield* Digest.Digest;
+     const random = yield* SecureRandom.SecureRandom;
+     const fileSystem = yield* FileSystem.FileSystem;
+-    const httpClient = yield* HttpClient.HttpClient;
+     const path = yield* Path.Path;
+     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+     const host = yield* ProviderHost.ProviderHost;
+@@ -576,21 +573,21 @@ export const AntigravityDriver: ProviderDriver<
+       };
+     });
+ 
+-    const usage = yield* makeAntigravityUsageProbe({
+-      profileDirectory,
++    // Google supports reading limits through the agy CLI, not its internal APIs.
++    const usage = makeAntigravityUsageProbe({
+       authMethod: auth.authMethod,
+-    }).pipe(
+-      Effect.provideService(FileSystem.FileSystem, fileSystem),
+-      Effect.provideService(Path.Path, path),
+-      Effect.provideService(Digest.Digest, digest),
+-      Effect.provideService(HttpClient.HttpClient, httpClient),
+-    );
++      executable: installation.resolve(settings.binaryPath, processEnvironment),
++      environment: processEnvironment,
++    });
+     const provider = yield* makeAntigravityProvider(settings, {
+       environment: processEnvironment,
+       stampIdentity: classifyModels,
+       probe,
+-      probeUsage: usage.probe,
+-      clearUsage: usage.clear,
++      // Limits come from the agy CLI's own sign-in, shown once this instance is signed in too.
++      pollUsageLimits: (snapshot) =>
++        snapshot.installed && snapshot.auth.status === "authenticated"
++          ? usage.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
++          : Effect.undefined,
+       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
+       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
+       rememberRuntimeModes: (modes) =>
+diff --git a/apps/server/src/provider/antigravityCliUsage.test.ts b/apps/server/src/provider/antigravityCliUsage.test.ts
+new file mode 100644
+index 0000000000..9651ac1fdd
+--- /dev/null
++++ b/apps/server/src/provider/antigravityCliUsage.test.ts
+@@ -0,0 +1,173 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { describe, expect, it } from "@effect/vitest";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++import * as TestClock from "effect/testing/TestClock";
++
++import { antigravityUsageWindows, makeAntigravityUsageProbe } from "./antigravityCliUsage.ts";
++
++const now = Date.parse("2026-12-02T09:40:00Z");
++
++// Shape of `agy -p "/usage" --output-format json` from the 1.5 CLI.
++const usageOutput = JSON.stringify({
++  conversation_id: "",
++  status: "SUCCESS",
++  response: "Gemini Models\tWeekly Limit Remaining\t39%\t2026-12-08T06:36:53Z\n",
++  usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
++  command: {
++    name: "usage",
++    data: {
++      groups: [
++        {
++          name: "Gemini Models",
++          buckets: [
++            {
++              id: "gemini-weekly",
++              name: "Weekly Limit Remaining",
++              window: "weekly",
++              remaining_fraction: 0.39,
++              reset_time: "2026-12-08T06:36:53Z",
++            },
++            {
++              id: "gemini-5h",
++              name: "Five Hour Limit Remaining",
++              window: "5h",
++              remaining_fraction: 0.63,
++              reset_time: "2026-12-02T11:46:56Z",
++            },
++          ],
++        },
++        {
++          name: "Claude and GPT models",
++          buckets: [
++            {
++              id: "3p-weekly",
++              name: "Weekly Limit Remaining",
++              window: "weekly",
++              remaining_fraction: 0.18,
++              reset_time: "2026-12-02T22:59:18Z",
++            },
++            // An untouched bucket has no reset yet.
++            {
++              id: "3p-5h",
++              name: "Five Hour Limit Remaining",
++              window: "5h",
++              remaining_fraction: 1,
++              reset_time: "1970-01-01T00:00:00Z",
++            },
++            { id: "3p-off", window: "weekly", remaining_fraction: 0.5, disabled: true },
++          ],
++        },
++      ],
++    },
++  },
++});
++
++describe("Antigravity /usage output", () => {
++  it("maps each bucket to a limit window", () => {
++    const windows = antigravityUsageWindows(usageOutput, now);
++    expect(windows).toEqual([
++      {
++        id: "gemini-weekly",
++        label: "Gemini · Weekly",
++        kind: "weekly",
++        usedPercent: expect.closeTo(61, 5),
++        resetsAt: "2026-12-08T06:36:53.000Z",
++        windowDurationMins: 7 * 24 * 60,
++      },
++      {
++        id: "gemini-5h",
++        label: "Gemini · 5-hour",
++        kind: "session",
++        usedPercent: expect.closeTo(37, 5),
++        resetsAt: "2026-12-02T11:46:56.000Z",
++        windowDurationMins: 300,
++      },
++      {
++        id: "3p-weekly",
++        label: "Claude & GPT (shared) · Weekly",
++        kind: "weekly",
++        usedPercent: expect.closeTo(82, 5),
++        resetsAt: "2026-12-02T22:59:18.000Z",
++        windowDurationMins: 7 * 24 * 60,
++      },
++      {
++        id: "3p-5h",
++        label: "Claude & GPT (shared) · 5-hour",
++        kind: "session",
++        usedPercent: 0,
++        windowDurationMins: 300,
++      },
++    ]);
++  });
++
++  it("reports why there are no limits", () => {
++    expect(
++      antigravityUsageWindows(
++        JSON.stringify({ status: "ERROR", error: "authentication failed or timed out" }),
++        now,
++      ),
++    ).toEqual({ error: "authentication failed or timed out" });
++    expect(antigravityUsageWindows("Authentication required.", now)).toEqual({
++      error: "unreadable",
++    });
++  });
++});
++
++describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Antigravity usage probe", () => {
++  it.layer(NodeServices.layer)((it) => {
++    it.effect("asks the CLI's own sign-in at most every five minutes", () =>
++      Effect.gen(function* () {
++        const fs = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const directory = yield* fs.makeTempDirectoryScoped();
++        const calls = path.join(directory, "calls");
++        const output = path.join(directory, "usage.json");
++        const agy = path.join(directory, "agy");
++        yield* fs.writeFileString(output, usageOutput);
++        yield* fs.writeFileString(
++          agy,
++          `#!/bin/sh\necho "$* GEMINI_HOME=$GEMINI_HOME SSH=$SSH_CONNECTION" >> '${calls}'\ncat '${output}'\n`,
++        );
++        yield* fs.chmod(agy, 0o755);
++        const probe = makeAntigravityUsageProbe({
++          authMethod: "oauth-personal",
++          executable: Effect.succeed({ executablePath: agy }),
++          environment: { PATH: "/usr/bin:/bin", GEMINI_HOME: "/t3/profile" },
++        });
++
++        const limits = yield* probe;
++        expect(limits.unavailable).toBeUndefined();
++        expect(limits.windows.map((window) => window.id).toSorted()).toEqual([
++          "3p-5h",
++          "3p-weekly",
++          "gemini-5h",
++          "gemini-weekly",
++        ]);
++        yield* probe;
++        yield* TestClock.adjust("6 minutes");
++        yield* probe;
++
++        const lines = (yield* fs.readFileString(calls)).trim().split("\n");
++        expect(lines).toHaveLength(2);
++        // Not T3's profile: the CLI reads its own sign-in, and never opens a browser.
++        expect(lines[0]).toBe(
++          "-p /usage --output-format json --log-file /dev/null GEMINI_HOME= SSH=127.0.0.1 0 127.0.0.1 0",
++        );
++      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
++    );
++
++    it.effect("leaves accounts without a subscription alone", () =>
++      Effect.gen(function* () {
++        const limits = yield* makeAntigravityUsageProbe({
++          authMethod: "gemini-api-key",
++          executable: Effect.die("must not run"),
++          environment: {},
++        });
++        expect(limits.unavailable?.reason).toBe("unsupported");
++      }),
++    );
++  });
++});
+diff --git a/apps/server/src/provider/antigravityCliUsage.ts b/apps/server/src/provider/antigravityCliUsage.ts
+new file mode 100644
+index 0000000000..6184840a3e
+--- /dev/null
++++ b/apps/server/src/provider/antigravityCliUsage.ts
+@@ -0,0 +1,239 @@
++import type {
++  AntigravitySettings,
++  ServerProviderUsageLimits,
++  ServerProviderUsageWindow,
++} from "@t3tools/contracts";
++import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Clock from "effect/Clock";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++import type * as Scope from "effect/Scope";
++import * as ChildProcess from "effect/process/ChildProcess";
++
++import {
++  makeUnavailableUsageLimits,
++  makeUsageLimits,
++} from "@t3tools/provider-core/server/usageLimits";
++
++import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
++
++/**
++ * Google supports reading Antigravity limits through the CLI's structured output,
++ * `agy -p "/usage" --output-format json`, not through its internal APIs. The command spends no
++ * tokens and reads the account signed in to the `agy` CLI.
++ */
++export const ANTIGRAVITY_USAGE_ARGS = ["-p", "/usage", "--output-format", "json"] as const;
++
++/** Limits are polled every minute; the CLI is asked at most this often. */
++const READ_INTERVAL_MS = 5 * 60_000;
++/** A signed-out CLI is asked again only after this long. */
++const SIGNED_OUT_INTERVAL_MS = 60 * 60_000;
++/** A signed-out CLI waits for a sign-in that never comes, so the read gives up. */
++const READ_TIMEOUT = "20 seconds";
++
++const SIGNED_OUT_MESSAGE =
++  "Sign in to the Antigravity CLI by running agy in a terminal to see limits.";
++
++const WINDOW_MINS: Record<string, number> = { "5h": 5 * 60, weekly: 7 * 24 * 60 };
++
++const Bucket = Schema.Struct({
++  id: Schema.String,
++  name: Schema.optional(Schema.String),
++  window: Schema.optional(Schema.String),
++  remaining_fraction: Schema.optional(Schema.Number),
++  reset_time: Schema.optional(Schema.String),
++  disabled: Schema.optional(Schema.Boolean),
++});
++const UsageOutput = Schema.Struct({
++  status: Schema.String,
++  error: Schema.optional(Schema.String),
++  command: Schema.optional(
++    Schema.Struct({
++      name: Schema.String,
++      data: Schema.optional(
++        Schema.Struct({
++          groups: Schema.optional(
++            Schema.Array(
++              Schema.Struct({
++                name: Schema.optional(Schema.String),
++                buckets: Schema.optional(Schema.Array(Bucket)),
++              }),
++            ),
++          ),
++        }),
++      ),
++    }),
++  ),
++});
++const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
++
++function resetTime(
++  bucket: typeof Bucket.Type,
++  windowDurationMins: number | undefined,
++  nowMs: number,
++): string | undefined {
++  const resetMs = Date.parse(bucket.reset_time ?? "");
++  if (!Number.isFinite(resetMs) || resetMs <= 0) return undefined;
++  // An untouched bucket reports a rolling full-window reset, not a real one.
++  if (
++    bucket.remaining_fraction === 1 &&
++    windowDurationMins !== undefined &&
++    Math.abs(resetMs - nowMs - windowDurationMins * 60_000) <= 60_000
++  ) {
++    return undefined;
++  }
++  return DateTime.formatIso(DateTime.makeUnsafe(resetMs));
++}
++
++/** The limits in the CLI's `/usage` output, or why it holds none. */
++export function antigravityUsageWindows(
++  stdout: string,
++  nowMs: number,
++): ReadonlyArray<ServerProviderUsageWindow> | { readonly error: string } {
++  const output = Option.getOrUndefined(decodeUsageOutput(stdout.trim()));
++  if (output === undefined) return { error: "unreadable" };
++  if (output.status !== "SUCCESS" || output.command?.name !== "usage") {
++    return { error: output.error ?? output.status };
++  }
++  const windows = new Map<string, ServerProviderUsageWindow>();
++  for (const group of output.command.data?.groups ?? []) {
++    for (const bucket of group.buckets ?? []) {
++      const fraction = bucket.remaining_fraction;
++      if (bucket.disabled || fraction === undefined || !Number.isFinite(fraction)) continue;
++      // Argon and Carbon may be metered apart from the other Gemini models.
++      const family = bucket.id.startsWith("gemini-argon-")
++        ? group.name?.trim() || "Gemini Argon"
++        : bucket.id.startsWith("gemini-carbon-")
++          ? group.name?.trim() || "Gemini Carbon"
++          : bucket.id.startsWith("gemini-")
++            ? "Gemini"
++            : bucket.id.startsWith("3p-")
++              ? "Claude & GPT (shared)"
++              : group.name?.trim() || bucket.id;
++      const weekly = bucket.window === "weekly";
++      const session = bucket.window === "5h";
++      const windowDurationMins = WINDOW_MINS[bucket.window ?? ""];
++      const resetsAt = resetTime(bucket, windowDurationMins, nowMs);
++      windows.set(bucket.id, {
++        id: bucket.id,
++        label: `${family} · ${weekly ? "Weekly" : session ? "5-hour" : bucket.name?.trim() || "Quota"}`,
++        kind: weekly ? "weekly" : session ? "session" : "other",
++        usedPercent: (1 - Math.max(0, Math.min(1, fraction))) * 100,
++        ...(resetsAt ? { resetsAt } : {}),
++        ...(windowDurationMins === undefined ? {} : { windowDurationMins }),
++      });
++    }
++  }
++  return [...windows.values()];
++}
++
++/** Variables that would point the CLI at an agent session or T3's profile instead of its own sign-in. */
++const SESSION_VARIABLES = /^(GEMINI_HOME|ANTIGRAVITY_.*|AGY_ACP_.*|BROWSER)$/;
++
++function usageEnvironment(
++  environment: NodeJS.ProcessEnv,
++  platform: NodeJS.Platform,
++): NodeJS.ProcessEnv {
++  const kept = Object.fromEntries(
++    Object.entries(environment).filter(([key]) => !SESSION_VARIABLES.test(key.toUpperCase())),
++  );
++  return {
++    ...kept,
++    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
++    // A signed-out CLI must not open a browser. Linux keeps the CLI sign-in in a file and, over
++    // SSH, prints the sign-in link instead; elsewhere SSH would hide a keyring sign-in.
++    ...(platform === "linux"
++      ? { SSH_CONNECTION: environment.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
++      : platform === "win32"
++        ? {}
++        : { BROWSER: "true" }),
++  };
++}
++
++export function makeAntigravityUsageProbe(input: {
++  readonly authMethod: AntigravitySettings["authMethod"];
++  /** The `agy` executable T3 runs. */
++  readonly executable: Effect.Effect<
++    { readonly executablePath: string },
++    AntigravityInstallationError,
++    Scope.Scope
++  >;
++  readonly environment: NodeJS.ProcessEnv;
++}) {
++  let last:
++    | {
++        readonly at: number;
++        readonly limits: ServerProviderUsageLimits;
++        readonly signedOut: boolean;
++      }
++    | undefined;
++
++  const unavailable = (message: string) =>
++    Effect.map(DateTime.now, (now) =>
++      makeUnavailableUsageLimits({
++        checkedAt: DateTime.formatIso(now),
++        reason: "probeFailed",
++        message,
++      }),
++    );
++
++  const read = Effect.gen(function* () {
++    const checkedAt = DateTime.formatIso(yield* DateTime.now);
++    // API keys and Agent Platform have no Antigravity subscription limits.
++    if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
++      return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
++    }
++    const { executablePath } = yield* input.executable;
++    const platform = yield* HostProcess.Platform;
++    const result = yield* spawnAndCollect(
++      executablePath,
++      ChildProcess.make(
++        executablePath,
++        // Leave the CLI's own log to its sessions.
++        [...ANTIGRAVITY_USAGE_ARGS, "--log-file", platform === "win32" ? "NUL" : "/dev/null"],
++        {
++          env: usageEnvironment(input.environment, platform),
++          extendEnv: false,
++          stdin: "ignore",
++        },
++      ),
++    ).pipe(Effect.timeoutOption(READ_TIMEOUT));
++    if (Option.isNone(result)) {
++      // A signed-out CLI waits for its sign-in until the read gives up.
++      return yield* unavailable(SIGNED_OUT_MESSAGE);
++    }
++    const windows = antigravityUsageWindows(result.value.stdout, yield* Clock.currentTimeMillis);
++    if ("error" in windows) {
++      return yield* unavailable(
++        /auth/i.test(windows.error)
++          ? SIGNED_OUT_MESSAGE
++          : "Could not read Antigravity limits. Refresh provider status to retry.",
++      );
++    }
++    if (windows.length === 0) {
++      return yield* unavailable("Antigravity did not return usable quota information.");
++    }
++    return makeUsageLimits({ checkedAt, windows });
++  }).pipe(
++    Effect.scoped,
++    Effect.catch(() =>
++      unavailable("Could not read Antigravity limits. Refresh provider status to retry."),
++    ),
++  );
++
++  return Effect.gen(function* () {
++    const now = yield* Clock.currentTimeMillis;
++    if (
++      last !== undefined &&
++      now - last.at < (last.signedOut ? SIGNED_OUT_INTERVAL_MS : READ_INTERVAL_MS)
++    ) {
++      return last.limits;
++    }
++    const limits = yield* read;
++    last = { at: now, limits, signedOut: limits.unavailable?.message === SIGNED_OUT_MESSAGE };
++    return limits;
++  });
++}

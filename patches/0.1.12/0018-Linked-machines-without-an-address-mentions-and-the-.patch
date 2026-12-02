@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Wed, 2 Dec 2026 02:32:17 +0800
-Subject: [PATCH 18/19] Linked machines without an address: mentions and the
+Subject: [PATCH 18/20] Linked machines without an address: mentions and the
  link card
 
 A message that mentions a machine shows two ids: the machine's

@@ -15,6 +15,7 @@ Unofficial. Not affiliated with T3 Tools. For T3 Code (Nightly, Beta or Release)
 - **Performance metrics**: time to first token and to first answer, live, average and peak tokens/s, token and cache usage, tool time and turn time, plus the provider, model, effort and speed of each turn. Show them under each reply, under the composer (current and previous turn, on one line), in the Thread details panel, or any combination. Estimated values show `≈` and unavailable ones `—`; which metrics exist depends on the provider. Codex, Claude Code and ACP agents such as Antigravity are timed from their streams. Switch the detail grid between the last turn, the whole thread and each model it used; the Usage dashboard's model breakdown adds tok/s, TTFT and TTFA per model. See [docs/performance-metrics.md](docs/performance-metrics.md).
 - **Subscription switch** when you have more than one signed-in subscription that offers your model. If the current one is on pace to run out before its 5 hour or weekly window resets, a chip like **Opus 5.5 on Personal →** switches the thread to the same model on the one with the most room. It also points out a subscription whose weekly allowance resets within a day mostly unused. Hover it for the reasoning.
 - **WSL host bridge** (Windows Desktop with a WSL backend): agents in WSL hand work that needs Windows, such as a browser, Computer Use, GUI apps or PowerShell, to the Windows backend on the same computer through T3's own Linked environments. The Desktop carries it over `wsl.exe` stdio, so the Windows backend needs no network access. Turn it on from the **Host bridge** link on the Environments map, or in **Settings > Connections > Local host bridge**. See [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).
+- **Antigravity limits** under **Usage → Limits** again (Gemini, and Claude & GPT shared; 5-hour and weekly). T3 Code 0.1.13 stopped reading them from Google's internal APIs (0.1.12 still did); this reads them with `agy -p "/usage" --output-format json`, the way Google supports, which spends no tokens. They are the limits of the account signed in to the `agy` CLI (`~/.gemini/antigravity-cli`), which may differ from the account signed in to T3; run `agy` once in a terminal to sign in. Read at most every five minutes.
 - **Sub threads** in Thread details: the threads this thread's agent started and you can talk to, on this machine and on connected ones such as Windows over the host bridge. Only those that have asked for your approval or an answer, now or before, are listed, with the ones waiting for you first; the rest only carried on with their task and fold away under **Never asked you**. They used to mix with agents under **Lineage**, and idle ones were often missing. Hide the section in the Thread details menu and they go back there.
 - **Commands on approval cards**: an Antigravity approval shows the command it asks to run instead of only "Ran command". If an agent sends no command, the card says so. What needs approval does not change.
 - **Customized build controls**: window titles and **Settings > About** say "(Customized)"; **Settings > About > Restart** reloads the window, restarts T3 Code or hard-restarts it when a backend hangs; the WSL backend shows each step while its runtime installs and starts.
@@ -43,7 +44,7 @@ stable releases are kept up to date, starting with 0.1.12.
 | T3 Code | Patch set | Differences |
 | --- | --- | --- |
 | 0.1.13 | `patches/0.1.13` | |
-| 0.1.12 | `patches/0.1.12` | Antigravity commands on approval cards are shown trimmed, as that release does |
+| 0.1.12 | `patches/0.1.12` | Antigravity commands on approval cards are shown trimmed, as that release does. |
 
 A release without its own set is built from the closest older set. If those patches
 no longer apply, see [When a nightly breaks the patches](#when-a-nightly-breaks-the-patches);
@@ -374,6 +375,7 @@ build on earlier ones.
 | 0017 | Official updates from the customized build: what opens afterwards, and the handoff that rebuilds first on Windows with WSL | desktop, web |
 | 0018 | Mentioned machines and link cards use an existing link, such as the WSL host bridge | server, web, client-runtime |
 | 0019 | Sub threads in Thread details, across connected machines | web, client-runtime, server, contracts |
+| 0020 | Antigravity limits from the agy CLI's `/usage`, which Google supports, instead of Google's internal APIs, which 0.1.12 reads and 0.1.13 stopped reading; remove it once upstream shows them again | server, shared |
 
 Metric definitions are in [docs/performance-metrics.md](docs/performance-metrics.md), the
 host bridge design in [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).

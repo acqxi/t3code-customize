@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 01:27:43 +0800
-Subject: [PATCH 11/19] Customized build: title marker
+Subject: [PATCH 11/20] Customized build: title marker
 
 Window titles end with " (Customized)" and Settings > About shows
 "(Customized)" next to the version, so this build is never mistaken for

@@ -51,7 +51,8 @@
     "packages/client-runtime/src/state/threadShell.test.ts",
     "apps/web/src/components/desktopUpdate.logic.test.ts",
     "packages/provider-acp/src/server/runtimeModel.test.ts",
-    "apps/server/src/provider/acp/AntigravityProtocol.test.ts"
+    "apps/server/src/provider/acp/AntigravityProtocol.test.ts",
+    "apps/server/src/provider/antigravityCliUsage.test.ts"
   ],
   "typecheck": [
     "apps/server",
