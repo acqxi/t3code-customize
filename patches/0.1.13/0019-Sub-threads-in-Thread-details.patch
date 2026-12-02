@@ -9,9 +9,9 @@ which the shell leaves out, are read from the thread family. They leave the Line
 settled ones fold away.
 ---
  .../components/chat/ThreadDetailsPanel.tsx    |   5 +-
- ...hreadRelationshipsControl.browser.test.tsx |  90 +++++-
+ ...hreadRelationshipsControl.browser.test.tsx | 130 ++++++-
  ...hipsControl.remote-parent.browser.test.tsx |   2 +
- .../chat/ThreadRelationshipsControl.tsx       | 286 ++++++++++++++++--
+ .../chat/ThreadRelationshipsControl.tsx       | 353 +++++++++++++++---
  .../src/components/chat/threadDetailsItems.ts |   5 +
  apps/web/src/i18n/translations/de.json        |   2 +
  apps/web/src/i18n/translations/en.json        |   2 +
@@ -23,13 +23,13 @@ settled ones fold away.
  apps/web/src/i18n/translations/ru.json        |   2 +
  apps/web/src/i18n/translations/sv.json        |   2 +
  apps/web/src/i18n/translations/zh.json        |   2 +
- apps/web/src/state/subThreads.ts              |  61 ++++
+ apps/web/src/state/subThreads.ts              |  61 +++
  packages/client-runtime/package.json          |   4 +
- .../src/state/subThreads.test.ts              | 109 +++++++
- .../client-runtime/src/state/subThreads.ts    |  93 ++++++
- .../src/state/threadShell.test.ts             |  38 +++
+ .../src/state/subThreads.test.ts              | 109 ++++++
+ .../client-runtime/src/state/subThreads.ts    |  93 +++++
+ .../src/state/threadShell.test.ts             |  38 ++
  .../client-runtime/src/state/threadShell.ts   |  24 ++
- 21 files changed, 706 insertions(+), 31 deletions(-)
+ 21 files changed, 781 insertions(+), 63 deletions(-)
  create mode 100644 apps/web/src/state/subThreads.ts
  create mode 100644 packages/client-runtime/src/state/subThreads.test.ts
  create mode 100644 packages/client-runtime/src/state/subThreads.ts
@@ -55,7 +55,7 @@ index 27aec2262e..7f75ed26c5 100644
                  />
                ) : null}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index da8035c458..49db828da7 100644
+index da8035c458..9a3851371e 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
@@ -180,7 +180,7 @@ index da8035c458..49db828da7 100644
        showSideChats
      />,
    );
-@@ -554,6 +572,75 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
+@@ -554,6 +572,115 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
    await expect.element(screen.getByText("deleted-fork", { exact: true })).not.toBeInTheDocument();
  });
  
@@ -253,10 +253,50 @@ index da8035c458..49db828da7 100644
 +  );
 +});
 +
++it("moves Disconnect to Sub threads instead of showing an empty Lineage heading", async () => {
++  setup();
++  const projection = makeThreadProjectionFixture();
++  state.projection = {
++    ...projection,
++    providerSessions: [{ id: "session", status: "ready" }],
++  };
++  state.subThreads = [
++    {
++      environmentId: EnvironmentId.make("remote-env"),
++      id: ThreadId.make("remote-task"),
++      title: "remote-task",
++      providerInstanceId: "provider",
++      createdAt: "2026-11-23T12:00:00.000Z",
++      latestUserMessageAt: null,
++      latestRun: null,
++      runtime: null,
++      hasPendingApprovals: false,
++      hasPendingUserInput: false,
++      settledOverride: null,
++      archivedAt: null,
++      source: { status: "idle" },
++    },
++  ];
++  await using screen = await render(
++    <ThreadRelationshipsPanel
++      environmentId={environmentId}
++      threadId={projection.thread.id}
++      showLineage
++      showSubThreads
++      showSideChats
++    />,
++    { router: "/environment/fork" },
++  );
++  const section = screen.getByRole("region", { name: "Sub threads" });
++  await expect.element(section.getByText("remote-task", { exact: true })).toBeVisible();
++  await expect.element(section.getByRole("button", { name: "More thread actions" })).toBeVisible();
++  expect(document.querySelector("[data-thread-relationships-panel]")).toBeNull();
++});
++
  it.each([1, 18])("continues scrolling the panel past a list of %i subagents", async (count) => {
    setup();
    const projection = makeThreadProjectionFixture();
-@@ -573,6 +660,7 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
+@@ -573,6 +700,7 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
            environmentId={environmentId}
            threadId={projection.thread.id}
            showLineage
@@ -285,7 +325,7 @@ index 3e32be81a5..34f89ec27b 100644
      />,
      { router: childPath },
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index 0c832fada6..e33ae17b7a 100644
+index 0c832fada6..c2575f0cfd 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -13,6 +13,13 @@ import {
@@ -545,15 +585,33 @@ index 0c832fada6..e33ae17b7a 100644
    const groups: ReadonlyArray<{
      id: string;
      label: string | null;
-@@ -686,12 +863,13 @@ export function ThreadRelationshipsPanel(props: {
-       remoteActive.length > 0 ||
-       remotePrevious.length > 0 ||
-       delegatedFrom !== undefined ||
+@@ -677,21 +854,24 @@ export function ThreadRelationshipsPanel(props: {
+   // A linked environment's agent may have delegated this thread from there.
+   const delegatedFrom = currentThread?.delegatedFrom;
+ 
++  const lineageHasRows =
++    related.length > 0 ||
++    active.length > 0 ||
++    previous.length > 0 ||
++    runningCount > 0 ||
++    remoteActive.length > 0 ||
++    remotePrevious.length > 0 ||
++    delegatedFrom !== undefined;
++  // Disconnect lives in the Lineage heading. Without lineage rows it moves to Sub threads, so no
++  // empty Lineage heading shows; a thread with only side chats still shows that heading for it.
++  const detachInSubThreads = canDetach && !lineageHasRows && subThreadsVisible;
+   const lineageVisible =
+     props.showLineage &&
+-    (related.length > 0 ||
+-      active.length > 0 ||
+-      previous.length > 0 ||
+-      runningCount > 0 ||
+-      remoteActive.length > 0 ||
+-      remotePrevious.length > 0 ||
+-      delegatedFrom !== undefined ||
 -      // Disconnect lives in this heading, so a thread with only side chats still shows it.
 -      (canDetach && sideChats.length > 0));
-+      // Disconnect lives in this heading, so a thread with only side chats or sub threads still
-+      // shows it.
-+      (canDetach && (sideChats.length > 0 || subThreadsVisible)));
++    (lineageHasRows || (canDetach && !detachInSubThreads && sideChats.length > 0));
    const sideChatsVisible = props.showSideChats && sideChats.length > 0;
    const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
  
@@ -562,7 +620,7 @@ index 0c832fada6..e33ae17b7a 100644
      return null;
    }
  
-@@ -864,6 +1042,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -864,6 +1044,7 @@ export function ThreadRelationshipsPanel(props: {
        : "";
      const project = projects.find((project) => project.id === node?.thread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -570,7 +628,7 @@ index 0c832fada6..e33ae17b7a 100644
      const hint = relationshipHint(edge, props.threadId, isSideChat, m);
      const openProps =
        isSideChat || (isSubagent && !isParent)
-@@ -906,10 +1085,16 @@ export function ThreadRelationshipsPanel(props: {
+@@ -906,10 +1087,16 @@ export function ThreadRelationshipsPanel(props: {
              {threadTitle}
            </span>
          </span>
@@ -589,7 +647,7 @@ index 0c832fada6..e33ae17b7a 100644
            <span
              className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
            >
-@@ -1058,6 +1243,38 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1058,6 +1245,62 @@ export function ThreadRelationshipsPanel(props: {
      );
    };
  
@@ -625,10 +683,67 @@ index 0c832fada6..e33ae17b7a 100644
 +    return renderRelationshipRow(row);
 +  };
 +
++  const detachMenu = (
++    <Menu>
++      <MenuTrigger
++        render={
++          <ThreadDetailsControl
++            size="icon-xs"
++            variant="ghost"
++            part="icon"
++            aria-label={gt("More thread actions")}
++            disabled={busyAction !== null}
++          />
++        }
++      >
++        <MoreHorizontalIcon className="size-3.5" />
++      </MenuTrigger>
++      <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
++        <MenuItem onClick={() => void detach()}>
++          <UnplugIcon className="size-3.5" />
++          <T>Disconnect agent session</T>
++        </MenuItem>
++      </MenuPopup>
++    </Menu>
++  );
++
    return (
      <>
        {lineageVisible ? (
-@@ -1115,28 +1332,39 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1078,31 +1321,7 @@ export function ThreadRelationshipsPanel(props: {
+             delegatedFrom !== undefined
+           }
+           data-thread-relationships-panel
+-          actions={
+-            canDetach ? (
+-              <Menu>
+-                <MenuTrigger
+-                  render={
+-                    <ThreadDetailsControl
+-                      size="icon-xs"
+-                      variant="ghost"
+-                      part="icon"
+-                      aria-label={gt("More thread actions")}
+-                      disabled={busyAction !== null}
+-                    />
+-                  }
+-                >
+-                  <MoreHorizontalIcon className="size-3.5" />
+-                </MenuTrigger>
+-                <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
+-                  <MenuItem onClick={() => void detach()}>
+-                    <UnplugIcon className="size-3.5" />
+-                    <T>Disconnect agent session</T>
+-                  </MenuItem>
+-                </MenuPopup>
+-              </Menu>
+-            ) : null
+-          }
++          actions={canDetach ? detachMenu : null}
+         >
+           {delegatedFrom === undefined ? null : (
+             <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
+@@ -1115,28 +1334,40 @@ export function ThreadRelationshipsPanel(props: {
            )}
            {groups.map((group) => (
              <ThreadLineageGroup key={`${scopedThreadKey(ref)}:${group.id}`} {...group}>
@@ -664,6 +779,7 @@ index 0c832fada6..e33ae17b7a 100644
 +              : gt("Sub threads", { $context: "threads this thread's agent started" })
 +          }
 +          data-thread-sub-threads-panel
++          actions={detachInSubThreads ? detachMenu : undefined}
 +        >
 +          <ThreadLineageGroup
 +            key={`${scopedThreadKey(ref)}:sub-threads`}
