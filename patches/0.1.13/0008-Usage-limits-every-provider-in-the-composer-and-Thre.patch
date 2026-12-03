@@ -31,7 +31,7 @@ Content-Transfer-Encoding: 8bit
  .../web/src/components/chat/ComposerStats.tsx | 355 +++++++++++----
  .../chat/ThreadDetailsUsage.logic.test.ts     | 131 ++++++
  .../chat/ThreadDetailsUsage.logic.ts          | 115 +++++
- .../components/chat/ThreadDetailsUsage.tsx    | 320 +++++++++++--
+ .../components/chat/ThreadDetailsUsage.tsx    | 322 +++++++++++--
  .../components/settings/SettingsPanels.tsx    |  10 +
  .../settings/StatsForNerdsSettings.tsx        | 116 ++++-
  .../src/components/settings/settingsSearch.ts |  16 +
@@ -46,7 +46,7 @@ Content-Transfer-Encoding: 8bit
  apps/web/src/i18n/translations/sv.json        |  21 +
  apps/web/src/i18n/translations/zh.json        |  21 +
  packages/contracts/src/settings.ts            |  10 +
- 21 files changed, 1935 insertions(+), 147 deletions(-)
+ 21 files changed, 1937 insertions(+), 147 deletions(-)
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index 0c0a2101e5..8b12ff6415 100644
@@ -1739,7 +1739,7 @@ index 45cbb68ea6..438f3e95e6 100644
    providerInstanceId: ProviderInstanceId | null,
    sources: UsageLimitSourceSnapshots,
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 3eac602eb5..9f82788e60 100644
+index 3eac602eb5..d69cf5f0a1 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 @@ -1,4 +1,5 @@
@@ -1806,7 +1806,7 @@ index 3eac602eb5..9f82788e60 100644
    readonly providers: readonly ServerProvider[];
    readonly sources: UsageLimitSourceSnapshots;
    readonly contextWindow: ContextWindowSnapshot | null;
-@@ -49,25 +76,76 @@ export interface ThreadDetailsUsageInput {
+@@ -49,25 +76,78 @@ export interface ThreadDetailsUsageInput {
  
  type UsageTone = "error" | "warning" | null;
  
@@ -1824,10 +1824,12 @@ index 3eac602eb5..9f82788e60 100644
 +  const mode = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
 +  return {
 +    mode,
-+    /** "55% left · 1d 6h", or "45% used · 1d 6h"; the countdown only when a reset is known. */
++    /**
++     * "55% · 1d 6h", or "45% used · 1d 6h"; the countdown only when a reset is known. Room left is
++     * the default reading, so only the used figure names itself.
++     */
 +    text: (left: number, resetInMs: number | null) => {
-+      const figure =
-+        mode === "left" ? gt("{left}% left", { left }) : gt("{used}% used", { used: 100 - left });
++      const figure = mode === "left" ? `${left}%` : gt("{used}% used", { used: 100 - left });
 +      const countdown = resetInMs === null ? null : formatLimitCountdown(resetInMs);
 +      return countdown === null ? figure : `${figure} · ${countdown}`;
 +    },
@@ -1889,7 +1891,7 @@ index 3eac602eb5..9f82788e60 100644
  
    return (
      <ThreadDetailsSection
-@@ -76,26 +154,156 @@ export function ThreadDetailsUsage({
+@@ -76,26 +156,156 @@ export function ThreadDetailsUsage({
        showHeading={false}
      >
        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
@@ -2055,7 +2057,7 @@ index 3eac602eb5..9f82788e60 100644
  }) {
    const gt = useGT();
    const m = useMessages();
-@@ -112,7 +320,9 @@ function InstanceRows({
+@@ -112,7 +322,9 @@ function InstanceRows({
        />
      );
    }
@@ -2066,7 +2068,7 @@ index 3eac602eb5..9f82788e60 100644
  }
  
  /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-@@ -186,32 +396,55 @@ function LimitRow({
+@@ -186,32 +398,55 @@ function LimitRow({
    window,
    now,
    accountLabel,
@@ -2129,7 +2131,7 @@ index 3eac602eb5..9f82788e60 100644
            {accountLabel ? <span className="text-muted-foreground">{accountLabel}</span> : null}
            {pace && timeLeft !== null ? (
              <span className="text-muted-foreground">
-@@ -232,10 +465,19 @@ function LimitRow({
+@@ -232,10 +467,19 @@ function LimitRow({
    );
  }
  
@@ -2150,7 +2152,7 @@ index 3eac602eb5..9f82788e60 100644
    const left = window.remainingPercent;
    const accounts = window.members.length;
    const from = poolSources(window);
-@@ -252,10 +494,10 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
+@@ -252,10 +496,10 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
    return (
      <UsageRow
        label={window.label}
@@ -2165,7 +2167,7 @@ index 3eac602eb5..9f82788e60 100644
        opensUsage
        tooltip={
          <>
-@@ -297,6 +539,7 @@ function UsageRow({
+@@ -297,6 +541,7 @@ function UsageRow({
    label,
    fill,
    tone,
@@ -2173,7 +2175,7 @@ index 3eac602eb5..9f82788e60 100644
    tick = null,
    value,
    ariaValue = value,
-@@ -308,6 +551,8 @@ function UsageRow({
+@@ -308,6 +553,8 @@ function UsageRow({
    /** Bar fill from 0 to 100. Null hides the bar. */
    readonly fill: number | null;
    readonly tone: UsageTone;
@@ -2182,7 +2184,7 @@ index 3eac602eb5..9f82788e60 100644
    /** A marker on the bar, from 0 to 100. */
    readonly tick?: number | null;
    readonly value: string;
-@@ -333,8 +578,8 @@ function UsageRow({
+@@ -333,8 +580,8 @@ function UsageRow({
            opensUsage ? <Link to="/usage" {...rowProps} /> : <div tabIndex={0} {...rowProps} />
          }
        >
@@ -2193,7 +2195,7 @@ index 3eac602eb5..9f82788e60 100644
          </span>
          {fill !== null ? (
            <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
-@@ -348,9 +593,16 @@ function UsageRow({
+@@ -348,9 +595,16 @@ function UsageRow({
                        ? "bg-warning"
                        : muted
                          ? "bg-muted-foreground"
