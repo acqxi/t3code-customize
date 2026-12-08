@@ -403,10 +403,19 @@ class ArchivedPatchSetTests(unittest.TestCase):
 
 class ReleaseTests(unittest.TestCase):
     def test_every_supported_version_has_the_same_patches(self):
-        sets = {d.name: sorted(p.name for p in d.glob('*.patch'))
-                for d in (ROOT / 'patches').iterdir() if (d / 'base.txt').exists()}
+        # A set leaves out a patch only when its release ships the feature; upstream.txt names it.
+        sets = {}
+        for d in (ROOT / 'patches').iterdir():
+            if not (d / 'base.txt').exists():
+                continue
+            names = {p.name for p in d.glob('*.patch')}
+            shipped = d / 'upstream.txt'
+            listed = ({line.split()[0] for line in shipped.read_text().splitlines() if line.strip()}
+                      if shipped.exists() else set())
+            self.assertFalse(names & listed, d.name)
+            sets[d.name] = frozenset(names | listed)
         self.assertGreaterEqual(len(sets), 1)
-        self.assertEqual(len({tuple(names) for names in sets.values()}), 1, sets.keys())
+        self.assertEqual(len(set(sets.values())), 1, sets.keys())
 
     def test_patch_version_is_its_own_number(self):
         self.assertRegex(customize.patch_version(), r'^\d+\.\d+\.\d+(-alpha\.\d+)?$')

@@ -1,0 +1,550 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Tue, 1 Dec 2026 17:52:58 +0800
+Subject: [PATCH 16/19] Approval cards show the command the agent asks to run
+
+Antigravity sends the command of an approval as CommandLine, which the
+card did not read, so it said only "Ran command" (pingdotgg/t3code#39824,
+command, untrimmed. An agent that sends neither a command nor a title of
+its own gets a note saying so instead of a stand-in. What is approved,
+asked or granted does not change.
+---
+ apps/server/scripts/acp-mock-agent.ts         |  4 ++-
+ .../Adapters/AcpAdapterV2.test.ts             | 31 +++++++++++++++++--
+ .../Adapters/AntigravityAdapterV2.ts          |  2 ++
+ .../provider/acp/AntigravityProtocol.test.ts  | 16 ++++++++++
+ .../src/provider/acp/AntigravityProtocol.ts   | 27 ++++++++++++----
+ apps/web/src/components/chat/ApprovalText.tsx |  7 ++++-
+ .../components/chat/ChildThreadApprovals.tsx  |  4 ++-
+ .../chat/TimelinePendingApprovalRow.tsx       |  6 +++-
+ apps/web/src/i18n/translations/de.json        |  1 +
+ apps/web/src/i18n/translations/en.json        |  1 +
+ apps/web/src/i18n/translations/es.json        |  1 +
+ apps/web/src/i18n/translations/fr.json        |  1 +
+ apps/web/src/i18n/translations/ja.json        |  1 +
+ apps/web/src/i18n/translations/ko.json        |  1 +
+ apps/web/src/i18n/translations/pl.json        |  1 +
+ apps/web/src/i18n/translations/pt-BR.json     |  1 +
+ apps/web/src/i18n/translations/ru.json        |  1 +
+ apps/web/src/i18n/translations/sv.json        |  1 +
+ apps/web/src/i18n/translations/zh.json        |  1 +
+ packages/provider-acp/src/server/adapter.ts   |  6 +++-
+ .../src/server/runtimeModel.test.ts           | 21 +++++++++++++
+ .../provider-acp/src/server/runtimeModel.ts   | 21 +++++++++++++
+ 22 files changed, 143 insertions(+), 13 deletions(-)
+
+diff --git a/apps/server/scripts/acp-mock-agent.ts b/apps/server/scripts/acp-mock-agent.ts
+index eceb81461c..e7dfbc42cc 100644
+--- a/apps/server/scripts/acp-mock-agent.ts
++++ b/apps/server/scripts/acp-mock-agent.ts
+@@ -74,6 +74,8 @@ const editUpdatesThenRequest =
+     : Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.Unknown)))(
+         process.env.T3_ACP_EMIT_EDIT_UPDATES_THEN_REQUEST,
+       );
++const trackedCommandField = process.env.T3_ACP_TRACKED_COMMAND_FIELD ?? "command";
++const trackedCommand = process.env.T3_ACP_TRACKED_COMMAND ?? "git status";
+ const clientFsProbePath = process.env.T3_ACP_CLIENT_FS_PROBE_PATH;
+ const clientFsProbeLogPath = process.env.T3_ACP_CLIENT_FS_PROBE_LOG_PATH;
+ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+@@ -1560,7 +1562,7 @@ const program = Effect.gen(function* () {
+             title: "git status",
+             kind: emitTrackedToolCallKindThenHang as AcpSchema.ToolKind,
+             status: "pending",
+-            rawInput: { command: "git status" },
++            rawInput: { [trackedCommandField]: trackedCommand },
+           },
+         });
+         if (!failPrompt && promptCount !== failPromptOrdinal) return yield* Effect.never;
+diff --git a/apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts
+index b75d126034..635b8a61dc 100644
+--- a/apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts
+@@ -1,3 +1,4 @@
++import { antigravityApprovalCommand } from "../../provider/acp/AntigravityProtocol.ts";
+ import {
+   extractCopilotSubagentUpdate,
+   makeCopilotSubagentRouting,
+@@ -6206,6 +6207,19 @@ describe("AcpAdapterV2", () => {
+   );
+ 
+   it.effect.each([
++    {
++      label: "names Antigravity's CommandLine on an ID-only approval",
++      kind: "execute",
++      granted: true,
++      commandField: "CommandLine",
++    },
++    {
++      label: "names Antigravity's whole CommandLine on a full approval",
++      kind: "execute",
++      granted: true,
++      commandField: "CommandLine",
++      fullRequest: true,
++    },
+     {
+       label: "grants an ID-only execute approval its tracked command",
+       kind: "execute",
+@@ -6230,6 +6244,11 @@ describe("AcpAdapterV2", () => {
+     },
+   ] as const)("$label", ({ kind, granted, ...testCase }) =>
+     Effect.gen(function* () {
++      const commandField = "commandField" in testCase ? testCase.commandField : "command";
++      const command =
++        "fullRequest" in testCase
++          ? `echo start\n${"# padding\n".repeat(1_000)}echo end`
++          : "git status";
+       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+       const selfInvocation = yield* resolveSelfInvocation();
+       const mockAgentPath = yield* bundledMockAgentPath;
+@@ -6240,7 +6259,11 @@ describe("AcpAdapterV2", () => {
+       const makeRuntime = makeMockRuntime({
+         childProcessSpawner,
+         mockAgentPath,
+-        environment: { T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind },
++        environment: {
++          T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: kind,
++          T3_ACP_TRACKED_COMMAND_FIELD: commandField,
++          T3_ACP_TRACKED_COMMAND: command,
++        },
+         wrapRuntime: (runtime) => ({
+           ...runtime,
+           handleRequestPermission: (handler) =>
+@@ -6260,6 +6283,7 @@ describe("AcpAdapterV2", () => {
+           driver: ACP_TEST_DRIVER,
+           capabilities: AcpProviderCapabilitiesV2,
+           interruptPromptOnCancel: true,
++          ...("commandField" in testCase ? { approvalCommand: antigravityApprovalCommand } : {}),
+           makeRuntime: (input) =>
+             Effect.sync(() => {
+               runtimeInput = input;
+@@ -6314,6 +6338,9 @@ describe("AcpAdapterV2", () => {
+           sessionId: "mock-session-1",
+           toolCall: {
+             toolCallId: "tracked-tool-call",
++            ...("fullRequest" in testCase
++              ? { kind, title: "Run command", rawInput: { [commandField]: command } }
++              : {}),
+             ...("requestKind" in testCase ? { kind: testCase.requestKind } : {}),
+           },
+           options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+@@ -6362,7 +6389,7 @@ describe("AcpAdapterV2", () => {
+           requestKind: approval.requestKind,
+           terminalCreated: Exit.isSuccess(terminalExit),
+         },
+-        { prompt: "git status", requestKind: "command", terminalCreated: granted },
++        { prompt: command, requestKind: "command", terminalCreated: granted },
+       );
+ 
+       yield* runtime.interruptTurn({ providerThread, providerTurnId });
+diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
+index 10d9ffe891..df50e1462b 100644
+--- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts
+@@ -45,6 +45,7 @@ import {
+ import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
+ import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+ import {
++  antigravityApprovalCommand,
+   antigravityApprovalOptions,
+   antigravitySwarmAddChildSessionId,
+   antigravitySwarmAddModel,
+@@ -341,6 +342,7 @@ export function makeAntigravityAcpAdapterFlavor(
+     },
+     permissionDisposition: antigravityPermissionDisposition,
+     approvalOptions: antigravityApprovalOptions,
++    approvalCommand: antigravityApprovalCommand,
+     extractPermissionQuestion: (request) => {
+       const question = extractAntigravityUserInputQuestion(request);
+       if (question === undefined) return undefined;
+diff --git a/apps/server/src/provider/acp/AntigravityProtocol.test.ts b/apps/server/src/provider/acp/AntigravityProtocol.test.ts
+index a5e05a5f38..1ebdc6ce4e 100644
+--- a/apps/server/src/provider/acp/AntigravityProtocol.test.ts
++++ b/apps/server/src/provider/acp/AntigravityProtocol.test.ts
+@@ -6,6 +6,7 @@ import * as AcpWireSchema from "effect-acp/schema-v1";
+ import {
+   extractAntigravityElicitationForm,
+   extractAntigravityUserInputQuestion,
++  antigravityApprovalCommand,
+   antigravityApprovalOptions,
+   antigravitySubagentOutput,
+   antigravityToolOutlivesPrompt,
+@@ -176,6 +177,21 @@ describe("Antigravity permissions and questions", () => {
+     expect(antigravityApprovalOptions(permissionRequest)[1]).not.toHaveProperty("warning");
+   });
+ 
++  it("names the whole command line on an approval, and none for other tools", () => {
++    const command = `cat <<'EOF'\n${"line\n".repeat(3_000)}EOF\n`;
++    const detail = (kind: string, rawInput: unknown) =>
++      antigravityApprovalCommand({
++        toolCallId: "command-1",
++        kind: kind as never,
++        data: { toolCallId: "command-1", rawInput },
++      });
++    for (const field of ["CommandLine", "command_line", "commandLine", "command"]) {
++      expect(detail("execute", { [field]: command })).toBe(command);
++    }
++    expect(detail("execute", { CommandLine: " \n" })).toBeUndefined();
++    expect(detail("edit", { CommandLine: "git push" })).toBeUndefined();
++  });
++
+   it("routes the captured native question to single-choice input, not approval", () => {
+     expect(isAntigravityUserInputRequest(questionRequest)).toBe(true);
+     expect(extractAntigravityUserInputQuestion(questionRequest)).toEqual({
+diff --git a/apps/server/src/provider/acp/AntigravityProtocol.ts b/apps/server/src/provider/acp/AntigravityProtocol.ts
+index e2d4fd32f1..b711153bf4 100644
+--- a/apps/server/src/provider/acp/AntigravityProtocol.ts
++++ b/apps/server/src/provider/acp/AntigravityProtocol.ts
+@@ -745,20 +745,35 @@ function withAntigravityEditPatches(
+   });
+ }
+ 
+-export function normalizeAntigravityToolCall(
+-  toolCall: AcpToolCallState,
+-  readPreEditFile = readAntigravityPreEditFile,
+-): AcpToolCallState {
++/** The command line as the agent sent it, untrimmed and at full length. */
++function antigravityCommandLine(toolCall: AcpToolCallState): string | undefined {
+   const input = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawInput));
+   const output = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawOutput));
+-  const nativeCommand =
++  return (
+     input?.CommandLine ??
+     input?.command_line ??
+     input?.commandLine ??
+     input?.command ??
+     output?.commandLine ??
+     output?.command_line ??
+-    toolCall.command;
++    toolCall.command
++  );
++}
++
++/** Names the command on an approval card; only execute requests have one. */
++export function antigravityApprovalCommand(toolCall: AcpToolCallState): string | undefined {
++  if (toolCall.kind !== "execute") return undefined;
++  const command = antigravityCommandLine(toolCall);
++  return command?.trim() ? command : undefined;
++}
++
++export function normalizeAntigravityToolCall(
++  toolCall: AcpToolCallState,
++  readPreEditFile = readAntigravityPreEditFile,
++): AcpToolCallState {
++  const input = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawInput));
++  const output = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawOutput));
++  const nativeCommand = antigravityCommandLine(toolCall);
+   const command = nativeCommand?.trim() ? boundCommandLine(nativeCommand.trim()) : undefined;
+   const nativeCwd =
+     input?.Cwd ??
+diff --git a/apps/web/src/components/chat/ApprovalText.tsx b/apps/web/src/components/chat/ApprovalText.tsx
+index 76b1f649a0..676bb2a17d 100644
+--- a/apps/web/src/components/chat/ApprovalText.tsx
++++ b/apps/web/src/components/chat/ApprovalText.tsx
+@@ -2,7 +2,7 @@ import {
+   type ApprovalTextPart,
+   approvalTextParts,
+ } from "@t3tools/client-runtime/state/thread-requests";
+-import { T, useGT, plural, part as gtPart } from "gt-react";
++import { msg, T, useGT, plural, part as gtPart } from "gt-react";
+ import { useState } from "react";
+ import { observeResize } from "~/lib/observeResize";
+ import { cn } from "~/lib/utils";
+@@ -68,6 +68,11 @@ export function ApprovalText({
+   );
+ }
+ 
++/** Stands in for the command when the agent asked to run one without sending it. */
++export const MISSING_COMMAND_NOTE = msg(
++  "The agent did not send the command. Deny it and ask what it wants to run.",
++);
++
+ function ApprovalTextBox({
+   parts,
+   label,
+diff --git a/apps/web/src/components/chat/ChildThreadApprovals.tsx b/apps/web/src/components/chat/ChildThreadApprovals.tsx
+index b60faa870c..b93808b376 100644
+--- a/apps/web/src/components/chat/ChildThreadApprovals.tsx
++++ b/apps/web/src/components/chat/ChildThreadApprovals.tsx
+@@ -14,7 +14,7 @@ import { useState } from "react";
+ import { useEnvironmentScope } from "../../state/session";
+ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
+ import { useAtomCommand } from "../../state/use-atom-command";
+-import { ApprovalText } from "./ApprovalText";
++import { ApprovalText, MISSING_COMMAND_NOTE } from "./ApprovalText";
+ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+ import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+ 
+@@ -41,6 +41,8 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
+           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
+         </>
++      ) : !approval.detail && approval.requestKind === "command" ? (
++        <p className="text-warning">{messages(MISSING_COMMAND_NOTE)}</p>
+       ) : (
+         <ApprovalText text={approval.detail || approval.requestKind} />
+       )}
+diff --git a/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx b/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx
+index 18c6e12972..6e50ba304c 100644
+--- a/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx
++++ b/apps/web/src/components/chat/TimelinePendingApprovalRow.tsx
+@@ -10,7 +10,7 @@ import { memo, use } from "react";
+ import { type PendingApproval } from "../../session-logic";
+ import { InlineButton } from "../ui/button";
+ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+-import { ApprovalText } from "./ApprovalText";
++import { ApprovalText, MISSING_COMMAND_NOTE } from "./ApprovalText";
+ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+ import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+ import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
+@@ -75,6 +75,10 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
+           <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
+             {m(PUSH_HOOKS_APPROVAL_QUESTION)}
+           </span>
++        ) : !approval.detail && approval.requestKind === "command" ? (
++          <span className="block min-w-0 text-warning select-text! wrap-anywhere">
++            {m(MISSING_COMMAND_NOTE)}
++          </span>
+         ) : (
+           <ApprovalText
+             text={approval.detail || m(presentation.label)}
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index bc069d6c71..6d3931014b 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -9417,6 +9417,7 @@
+   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
+   "d982aa7a55f924d6": [["minutes"], " Min."],
+   "288031dec53431e0": [["hours"], " Std."],
++  "ee69399c95e5944d": "Der Agent hat den Befehl nicht gesendet. Lehne ab und frage, was er ausführen möchte.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 8af20ce489..770eb0fa57 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -9184,6 +9184,7 @@
+   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
+   "d982aa7a55f924d6": [["minutes"], "m"],
+   "288031dec53431e0": [["hours"], "h"],
++  "ee69399c95e5944d": "The agent did not send the command. Deny it and ask what it wants to run.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 8878d391fd..11a1b4c3fe 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -9327,6 +9327,7 @@
+   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
+   "d982aa7a55f924d6": [["minutes"], " min"],
+   "288031dec53431e0": [["hours"], " h"],
++  "ee69399c95e5944d": "El agente no envió el comando. Deniégalo y pregúntale qué quiere ejecutar.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 075962f4cd..d3b27366d3 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -9389,6 +9389,7 @@
+   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
+   "d982aa7a55f924d6": [["minutes"], " min"],
+   "288031dec53431e0": [["hours"], " h"],
++  "ee69399c95e5944d": "L’agent n’a pas envoyé la commande. Refusez et demandez-lui ce qu’il veut exécuter.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 133ca8236f..f8a2ea394b 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -8845,6 +8845,7 @@
+   "bd43ef78050fc7b2": [["hours"], "時間", ["minutes"], "分"],
+   "d982aa7a55f924d6": [["minutes"], "分"],
+   "288031dec53431e0": [["hours"], "時間"],
++  "ee69399c95e5944d": "エージェントがコマンドを送信していません。拒否して、何を実行したいのか確認してください。",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 380218c819..778ad7818b 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -8740,6 +8740,7 @@
+   "bd43ef78050fc7b2": [["hours"], "시간 ", ["minutes"], "분"],
+   "d982aa7a55f924d6": [["minutes"], "분"],
+   "288031dec53431e0": [["hours"], "시간"],
++  "ee69399c95e5944d": "에이전트가 명령을 보내지 않았습니다. 거부하고 무엇을 실행하려는지 물어보세요.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 1f6e504fe6..b52916f428 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -10284,6 +10284,7 @@
+   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
+   "d982aa7a55f924d6": [["minutes"], "m"],
+   "288031dec53431e0": [["hours"], "h"],
++  "ee69399c95e5944d": "Agent nie wysłał polecenia. Odmów i zapytaj, co chce uruchomić.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index cdb755ddf8..3ddb75456e 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -9367,6 +9367,7 @@
+   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "min"],
+   "d982aa7a55f924d6": [["minutes"], "min"],
+   "288031dec53431e0": [["hours"], "h"],
++  "ee69399c95e5944d": "O agente não enviou o comando. Negue e pergunte o que ele quer executar.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index e045ede2da..da824414e3 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -10204,6 +10204,7 @@
+   "bd43ef78050fc7b2": [["hours"], " ч ", ["minutes"], " мин"],
+   "d982aa7a55f924d6": [["minutes"], " мин"],
+   "288031dec53431e0": [["hours"], " ч"],
++  "ee69399c95e5944d": "Агент не передал команду. Отклоните запрос и спросите, что он хочет выполнить.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 29561f9bdb..ca7ae63ee0 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -9283,6 +9283,7 @@
+   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
+   "d982aa7a55f924d6": [["minutes"], " min"],
+   "288031dec53431e0": [["hours"], " h"],
++  "ee69399c95e5944d": "Agenten skickade inte kommandot. Neka och fråga vad den vill köra.",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index d0c01dc9cd..2434ec95ad 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -8528,6 +8528,7 @@
+   "bd43ef78050fc7b2": [["hours"], " 小时 ", ["minutes"], " 分钟"],
+   "d982aa7a55f924d6": [["minutes"], " 分钟"],
+   "288031dec53431e0": [["hours"], " 小时"],
++  "ee69399c95e5944d": "代理没有提供命令内容。请拒绝，并询问它想运行什么。",
+   "f1a84eb2e1519fa6": [
+     [
+       "count",
+diff --git a/packages/provider-acp/src/server/adapter.ts b/packages/provider-acp/src/server/adapter.ts
+index 267d80a683..51259596c3 100644
+--- a/packages/provider-acp/src/server/adapter.ts
++++ b/packages/provider-acp/src/server/adapter.ts
+@@ -102,6 +102,7 @@ import {
+   findModelConfigOption,
+   makeAcpUnreadToolCalls,
+   mergeToolCallState,
++  acpApprovalPrompt,
+   parsePermissionRequest,
+   parseSessionUpdateEvent,
+   sessionUpdateIsReplay,
+@@ -611,6 +612,8 @@ export interface AcpAdapterV2Flavor {
+   readonly approvalOptions?: (
+     request: EffectAcpSchema.RequestPermissionRequest,
+   ) => ReadonlyArray<ProviderApprovalOption>;
++  /** The command an approval asks for, when the agent names it its own way. Never shortened. */
++  readonly approvalCommand?: (toolCall: AcpToolCallState) => string | undefined;
+   /** Options T3 may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
+   readonly answerablePermissionOptions?: (
+     request: EffectAcpSchema.RequestPermissionRequest,
+@@ -8186,6 +8189,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
+         ) {
+           yield* closeTextStreams(context);
+           const parsed = parsePermissionRequest(params);
++          const prompt = acpApprovalPrompt(params, parsed, flavor.approvalCommand);
+           const approvalOptions = flavor.approvalOptions?.(params);
+           const nativeRequestId = params.toolCall.toolCallId;
+           const requestId = yield* idAllocator.allocate.runtimeRequest({
+@@ -8260,7 +8264,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
+             type: "approval_request",
+             requestId,
+             requestKind,
+-            ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
++            ...(prompt === undefined ? {} : { prompt }),
+             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
+           };
+           yield* Ref.update(pendingRuntimeRequests, (current) => {
+diff --git a/packages/provider-acp/src/server/runtimeModel.test.ts b/packages/provider-acp/src/server/runtimeModel.test.ts
+index 92efc2ad16..dacf988148 100644
+--- a/packages/provider-acp/src/server/runtimeModel.test.ts
++++ b/packages/provider-acp/src/server/runtimeModel.test.ts
+@@ -15,6 +15,7 @@ import {
+   syntheticLoadSessionResponseFromInitialize,
+   toolCallProgressLength,
+   withTrackedChangedPaths,
++  acpApprovalPrompt,
+   withTrackedPermissionToolCall,
+   withUnknownChangedPaths,
+   type AcpToolCallState,
+@@ -352,6 +353,26 @@ describe("AcpRuntimeModel", () => {
+     expect(parsePermissionRequest(request)).toMatchObject({ kind: "read", detail: "git status" });
+   });
+ 
++  it("never shows a stand-in for a command the agent did not send", () => {
++    const prompt = (toolCall: Record<string, unknown>, command?: string) => {
++      const params = {
++        sessionId: "session-1",
++        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" as const }],
++        toolCall: { toolCallId: "tool-1", ...toolCall },
++      };
++      return acpApprovalPrompt(params, parsePermissionRequest(params), () => command);
++    };
++
++    expect(prompt({ kind: "execute" })).toBeUndefined();
++    expect(prompt({ kind: "execute", title: "Run command" })).toBeUndefined();
++    expect(prompt({ kind: "execute", rawInput: { command: " \r\n" } })).toBeUndefined();
++    expect(prompt({ kind: "execute", title: "Delete the build folder" })).toBe(
++      "Delete the build folder",
++    );
++    expect(prompt({ kind: "execute", rawInput: { command: "git status\r" } })).toBe("git status\r");
++    expect(prompt({ kind: "execute", title: "Run command" }, "git push")).toBe("git push");
++    expect(prompt({ kind: "other", title: "Open example.test" })).toBe("Open example.test");
++  });
+   const trackedToolCall = (
+     ...updates: ReadonlyArray<Record<string, unknown>>
+   ): AcpToolCallState | undefined => {
+diff --git a/packages/provider-acp/src/server/runtimeModel.ts b/packages/provider-acp/src/server/runtimeModel.ts
+index e18a6393c8..bfe78c3088 100644
+--- a/packages/provider-acp/src/server/runtimeModel.ts
++++ b/packages/provider-acp/src/server/runtimeModel.ts
+@@ -1499,6 +1499,27 @@ export function parsePermissionRequest(
+   };
+ }
+ 
++const GENERIC_COMMAND_TITLE = /^(?:run|running|ran)(?: a| the)? (?:shell )?command$/i;
++
++/**
++ * What an approval card shows. A command approval names the command or, failing that, the agent's
++ * own title; it is undefined when the agent sent neither, so a card never shows a stand-in such as
++ * "Ran command" as if that were the command.
++ */
++export function acpApprovalPrompt(
++  params: EffectAcpSchema.RequestPermissionRequest,
++  parsed: AcpPermissionRequest,
++  approvalCommand?: (toolCall: AcpToolCallState) => string | undefined,
++): string | undefined {
++  const { toolCall } = parsed;
++  if (toolCall === undefined) return parsed.detail;
++  const command = approvalCommand?.(toolCall);
++  if (command !== undefined) return command;
++  if (parsed.kind !== "execute" || toolCall.command !== undefined) return parsed.detail;
++  const title = params.toolCall.title ?? "";
++  return title.trim() === "" || GENERIC_COMMAND_TITLE.test(title.trim()) ? undefined : title;
++}
++
+ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotification): boolean {
+   const meta = params._meta;
+   return isRecord(meta) && meta.isReplay === true;

@@ -16,7 +16,7 @@ commit they were made against) and `checks.json`. The **patch version** (`PATCH_
 is this repo's own; one patch release covers every T3 Code version in the tree.
 
 The tree holds the sets of the newest three stable T3 Code releases (0.1.12 is the oldest
-one so far). They carry the same patches in the same order. The tool picks the set made
+one so far). They carry the same patches in the same order; a set leaves out a patch only when its release ships the feature, and lists it in the set's `upstream.txt`. The tool picks the set made
 for the installed commit, or the closest older one to port from. Upstream moves fast, so a
 new release often needs a port. Your job is to carry the patches onto the user's release
 with every feature still working.
