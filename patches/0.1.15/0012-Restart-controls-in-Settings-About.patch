@@ -1,0 +1,1029 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Fri, 27 Nov 2026 01:27:43 +0800
+Subject: [PATCH 12/19] Restart controls in Settings > About
+
+Settings > About gets a Restart group:
+- Reload window reloads only the renderer; backends and turns go on.
+- Restart T3 Code stops every backend the normal way and relaunches.
+- Hard restart gives backends 3 s, then kills each one's process tree
+  (taskkill /T /F on Windows, SIGKILL elsewhere) and, for a WSL backend
+  on a staged runtime, every process in the distro running from that
+  exact runtime directory with its descendants (wsl.exe -e sh -c with
+  the directory as a positional argument, 5 s timeout, best effort),
+  then relaunches.
+Both restarts ask first. A plain browser shows only Reload window.
+
+On Windows, when T3CODE_CUSTOMIZE_RELAUNCH names an existing launch.ps1,
+a relaunch starts that launcher (hidden, -WaitPid <main pid>) and quits
+instead of calling app.relaunch, so a rebuilt build opens next time.
+---
+ apps/desktop/src/app/DesktopLifecycle.ts      |  34 ++++-
+ apps/desktop/src/app/DesktopRestart.test.ts   |  99 ++++++++++++
+ apps/desktop/src/app/DesktopRestart.ts        | 142 ++++++++++++++++++
+ .../backend/DesktopBackendConfiguration.ts    |   3 +
+ .../src/backend/DesktopBackendManager.ts      |   2 +
+ apps/desktop/src/ipc/DesktopIpcHandlers.ts    |   2 +
+ apps/desktop/src/ipc/channels.ts              |   1 +
+ apps/desktop/src/ipc/methods/restart.ts       |  66 ++++++++
+ apps/desktop/src/preload.ts                   |   1 +
+ .../components/settings/RestartSettings.tsx   |  58 +++++++
+ .../components/settings/SettingsPanels.tsx    |   3 +
+ .../src/components/settings/settingsSearch.ts |  20 +++
+ apps/web/src/i18n/translations/de.json        |  15 ++
+ apps/web/src/i18n/translations/en.json        |  15 ++
+ apps/web/src/i18n/translations/es.json        |  15 ++
+ apps/web/src/i18n/translations/fr.json        |  15 ++
+ apps/web/src/i18n/translations/ja.json        |  15 ++
+ apps/web/src/i18n/translations/ko.json        |  15 ++
+ apps/web/src/i18n/translations/pl.json        |  15 ++
+ apps/web/src/i18n/translations/pt-BR.json     |  15 ++
+ apps/web/src/i18n/translations/ru.json        |  15 ++
+ apps/web/src/i18n/translations/sv.json        |  15 ++
+ apps/web/src/i18n/translations/zh.json        |  15 ++
+ packages/contracts/src/ipc.ts                 |   2 +
+ 24 files changed, 596 insertions(+), 2 deletions(-)
+ create mode 100644 apps/desktop/src/app/DesktopRestart.test.ts
+ create mode 100644 apps/desktop/src/app/DesktopRestart.ts
+ create mode 100644 apps/desktop/src/ipc/methods/restart.ts
+ create mode 100644 apps/web/src/components/settings/RestartSettings.tsx
+
+diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
+index 9568e72dde..110254d41a 100644
+--- a/apps/desktop/src/app/DesktopLifecycle.ts
++++ b/apps/desktop/src/app/DesktopLifecycle.ts
+@@ -13,6 +13,7 @@ import type * as Electron from "electron";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ 
+ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
++import { currentRelaunchCommand } from "./DesktopRestart.ts";
+ import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
+ import { makeComponentLogger } from "./DesktopObservability.ts";
+ import * as DesktopShutdown from "./DesktopShutdown.ts";
+@@ -47,6 +48,11 @@ type DesktopLifecycleRegistrationServices =
+   | DesktopLifecycleRuntimeServices
+   | ElectronWindow.ElectronWindow;
+ 
++export interface RelaunchOptions {
++  /** Runs when backends have not stopped within the grace, then shutdown finishes. */
++  readonly forceStop?: { readonly after: Duration.Duration; readonly run: Effect.Effect<void> };
++}
++
+ /**
+  * @effect-expect-leaking DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+  */
+@@ -55,6 +61,7 @@ export class DesktopLifecycle extends Context.Service<
+   {
+     readonly relaunch: (
+       reason: string,
++      options?: RelaunchOptions,
+     ) => Effect.Effect<void, never, DesktopLifecycleRuntimeServices>;
+     readonly register: Effect.Effect<
+       void,
+@@ -218,7 +225,7 @@ function quitFromSignal(
+ 
+ /** @public */
+ export const make = DesktopLifecycle.of({
+-  relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason) {
++  relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, options) {
+     const electronApp = yield* ElectronApp.ElectronApp;
+     const environment = yield* DesktopEnvironment.DesktopEnvironment;
+     const state = yield* DesktopState.DesktopState;
+@@ -226,11 +233,34 @@ export const make = DesktopLifecycle.of({
+     yield* Effect.gen(function* () {
+       yield* Effect.yieldNow;
+       yield* Ref.set(state.quitting, true);
+-      yield* requestDesktopShutdownAndWait();
++      const forceStop = options?.forceStop;
++      if (forceStop === undefined) {
++        yield* requestDesktopShutdownAndWait();
++      } else {
++        const shutdown = yield* DesktopShutdown.DesktopShutdown;
++        const desktopWindow = yield* DesktopWindow.DesktopWindow;
++        yield* desktopWindow.flushMainWindowBounds;
++        yield* shutdown.request;
++        const stopped = yield* shutdown.awaitComplete.pipe(Effect.timeoutOption(forceStop.after));
++        if (Option.isNone(stopped)) {
++          yield* logLifecycleInfo("backends still running; force-stopping them", { reason });
++          yield* forceStop.run;
++          yield* shutdown.awaitComplete.pipe(Effect.timeoutOption(SHUTDOWN_STALL_THRESHOLD));
++        }
++      }
+       if (environment.isDevelopment) {
+         yield* electronApp.exit(75);
+         return;
+       }
++      const launcher = yield* Effect.sync(() => currentRelaunchCommand(environment.platform));
++      if (launcher.kind === "launcher") {
++        // The customization launcher waits for this process, then opens the current build.
++        yield* logLifecycleInfo("relaunching through the customization launcher", { reason });
++        // Electron's own relauncher outlives this process; a child spawned here does not.
++        yield* electronApp.relaunch({ execPath: launcher.command, args: [...launcher.args] });
++        yield* electronApp.exit(0);
++        return;
++      }
+       // Startup already acted on the app link that launched it; passing it on replays it.
+       const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
+       const args = yield* HostProcess.Arguments;
+diff --git a/apps/desktop/src/app/DesktopRestart.test.ts b/apps/desktop/src/app/DesktopRestart.test.ts
+new file mode 100644
+index 0000000000..79c7924fae
+--- /dev/null
++++ b/apps/desktop/src/app/DesktopRestart.test.ts
+@@ -0,0 +1,99 @@
++import { assert, describe, it } from "@effect/vitest";
++
++import {
++  buildWslRuntimeKillCommand,
++  CUSTOMIZE_RELAUNCH_ENV,
++  resolveRelaunchCommand,
++  WSL_RUNTIME_KILL_SCRIPT,
++} from "./DesktopRestart.ts";
++
++const script = "C:\\Users\\me\\t3code-customize\\launch.ps1";
++const resolve = (overrides: Partial<Parameters<typeof resolveRelaunchCommand>[0]> = {}) =>
++  resolveRelaunchCommand({
++    platform: "win32",
++    env: { [CUSTOMIZE_RELAUNCH_ENV]: script },
++    pid: 4242,
++    fileExists: (path) => path === script,
++    ...overrides,
++  });
++
++describe("resolveRelaunchCommand", () => {
++  it("relaunches through the customization launcher, which waits for this process", () => {
++    assert.deepStrictEqual(resolve(), {
++      kind: "launcher",
++      command: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
++      args: [
++        "-NoProfile",
++        "-NonInteractive",
++        "-WindowStyle",
++        "Hidden",
++        "-ExecutionPolicy",
++        "Bypass",
++        "-File",
++        script,
++        "-WaitPid",
++        "4242",
++      ],
++    });
++  });
++
++  it("uses an absolute PowerShell path under SystemRoot, since Electron starts it directly", () => {
++    const launcher = resolve({ env: { [CUSTOMIZE_RELAUNCH_ENV]: script, SystemRoot: "D:\\Win" } });
++    assert.strictEqual(
++      launcher.kind === "launcher" ? launcher.command : undefined,
++      "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
++    );
++  });
++
++  it("falls back to Electron's relaunch without the launcher variable", () => {
++    assert.deepStrictEqual(resolve({ env: {} }), { kind: "electron" });
++    assert.deepStrictEqual(resolve({ env: { [CUSTOMIZE_RELAUNCH_ENV]: "  " } }), {
++      kind: "electron",
++    });
++  });
++
++  it("falls back off Windows", () => {
++    assert.deepStrictEqual(resolve({ platform: "linux" }), { kind: "electron" });
++    assert.deepStrictEqual(resolve({ platform: "darwin" }), { kind: "electron" });
++  });
++
++  it("falls back when the launcher script is missing", () => {
++    assert.deepStrictEqual(resolve({ fileExists: () => false }), { kind: "electron" });
++  });
++});
++
++describe("buildWslRuntimeKillCommand", () => {
++  const runtimeDir = "/home/me/.t3/wsl-runtime/sha256-0123abcd";
++
++  it("passes the runtime directory as a positional argument, never inside the script", () => {
++    const command = buildWslRuntimeKillCommand({
++      runningDistro: "Ubuntu",
++      wslRuntimeDir: runtimeDir,
++    });
++    assert.deepStrictEqual(command, {
++      command: "wsl.exe",
++      args: ["-d", "Ubuntu", "-e", "sh", "-c", WSL_RUNTIME_KILL_SCRIPT, "sh", runtimeDir],
++    });
++    assert.isFalse(WSL_RUNTIME_KILL_SCRIPT.includes("sha256-"));
++    assert.isTrue(WSL_RUNTIME_KILL_SCRIPT.includes('"$dir"/*'));
++  });
++
++  it("keeps an odd path as one argument", () => {
++    const odd = "/home/me/it's $(here)/sha256-1";
++    assert.strictEqual(
++      buildWslRuntimeKillCommand({ runningDistro: "Ubuntu", wslRuntimeDir: odd })?.args.at(-1),
++      odd,
++    );
++  });
++
++  it("skips backends that are not WSL or whose runtime is unknown", () => {
++    assert.isNull(buildWslRuntimeKillCommand({}));
++    assert.isNull(buildWslRuntimeKillCommand({ wslRuntimeDir: runtimeDir }));
++    assert.isNull(buildWslRuntimeKillCommand({ runningDistro: " ", wslRuntimeDir: runtimeDir }));
++    assert.isNull(buildWslRuntimeKillCommand({ runningDistro: "Ubuntu" }));
++    assert.isNull(
++      buildWslRuntimeKillCommand({ runningDistro: "Ubuntu", wslRuntimeDir: "relative" }),
++    );
++    assert.isNull(buildWslRuntimeKillCommand({ runningDistro: "Ubuntu", wslRuntimeDir: "/" }));
++  });
++});
+diff --git a/apps/desktop/src/app/DesktopRestart.ts b/apps/desktop/src/app/DesktopRestart.ts
+new file mode 100644
+index 0000000000..74b5b4b7c1
+--- /dev/null
++++ b/apps/desktop/src/app/DesktopRestart.ts
+@@ -0,0 +1,142 @@
++// @effect-diagnostics nodeBuiltinImport:off - Detached launcher spawn and synchronous tree kills on the way out.
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFS from "node:fs";
++
++/** Set by the customization launcher to its `launch.ps1`, which opens whichever build is current. */
++export const CUSTOMIZE_RELAUNCH_ENV = "T3CODE_CUSTOMIZE_RELAUNCH";
++
++export type RelaunchCommand =
++  | { readonly kind: "electron" }
++  | { readonly kind: "launcher"; readonly command: string; readonly args: ReadonlyArray<string> };
++
++/** Electron's relaunch reuses this build's executable; the launcher picks up a rebuilt one. */
++export function resolveRelaunchCommand(input: {
++  readonly platform: NodeJS.Platform;
++  readonly env: Readonly<Record<string, string | undefined>>;
++  readonly pid: number;
++  readonly fileExists: (path: string) => boolean;
++}): RelaunchCommand {
++  const script = input.env[CUSTOMIZE_RELAUNCH_ENV]?.trim();
++  if (input.platform !== "win32" || !script || !input.fileExists(script)) {
++    return { kind: "electron" };
++  }
++  // Electron's relauncher starts this path directly, so it must be absolute.
++  const systemRoot = input.env.SystemRoot?.trim() || input.env.SYSTEMROOT?.trim() || "C:\\Windows";
++  return {
++    kind: "launcher",
++    command: `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
++    args: [
++      "-NoProfile",
++      "-NonInteractive",
++      "-WindowStyle",
++      "Hidden",
++      "-ExecutionPolicy",
++      "Bypass",
++      "-File",
++      script,
++      "-WaitPid",
++      String(input.pid),
++    ],
++  };
++}
++
++export const currentRelaunchCommand = (platform: NodeJS.Platform): RelaunchCommand =>
++  resolveRelaunchCommand({
++    platform,
++    env: process.env,
++    pid: process.pid,
++    fileExists: (path) => NodeFS.existsSync(path),
++  });
++
++const isAlive = (pid: number): boolean => {
++  try {
++    process.kill(pid, 0);
++    return true;
++  } catch (error) {
++    return error instanceof Error && "code" in error && error.code === "EPERM";
++  }
++};
++
++/**
++ * Kills backend processes that are still running, with their children on Windows (taskkill /T
++ * walks the tree of a live root, so it must run before the root exits). For the WSL backend the
++ * root is wsl.exe; the server inside the distro stops itself once its launcher is gone.
++ */
++export function forceStopProcessTrees(
++  pids: ReadonlyArray<number>,
++  platform: NodeJS.Platform,
++): ReadonlyArray<number> {
++  const killed = pids.filter((pid) => Number.isInteger(pid) && pid > 0 && isAlive(pid));
++  for (const pid of killed) {
++    if (platform === "win32") {
++      NodeChildProcess.spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
++        windowsHide: true,
++        stdio: "ignore",
++        timeout: 5_000,
++      });
++    } else {
++      try {
++        process.kill(pid, "SIGKILL");
++      } catch {}
++    }
++  }
++  return killed;
++}
++
++/**
++ * Runs in the distro with the runtime directory as $1: SIGKILLs every process whose executable (or
++ * argv[0]) lies inside that directory, descendants first. The directory is per runtime archive
++ * hash, so a stock install's runtime never matches.
++ */
++export const WSL_RUNTIME_KILL_SCRIPT = [
++  'dir="${1%/}"',
++  'case "$dir" in /?*) ;; *) exit 0 ;; esac',
++  '[ -d "$dir" ] || exit 0',
++  "children() {",
++  "  for stat in /proc/[0-9]*/stat; do",
++  '    line=$(cat "$stat" 2>/dev/null) || continue',
++  "    set -- ${line##*) }",
++  '    [ "$2" = "$target" ] && { p=${stat#/proc/}; printf "%s\\n" "${p%/stat}"; }',
++  "  done",
++  "}",
++  "kill_tree() {",
++  '  for child in $(target=$1; children); do kill_tree "$child"; done',
++  '  kill -9 "$1" 2>/dev/null',
++  "}",
++  "for proc in /proc/[0-9]*; do",
++  "  pid=${proc#/proc/}",
++  '  [ "$pid" = "$$" ] && continue',
++  '  exe=$(readlink "$proc/exe" 2>/dev/null) ||',
++  "    exe=$(tr '\\0' '\\n' 2>/dev/null < \"$proc/cmdline\" | head -n 1)",
++  '  case "$exe" in "$dir"/*) kill_tree "$pid" ;; esac',
++  "done",
++].join("\n");
++
++/** The in-distro kill for a WSL backend, or null when it is not one or its runtime is unknown. */
++export function buildWslRuntimeKillCommand(config: {
++  readonly runningDistro?: string | undefined;
++  readonly wslRuntimeDir?: string | undefined;
++}): { readonly command: string; readonly args: ReadonlyArray<string> } | null {
++  const distro = config.runningDistro?.trim();
++  const runtimeDir = config.wslRuntimeDir;
++  if (!distro || runtimeDir === undefined || !runtimeDir.startsWith("/") || runtimeDir === "/") {
++    return null;
++  }
++  // The path travels as a positional argument; it is never spliced into the script.
++  return {
++    command: "wsl.exe",
++    args: ["-d", distro, "-e", "sh", "-c", WSL_RUNTIME_KILL_SCRIPT, "sh", runtimeDir],
++  };
++}
++
++/** Best effort: a stuck distro must not hold the restart. */
++export function runWslRuntimeKill(command: {
++  readonly command: string;
++  readonly args: ReadonlyArray<string>;
++}): void {
++  NodeChildProcess.spawnSync(command.command, [...command.args], {
++    windowsHide: true,
++    stdio: "ignore",
++    timeout: 5_000,
++  });
++}
+diff --git a/apps/desktop/src/backend/DesktopBackendConfiguration.ts b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
+index a51540afe3..7d77c8f535 100644
+--- a/apps/desktop/src/backend/DesktopBackendConfiguration.ts
++++ b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
+@@ -301,6 +301,7 @@ interface WslPreflightSuccess {
+   readonly resolvedPath: string;
+   readonly t3Home: string | null;
+   readonly runtimeId?: string;
++  readonly runtimeDir?: string;
+ }
+ 
+ interface WslPreflightFailure {
+@@ -447,6 +448,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
+           resolvedPath: stagedProbe.resolvedPath,
+           t3Home: stagedProbe.t3Home,
+           runtimeId: input.runtimeArchive.runtimeId,
++          runtimeDir: runtime.linuxAppRoot,
+         } as const;
+       }
+       stagedFailure = { reason: runtime.reason };
+@@ -778,6 +780,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+     ...(preflight.runtimeId === undefined
+       ? {}
+       : { wslRuntimeId: preflight.runtimeId, wslT3Home: preflight.t3Home }),
++    ...(preflight.runtimeDir === undefined ? {} : { wslRuntimeDir: preflight.runtimeDir }),
+   } satisfies DesktopBackendManager.DesktopBackendStartConfig;
+ });
+ 
+diff --git a/apps/desktop/src/backend/DesktopBackendManager.ts b/apps/desktop/src/backend/DesktopBackendManager.ts
+index 5e512cb6ce..8ac45bf4c2 100644
+--- a/apps/desktop/src/backend/DesktopBackendManager.ts
++++ b/apps/desktop/src/backend/DesktopBackendManager.ts
+@@ -106,6 +106,8 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
+   readonly runningDistro?: string;
+   readonly wslRuntimeId?: string;
+   readonly wslT3Home?: string | null;
++  /** The staged runtime directory a WSL backend launched from; a hard restart kills only its processes. */
++  readonly wslRuntimeDir?: string;
+ }
+ 
+ export interface PreflightFailure {
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index 5f663aa8cc..9a93f5248d 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -89,6 +89,7 @@ import {
+   takeLegacyLocalStorage,
+ } from "./methods/legacyLocalStorage.ts";
+ import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./methods/wsl.ts";
++import { restartApp } from "./methods/restart.ts";
+ import {
+   getCliCommandState,
+   installCliCommand,
+@@ -117,6 +118,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handleSync(getLocalEnvironmentBootstraps);
+   yield* ipc.handleSync(getLocalEnvironmentEnabled);
+   yield* ipc.handle(setLocalEnvironmentEnabled);
++  yield* ipc.handle(restartApp);
+   yield* ipc.handle(getHostEnvironmentId);
+   yield* ipc.handle(getLocalEnvironmentBearerToken);
+ 
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index 2b72d1a80f..8b0c520922 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -44,6 +44,7 @@ export const GET_PRIMARY_PASTE_ENABLED_CHANNEL = "desktop:get-primary-paste-enab
+ export const GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL = "desktop:get-local-environment-bootstraps";
+ export const GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:get-local-environment-enabled";
+ export const SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:set-local-environment-enabled";
++export const RESTART_APP_CHANNEL = "desktop:restart-app";
+ export const GET_HOST_ENVIRONMENT_ID_CHANNEL = "desktop:get-host-environment-id";
+ export const GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL =
+   "desktop:get-local-environment-bearer-token";
+diff --git a/apps/desktop/src/ipc/methods/restart.ts b/apps/desktop/src/ipc/methods/restart.ts
+new file mode 100644
+index 0000000000..47f0652f9a
+--- /dev/null
++++ b/apps/desktop/src/ipc/methods/restart.ts
+@@ -0,0 +1,66 @@
++import * as Duration from "effect/Duration";
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++
++import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
++import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
++import {
++  buildWslRuntimeKillCommand,
++  forceStopProcessTrees,
++  runWslRuntimeKill,
++} from "../../app/DesktopRestart.ts";
++import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
++import * as IpcChannels from "../channels.ts";
++import { makeIpcMethod } from "../DesktopIpc.ts";
++
++// A hung backend gets this long to stop on its own before its process tree is killed.
++const HARD_RESTART_GRACE = Duration.seconds(3);
++
++export const restartApp = makeIpcMethod({
++  channel: IpcChannels.RESTART_APP_CHANNEL,
++  payload: Schema.Literals(["graceful", "hard"]),
++  result: Schema.Void,
++  handler: Effect.fn("desktop.ipc.restart.restartApp")(function* (mode) {
++    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
++    if (mode === "graceful") {
++      yield* lifecycle.relaunch("restart requested");
++      return;
++    }
++    const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
++    // Read before shutdown starts: a stopping backend forgets its process.
++    const pool = yield* DesktopBackendPool.DesktopBackendPool;
++    const instances = yield* pool.list;
++    const pids = yield* Effect.forEach(instances, (instance) =>
++      instance.snapshot.pipe(Effect.map((snapshot) => Option.getOrNull(snapshot.activePid))),
++    );
++    const roots = pids.filter((pid) => pid !== null);
++    // WSL servers live in the distro, out of taskkill's reach; each is keyed by its own runtime dir.
++    const wslKills = yield* Effect.forEach(instances, (instance) =>
++      instance.currentConfig.pipe(
++        Effect.map((config) =>
++          Option.isSome(config) ? buildWslRuntimeKillCommand(config.value) : null,
++        ),
++      ),
++    );
++    yield* lifecycle.relaunch("hard restart requested", {
++      forceStop: {
++        after: HARD_RESTART_GRACE,
++        run: Effect.sync(() => {
++          const killed = forceStopProcessTrees(roots, platform);
++          for (const command of wslKills) if (command !== null) runWslRuntimeKill(command);
++          return killed;
++        }).pipe(
++          Effect.flatMap((killed) =>
++            Effect.logInfo("force-stopped backend processes", {
++              pids: killed,
++              wslRuntimes: wslKills.flatMap((command) =>
++                command === null ? [] : [command.args.at(-1)],
++              ),
++            }),
++          ),
++        ),
++      },
++    });
++  }),
++});
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index 6e15870381..657100c4c0 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -170,6 +170,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+     cachedLocalEnvironmentEnabled = undefined;
+     return ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled);
+   },
++  restartApp: (mode) => ipcRenderer.invoke(IpcChannels.RESTART_APP_CHANNEL, mode),
+   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
+   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
+   setClientSettings: (settings) =>
+diff --git a/apps/web/src/components/settings/RestartSettings.tsx b/apps/web/src/components/settings/RestartSettings.tsx
+new file mode 100644
+index 0000000000..29f0a8058d
+--- /dev/null
++++ b/apps/web/src/components/settings/RestartSettings.tsx
+@@ -0,0 +1,58 @@
++import { useGT } from "gt-react";
++
++import { ensureLocalApi } from "../../localApi";
++import { Button } from "../ui/button";
++import { SettingsRow, SettingsSection } from "./settingsLayout";
++import { useSearchableSetting } from "./settingsSearch";
++
++/** Reload the window, or relaunch the whole app (gracefully or by force) without hunting processes. */
++export function RestartSettingsSection() {
++  const gt = useGT();
++  const setting = useSearchableSetting();
++  const restartApp = window.desktopBridge?.restartApp;
++  const restart = async (mode: "graceful" | "hard") => {
++    if (restartApp === undefined) return;
++    const confirmed = await ensureLocalApi().dialogs.confirm(
++      mode === "graceful"
++        ? gt`Restart T3 Code? Running agent turns are interrupted.`
++        : gt`Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.`,
++      { variant: "destructive" },
++    );
++    if (confirmed) await restartApp(mode);
++  };
++  return (
++    <SettingsSection id="restart" title={gt`Restart`}>
++      <SettingsRow
++        {...setting("reload-window")}
++        description={gt`Reload the interface only. Backends and running turns keep going.`}
++        control={
++          <Button size="xs" variant="outline" onClick={() => window.location.reload()}>
++            {gt({ context: "verb, reloads the app window" })`Reload`}
++          </Button>
++        }
++      />
++      {restartApp === undefined ? null : (
++        <>
++          <SettingsRow
++            {...setting("restart-app")}
++            description={gt`Stop every backend the normal way, then start the app again.`}
++            control={
++              <Button size="xs" variant="outline" onClick={() => void restart("graceful")}>
++                {gt({ context: "verb, relaunches the app" })`Restart`}
++              </Button>
++            }
++          />
++          <SettingsRow
++            {...setting("hard-restart")}
++            description={gt`For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.`}
++            control={
++              <Button size="xs" variant="destructive-outline" onClick={() => void restart("hard")}>
++                {gt({ context: "verb, force-relaunches the app" })`Hard restart`}
++              </Button>
++            }
++          />
++        </>
++      )}
++    </SettingsSection>
++  );
++}
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index 512f79038d..331bfe131e 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -40,6 +40,7 @@ import * as Equal from "effect/Equal";
+ import * as Schema from "effect/Schema";
+ import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+ import { AboutVersionTitle } from "./AboutVersionTitle";
++import { RestartSettingsSection } from "./RestartSettings";
+ import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+ import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+ import {
+@@ -2571,6 +2572,8 @@ export function AboutSettingsPanel() {
+         )}
+       </SettingsSection>
+ 
++      <RestartSettingsSection />
++
+       <SettingsSection id="legal" title={gt`Legal`}>
+         <SettingsRow
+           {...setting("privacy-policy")}
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index 3cc75e71d5..94fa1e63cb 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -1078,6 +1078,26 @@ const SETTINGS_SEARCH_ITEMS = [
+     scope: "project-defaults",
+     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
+   },
++  {
++    id: "reload-window",
++    title: msg("Reload window"),
++    to: "/settings/about",
++    searchTerms: [msg("restart refresh reload interface renderer window frozen")],
++  },
++  {
++    id: "restart-app",
++    title: msg("Restart T3 Code"),
++    to: "/settings/about",
++    searchTerms: [msg("restart relaunch quit reopen backend server wsl")],
++    desktopOnly: true,
++  },
++  {
++    id: "hard-restart",
++    title: msg("Hard restart"),
++    to: "/settings/about",
++    searchTerms: [msg("force restart kill hung stuck frozen backend server wsl process")],
++    desktopOnly: true,
++  },
+   {
+     id: "app-version",
+     title: msg("Version"),
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 7b821ce840..15d52d54fe 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -18945,6 +18945,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Logische Bytes nach Vorgang",
+   "1f9cf5bf4b81c465": "Native Zähler zeigen, welcher Prozess liest oder schreibt. Diese Zähler auf Anwendungsebene identifizieren bekannte T3-Vorgänge, sodass sich Prozessspitzen bestimmten Persistenz- und Logging-Pfaden zuordnen lassen.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "Neu laden",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "Die Genehmigung neuer Geräte ist aus, daher kann sich ein widerrufenes Gerät, das bei deinem T3-Connect-Konto angemeldet ist, von selbst wieder verbinden.",
+   "080160002915c666": "Genehmigung für neue Geräte verlangen",
+   "73dd0f86f5363431": "Das Gerät muss hier genehmigt werden, bevor es sich erneut verbinden kann.",
+@@ -21553,6 +21562,12 @@
+   "d5a157cc8a5c372f": "bestätigung desktop app beenden direkt halten doppelklick zweimal drücken",
+   "2446344cc0192553": "generierte thread-titel versionskontrolle inhalt standard anbieter",
+   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
+   "44d8a71d6a8af6ff": "release-kanal stabil latest nightly vorabversion",
+   "57e546f4a6e5972e": "t3-Befehl",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index a524f92fee..064056d522 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -18662,6 +18662,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Logical bytes by operation",
+   "1f9cf5bf4b81c465": "Native counters identify which process is reading or writing. These application-level counters identify known T3 operations so process spikes can be correlated with specific persistence and logging paths.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "Reload",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
+   "080160002915c666": "Require approval for new devices",
+   "73dd0f86f5363431": "The device has to be approved here before it can connect again.",
+@@ -21224,6 +21233,12 @@
+   "d5a157cc8a5c372f": "confirmation desktop app exit direct hold double click press twice",
+   "2446344cc0192553": "generated thread titles source control content default provider",
+   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "about check for updates download install upgrade release",
+   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
+   "57e546f4a6e5972e": "t3 command",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 33b34751de..809052e383 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -18880,6 +18880,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Bytes lógicos por operación",
+   "1f9cf5bf4b81c465": "Los contadores nativos identifican qué proceso lee o escribe. Estos contadores de nivel de aplicación identifican operaciones conocidas de T3 para poder relacionar los picos de procesos con rutas concretas de persistencia y registro.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "Recargar",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "La aprobación de nuevos dispositivos está desactivada, así que un dispositivo revocado con sesión iniciada en tu cuenta de T3 Connect puede volver a conectarse por sí solo.",
+   "080160002915c666": "Requerir aprobación para dispositivos nuevos",
+   "73dd0f86f5363431": "El dispositivo tiene que aprobarse aquí antes de poder volver a conectarse.",
+@@ -21464,6 +21473,12 @@
+   "d5a157cc8a5c372f": "confirmación app de escritorio salir directo mantener doble clic pulsar dos veces",
+   "2446344cc0192553": "títulos de hilos generados control de versiones contenido proveedor predeterminado",
+   "d503b7b5c884e329": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "acerca de buscar actualizaciones descargar instalar actualizar versión",
+   "44d8a71d6a8af6ff": "canal de versiones estable latest nightly preliminar",
+   "57e546f4a6e5972e": "Comando t3",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 3dda2fd382..4b46bfb110 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -18974,6 +18974,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Octets logiques par opération",
+   "1f9cf5bf4b81c465": "Les compteurs natifs indiquent quel processus lit ou écrit. Ces compteurs applicatifs identifient des opérations T3 connues, pour relier les pics des processus à des chemins de persistance et de journalisation précis.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "Recharger",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "L’approbation des nouveaux appareils est désactivée : un appareil révoqué connecté à votre compte T3 Connect peut donc se reconnecter de lui-même.",
+   "080160002915c666": "Exiger l’approbation des nouveaux appareils",
+   "73dd0f86f5363431": "L’appareil doit être approuvé ici avant de pouvoir se reconnecter.",
+@@ -21594,6 +21603,12 @@
+   "d5a157cc8a5c372f": "confirmation app de bureau quitter direct maintenir double clic appuyer deux fois",
+   "2446344cc0192553": "titres de fils générés gestion de versions contenu fournisseur par défaut",
+   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
+   "44d8a71d6a8af6ff": "canal de publication stable latest nightly préversion",
+   "57e546f4a6e5972e": "Commande t3",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 7b40c301e3..62d24f7014 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -17985,6 +17985,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "操作別の論理バイト数",
+   "1f9cf5bf4b81c465": "ネイティブカウンターは、どのプロセスが読み書きしているかを特定します。これらのアプリケーションレベルのカウンターは既知の T3 の操作を特定するため、プロセスの急増を特定の永続化やログの処理と関連付けられます。",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "再読み込み",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "新しいデバイスの承認がオフになっているため、T3 Connect アカウントにサインインしている取り消し済みのデバイスは自動的に再接続できます。",
+   "080160002915c666": "新しいデバイスに承認を要求",
+   "73dd0f86f5363431": "再接続する前に、ここでデバイスを承認する必要があります。",
+@@ -20570,6 +20579,12 @@
+   "d5a157cc8a5c372f": "確認 デスクトップアプリ 終了 即時 長押し ダブルクリック 2 回押し quit",
+   "2446344cc0192553": "生成 スレッドタイトル ソース管理 コンテンツ デフォルト プロバイダー titles",
+   "d503b7b5c884e329": "生成 スレッドタイトル プロンプト カスタム スタイル 命名 名前の変更 再生成 titles",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "情報 更新を確認 アップデート ダウンロード インストール アップグレード リリース update",
+   "44d8a71d6a8af6ff": "リリース チャンネル stable latest nightly プレリリース channel",
+   "57e546f4a6e5972e": "t3 コマンド",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 477c45ccaa..1ca2e27e03 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -17872,6 +17872,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "작업별 논리 바이트",
+   "1f9cf5bf4b81c465": "네이티브 카운터는 어떤 프로세스가 읽거나 쓰는지 식별합니다. 이 애플리케이션 수준 카운터는 알려진 T3 작업을 식별하므로 프로세스 급증을 특정 저장 및 로깅 경로와 연관 지을 수 있습니다.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "새로 고침",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "새 기기 승인이 꺼져 있으므로 T3 Connect 계정에 로그인한 취소된 기기가 스스로 다시 연결할 수 있습니다.",
+   "080160002915c666": "새 기기 승인 필요",
+   "73dd0f86f5363431": "기기가 다시 연결하려면 여기에서 승인을 받아야 합니다.",
+@@ -20423,6 +20432,12 @@
+   "d5a157cc8a5c372f": "확인 데스크톱 앱 종료 바로 길게 누르기 두 번 클릭 두 번 누르기",
+   "2446344cc0192553": "생성된 스레드 제목 소스 제어 콘텐츠 기본 제공자",
+   "d503b7b5c884e329": "생성된 스레드 제목 프롬프트 사용자 지정 스타일 이름 지정 이름 바꾸기 다시 생성",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "정보 업데이트 확인 다운로드 설치 업그레이드 릴리스",
+   "44d8a71d6a8af6ff": "릴리스 채널 안정 latest nightly 사전 릴리스",
+   "57e546f4a6e5972e": "t3 명령",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index e1c4286e2f..d15503aa75 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -20315,6 +20315,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Bajty logiczne według operacji",
+   "1f9cf5bf4b81c465": "Natywne liczniki wskazują, który proces odczytuje lub zapisuje. Te liczniki na poziomie aplikacji wskazują znane operacje T3, dzięki czemu skoki procesów można powiązać z konkretnymi ścieżkami trwałości i logowania.",
++  "d802f75343fa80c0": "Uruchomić ponownie T3 Code? Trwające tury agentów zostaną przerwane.",
++  "336c66356b9cef94": "Wymusić ponowne uruchomienie T3 Code? Backendy dostaną 3 sekundy na zatrzymanie, potem zostaną zabite. Trwające tury agentów zostaną przerwane.",
++  "9f7e11e10f43ec0f": "Uruchom ponownie",
++  "b538a67c0edc9f3d": "Przeładuj tylko interfejs. Backendy i trwające tury działają dalej.",
++  "d6b3d42364782ec2": "Przeładuj",
++  "eded6924163705dc": "Zatrzymaj każdy backend w zwykły sposób, a potem uruchom aplikację ponownie.",
++  "81d0c81777b10018": "Uruchom ponownie",
++  "9c0184d80b48a595": "Dla backendu, który przestał odpowiadać: zabij każdy backend po 3 sekundach, a potem uruchom aplikację ponownie.",
++  "595b26d011eef6bb": "Twardy restart",
+   "e3349eb2353ee27c": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta T3 Connect może połączyć się ponownie samodzielnie.",
+   "080160002915c666": "Wymagaj zatwierdzenia nowych urządzeń",
+   "73dd0f86f5363431": "Urządzenie musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
+@@ -22984,6 +22993,12 @@
+   "d5a157cc8a5c372f": "potwierdzenie aplikacja desktopowa wyjście bezpośrednie przytrzymaj podwójne kliknięcie naciśnij dwukrotnie",
+   "2446344cc0192553": "generowane tytuły wątków kontrola wersji treść domyślny dostawca",
+   "d503b7b5c884e329": "generowane tytuły wątków prompt własny styl nazewnictwo zmień nazwę wygeneruj ponownie",
++  "ed0faeb8361e0e80": "Przeładuj okno",
++  "3cbaac3a831eb059": "uruchom ponownie odśwież przeładuj interfejs renderer okno zawieszone",
++  "d727d9bff27ebe3d": "Uruchom ponownie T3 Code",
++  "1eb69d2335c36ac4": "uruchom ponownie restart zamknij otwórz ponownie backend serwer wsl",
++  "2abd0545d264c470": "Twardy restart",
++  "0b33e247e68bae19": "wymuś restart zabij zawieszony zablokowany zamrożony backend serwer wsl proces",
+   "4a586e2689f2d497": "o programie sprawdź aktualizacje pobierz zainstaluj uaktualnij wydanie",
+   "44d8a71d6a8af6ff": "kanał wydań stable najnowszy nightly przedpremierowy",
+   "57e546f4a6e5972e": "komenda t3",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 1b24310bad..d15477cb43 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -18906,6 +18906,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Bytes lógicos por operação",
+   "1f9cf5bf4b81c465": "Os contadores nativos identificam qual processo está lendo ou gravando. Estes contadores no nível do aplicativo identificam operações conhecidas do T3 para que picos de processos possam ser correlacionados com caminhos específicos de persistência e log.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "Recarregar",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "A aprovação de novos dispositivos está desativada, então um dispositivo revogado conectado à sua conta T3 Connect pode se conectar novamente sozinho.",
+   "080160002915c666": "Exigir aprovação para novos dispositivos",
+   "73dd0f86f5363431": "O dispositivo precisa ser aprovado aqui antes de poder se conectar novamente.",
+@@ -21502,6 +21511,12 @@
+   "d5a157cc8a5c372f": "confirmação app desktop sair imediato manter pressionado clique duplo pressionar duas vezes",
+   "2446344cc0192553": "títulos gerados de threads controle de versão conteúdo provedor padrão",
+   "d503b7b5c884e329": "títulos gerados de threads prompt estilo personalizado nomenclatura renomear gerar novamente",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "sobre verificar atualizações baixar instalar atualizar versão",
+   "44d8a71d6a8af6ff": "canal de versões estável latest nightly pré-lançamento",
+   "57e546f4a6e5972e": "Comando t3",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index ecb41020b6..ddecae104b 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -20133,6 +20133,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Логические байты по операциям",
+   "1f9cf5bf4b81c465": "Нативные счётчики показывают, какой процесс читает или пишет. Эти счётчики уровня приложения показывают известные операции T3, чтобы всплески процессов можно было сопоставить с конкретными путями хранения и логирования.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "Перезагрузить",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "Подтверждение новых устройств выключено, поэтому отозванное устройство, вошедшее в ваш аккаунт T3 Connect, может снова подключиться самостоятельно.",
+   "080160002915c666": "Требовать подтверждения новых устройств",
+   "73dd0f86f5363431": "Устройство должно быть подтверждено здесь, прежде чем сможет снова подключиться.",
+@@ -22809,6 +22818,12 @@
+   "d5a157cc8a5c372f": "подтверждение десктоп приложение выход одно нажатие удержание двойное нажатие нажать дважды",
+   "2446344cc0192553": "генерируемые заголовки тредов контроль версий содержимое провайдер по умолчанию",
+   "d503b7b5c884e329": "генерируемые заголовки тредов промпт свой стиль именование переименовать сгенерировать заново",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "о приложении проверить обновления скачать установить обновить релиз",
+   "44d8a71d6a8af6ff": "канал выпусков стабильный latest nightly предварительный",
+   "57e546f4a6e5972e": "Команда t3",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 439b14e5c1..ba489d52dc 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -18768,6 +18768,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "Logiska byte per åtgärd",
+   "1f9cf5bf4b81c465": "Inbyggda räknare visar vilken process som läser eller skriver. De här räknarna på applikationsnivå identifierar kända T3-åtgärder så att processtoppar kan kopplas till specifika lagrings- och loggningsvägar.",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "Läs in igen",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt T3 Connect-konto kan ansluta igen på egen hand.",
+   "080160002915c666": "Kräv godkännande för nya enheter",
+   "73dd0f86f5363431": "Enheten måste godkännas här innan den kan ansluta igen.",
+@@ -21369,6 +21378,12 @@
+   "d5a157cc8a5c372f": "bekräftelse skrivbordsapp avsluta direkt håll dubbelklicka tryck två gånger",
+   "2446344cc0192553": "genererade trådtitlar versionshantering innehåll standardleverantör",
+   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
+   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
+   "57e546f4a6e5972e": "Kommandot t3",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index c2e6dde4a0..354174a54b 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -17571,6 +17571,15 @@
+   ],
+   "e3f32bcf2e8f7f4e": "按操作统计的逻辑字节数",
+   "1f9cf5bf4b81c465": "原生统计显示正在读写的进程。应用层统计标记已知的 T3 操作，帮助你找出进程占用骤增与哪些数据保存和日志写入操作有关。",
++  "d802f75343fa80c0": "Restart T3 Code? Running agent turns are interrupted.",
++  "336c66356b9cef94": "Force-restart T3 Code? Backends get 3 seconds to stop, then they are killed. Running agent turns are interrupted.",
++  "9f7e11e10f43ec0f": "Restart",
++  "b538a67c0edc9f3d": "Reload the interface only. Backends and running turns keep going.",
++  "d6b3d42364782ec2": "重新加载",
++  "eded6924163705dc": "Stop every backend the normal way, then start the app again.",
++  "81d0c81777b10018": "Restart",
++  "9c0184d80b48a595": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
++  "595b26d011eef6bb": "Hard restart",
+   "e3349eb2353ee27c": "新设备审批未开启，因此已撤销但仍登录你的 T3 Connect 账号的设备可以自行重新连接。",
+   "080160002915c666": "新设备连接需要审批",
+   "73dd0f86f5363431": "设备必须在此获批后才能重新连接。",
+@@ -20081,6 +20090,12 @@
+   "d5a157cc8a5c372f": "确认 桌面应用 退出 直接 长按 双击 按两次",
+   "2446344cc0192553": "生成 会话标题 版本控制 内容 默认 提供方",
+   "d503b7b5c884e329": "生成 会话标题 提示词 自定义 风格 命名 重命名 重新生成",
++  "ed0faeb8361e0e80": "Reload window",
++  "3cbaac3a831eb059": "restart refresh reload interface renderer window frozen",
++  "d727d9bff27ebe3d": "Restart T3 Code",
++  "1eb69d2335c36ac4": "restart relaunch quit reopen backend server wsl",
++  "2abd0545d264c470": "Hard restart",
++  "0b33e247e68bae19": "force restart kill hung stuck frozen backend server wsl process",
+   "4a586e2689f2d497": "关于 检查更新 下载 安装 升级 发布",
+   "44d8a71d6a8af6ff": "发布渠道 稳定版 latest nightly 预发布",
+   "57e546f4a6e5972e": "t3 命令",
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index ea99e7f1d0..1cf0fefd31 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1154,6 +1154,8 @@ export interface DesktopBridge {
+   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
+   getLocalEnvironmentEnabled: () => boolean;
+   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
++  /** "graceful" stops backends the normal way; "hard" kills them after a short grace. Both relaunch. */
++  restartApp?: (mode: "graceful" | "hard") => Promise<void>;
+   /** The environment ID recorded in this app's T3 home, such as its own machine's background service. */
+   getHostEnvironmentId?: () => Promise<string | null>;
+   getLocalEnvironmentBearerToken: () => Promise<string>;

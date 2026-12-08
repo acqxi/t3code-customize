@@ -32,10 +32,11 @@
 
 **Settings > About** 會同時顯示兩者，例如 `0.1.12 (Customized 1.0.0)`；`t3code-customize status` 也會。補釘發佈的 tag 是 `release-<補釘版本>`；`1.0.1-alpha.1` 這類版本還在試用，尚未確認。
 
-每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近三個正式版的補釘，從 0.1.12 開始算。
+每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近三個正式版的補釘；0.1.12 會保留到有 release tag 收錄它為止。
 
 | T3 Code | Patch 組 | 差異 |
 | --- | --- | --- |
+| 0.1.15 | `patches/0.1.15` | 跟 0.1.14 一樣不含 0020 和 0021 |
 | 0.1.14 | `patches/0.1.14` | 不含 0020 和 0021：這個版本已內建（pingdotgg/t3code#47750、#47811），列在該組的 `upstream.txt` |
 | 0.1.13 | `patches/0.1.13` | |
 | 0.1.12 | `patches/0.1.12` | 核准卡上的 Antigravity 命令會去掉前後空白，跟該版本原本的行為一致 |
@@ -107,7 +108,7 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 
 每台機器分開判斷，指令也要在**要更新的那台**執行。T3 Code 可能同時顯示好幾台（Environments 地圖會列出，例如兩台電腦各有自己的 WSL 發行版），每台有各自的 T3 Code 版本、儲存庫與建置。
 
-看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.12**、**0.1.13** 與 **0.1.14**）。
+看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.12** 到 **0.1.15**）。
 
 | 已安裝的 T3 Code | 情況 |
 | --- | --- |

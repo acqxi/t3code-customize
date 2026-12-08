@@ -39,10 +39,11 @@ a version such as `1.0.1-alpha.1` is still being tried out.
 
 Each supported T3 Code version has its own set in `patches/<T3 Code version>/`; the tool
 reads your installed T3 Code's upstream commit and picks the matching one. The newest three
-stable releases are kept up to date, starting with 0.1.12.
+stable releases are kept up to date; 0.1.12 stays until a release tag holds its set.
 
 | T3 Code | Patch set | Differences |
 | --- | --- | --- |
+| 0.1.15 | `patches/0.1.15` | Leaves out 0020 and 0021, as 0.1.14 does. |
 | 0.1.14 | `patches/0.1.14` | Leaves out 0020 and 0021: this release ships both (pingdotgg/t3code#47750, #47811), as `upstream.txt` in the set lists. |
 | 0.1.13 | `patches/0.1.13` | |
 | 0.1.12 | `patches/0.1.12` | Antigravity commands on approval cards are shown trimmed, as that release does. |
@@ -161,7 +162,7 @@ T3 Code can show several (its Environments map lists them, for example two PCs t
 have their own WSL distro), and each has its own T3 Code version, checkout and build.
 
 Look at the T3 Code version in **Settings > About** and at the patch sets under
-[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.12**, **0.1.13** and **0.1.14**).
+[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.12** to **0.1.15**).
 
 | Installed T3 Code | Case |
 | --- | --- |
