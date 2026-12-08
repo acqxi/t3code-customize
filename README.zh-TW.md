@@ -16,6 +16,7 @@
 - **訂閱切換**：同一個模型有多個已登入的訂閱可用時，若目前的訂閱照這個速度會在 5 小時或每週額度重置前用完，會出現像 **Opus 5.5 on Personal →** 的標籤，點一下就把對話串切到額度最充裕的那個訂閱上的同一個模型。每週額度將在一天內重置、卻還剩很多的訂閱也會提示。滑鼠移上去可以看到判斷依據。
 - **WSL 主機橋接**（使用 WSL 後端的 Windows Desktop）：WSL 中的代理可以透過 T3 原生的 Linked environments，把需要 Windows 的工作（瀏覽器、Computer Use、GUI 程式或 PowerShell）交給同一台電腦上的 Windows 後端。Desktop 經由 `wsl.exe` 的 stdio 轉送，Windows 後端不必開放網路存取。可在 Environments 地圖上的 **Host bridge** 連線，或在 **Settings > Connections > Local host bridge** 開啟。說明見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 - **Antigravity 額度**：**Usage → Limits** 會再次顯示 Antigravity 的額度（Gemini，以及 Claude 和 GPT 共用；5 小時與每週）。T3 Code 0.1.13 不再從 Google 的內部 API 讀取（0.1.12 仍會讀），0.1.14 已自行讀取，所以該組不含這項；這裡改用 Google 支援的 `agy -p "/usage" --output-format json`，不消耗 token。顯示的是 `agy` CLI 登入帳號（`~/.gemini/antigravity-cli`）的額度，可能和 T3 裡登入的帳號不同；在終端機執行一次 `agy` 即可登入。最多每五分鐘讀一次。
+- **Credits**：在 Thread details、**Usage → Limits** 和輸入框的額度提示框裡，額度旁邊多一行：Codex 剩餘 credits（「58,547 credits」）、Claude 本月 extra usage 已用金額與上限（「$12.34 / $50.00 this month」），以及 Antigravity 的 AI credits 餘額。Antigravity 用 `agy -p "/credits" --output-format json` 讀取，Google 說明這是唯讀指令、不消耗額度；若結果顯示花掉了一輪對話，就停止讀取直到 T3 重啟。0.1.12 不支援。
 - **Sub threads 清單**：Thread details 會列出這個對話串的代理開啟、而且你可以直接對話的 sub threads，包含其他已連線機器上的（例如經由主機橋接的 Windows）。只列出曾經或正在要求你核准、回答的，正在等你的排最前面；其他只是自己跑完任務的，收合在 **Never asked you** 底下。以前它們和代理混在 **Lineage** 裡，閒置的常常看不到。在 Thread details 選單隱藏這一區，它們就會回到 Lineage。
 - **核准卡顯示命令**：Antigravity 要求核准時，會顯示它要執行的命令，不再只有「Ran command」。代理沒有送出命令時，核准卡會直接說明。哪些動作需要核准不變。
 - **客製版控制項**：視窗標題與 **Settings > About** 會標示「(Customized)」；**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟；WSL 後端會顯示 runtime 安裝與啟動進行到哪一步。
@@ -39,7 +40,7 @@
 | 0.1.15 | `patches/0.1.15` | 跟 0.1.14 一樣不含 0020 和 0021 |
 | 0.1.14 | `patches/0.1.14` | 不含 0020 和 0021：這個版本已內建（pingdotgg/t3code#47750、#47811），列在該組的 `upstream.txt` |
 | 0.1.13 | `patches/0.1.13` | |
-| 0.1.12 | `patches/0.1.12` | 核准卡上的 Antigravity 命令會去掉前後空白，跟該版本原本的行為一致 |
+| 0.1.12 | `patches/0.1.12` | 不含 0022（Credits），列在 `unsupported.txt`；核准卡上的 Antigravity 命令會去掉前後空白，跟該版本原本的行為一致 |
 
 沒有專屬 patch 組的版本，會從最接近的較舊版本那組開始建置。如果那些 patch 套不上去，請見〈nightly 更新讓 patch 失效時〉；移植完成後會另存成新的一組，舊的那幾組都會保留。
 
@@ -286,6 +287,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0019 | Thread details 的 Sub threads 清單，跨已連線的機器 | web、client-runtime、server、contracts |
 | 0020 | 用 Google 支援的 agy CLI `/usage` 讀取 Antigravity 額度，取代 Google 的內部 API（0.1.12 會讀，0.1.13 已不讀）；0.1.14 已恢復顯示，該組不含 | server、shared |
 | 0021 | Codex thread 在新開、resume、fork 時就套用選定的 reasoning effort；Codex 會忽略高於 thread 載入時的 turn effort。0.1.14 已內建修正，該組不含 | server |
+| 0022 | 額度旁顯示 Credits：Codex 剩餘 credits、Claude extra usage 本月已用與上限、Antigravity AI credits 餘額（`agy -p "/credits"`，只接受沒花掉對話輪次的結果）；0.1.12 不含 | web、server、contracts、provider-core、shared |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 

@@ -53,7 +53,8 @@
     "packages/provider-acp/src/server/runtimeModel.test.ts",
     "apps/server/src/provider/acp/AntigravityProtocol.test.ts",
     "apps/server/src/provider/antigravityCliUsage.test.ts",
-    "packages/shared/src/usageLimits.test.ts"
+    "packages/shared/src/usageLimits.test.ts",
+    "apps/web/src/components/usage/providerCredits.test.ts"
   ],
   "typecheck": [
     "apps/server",

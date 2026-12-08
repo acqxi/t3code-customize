@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Tue, 1 Dec 2026 17:52:58 +0800
-Subject: [PATCH 16/21] Approval cards show the command the agent asks to run
+Subject: [PATCH 16/22] Approval cards show the command the agent asks to run
 
 Antigravity sends the command of an approval as CommandLine, which the
 card did not read, so it said only "Ran command" (pingdotgg/t3code#39824,

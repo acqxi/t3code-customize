@@ -403,15 +403,16 @@ class ArchivedPatchSetTests(unittest.TestCase):
 
 class ReleaseTests(unittest.TestCase):
     def test_every_supported_version_has_the_same_patches(self):
-        # A set leaves out a patch only when its release ships the feature; upstream.txt names it.
+        # A set leaves out a patch only when its release ships the feature (upstream.txt) or is
+        # too old for it (unsupported.txt); the file names the patch and why.
         sets = {}
         for d in (ROOT / 'patches').iterdir():
             if not (d / 'base.txt').exists():
                 continue
             names = {p.name for p in d.glob('*.patch')}
-            shipped = d / 'upstream.txt'
-            listed = ({line.split()[0] for line in shipped.read_text().splitlines() if line.strip()}
-                      if shipped.exists() else set())
+            listed = {line.split()[0]
+                      for note in ('upstream.txt', 'unsupported.txt') if (d / note).exists()
+                      for line in (d / note).read_text().splitlines() if line.strip()}
             self.assertFalse(names & listed, d.name)
             sets[d.name] = frozenset(names | listed)
         self.assertGreaterEqual(len(sets), 1)

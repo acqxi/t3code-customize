@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Wed, 2 Dec 2026 19:43:47 +0800
-Subject: [PATCH 21/21] Codex threads load at the selected reasoning effort
+Subject: [PATCH 21/22] Codex threads load at the selected reasoning effort
 
 ---
  .../Adapters/CodexAdapterV2.test.ts           | 89 +++++++++++++++++++
