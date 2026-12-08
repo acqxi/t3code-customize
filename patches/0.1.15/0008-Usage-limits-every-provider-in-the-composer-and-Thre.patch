@@ -26,12 +26,12 @@ Content-Transfer-Encoding: 8bit
   and search entries. New catalog keys in every web locale.
 ---
  apps/web/src/components/ChatView.tsx          |  40 +-
- .../chat/ComposerStats.logic.test.ts          | 430 ++++++++++++++++++
- .../components/chat/ComposerStats.logic.ts    | 329 +++++++++++++-
+ .../chat/ComposerStats.logic.test.ts          | 432 ++++++++++++++++++
+ .../components/chat/ComposerStats.logic.ts    | 337 +++++++++++++-
  .../web/src/components/chat/ComposerStats.tsx | 348 ++++++++++----
  .../chat/ThreadDetailsUsage.logic.test.ts     | 136 +++++-
  .../chat/ThreadDetailsUsage.logic.ts          | 115 +++++
- .../components/chat/ThreadDetailsUsage.tsx    | 332 ++++++++++++--
+ .../components/chat/ThreadDetailsUsage.tsx    | 334 ++++++++++++--
  .../components/settings/SettingsPanels.tsx    |  10 +
  .../settings/StatsForNerdsSettings.tsx        | 112 ++++-
  .../src/components/settings/settingsSearch.ts |  16 +
@@ -47,7 +47,7 @@ Content-Transfer-Encoding: 8bit
  apps/web/src/i18n/translations/sv.json        |  37 +-
  apps/web/src/i18n/translations/zh.json        |  37 +-
  packages/contracts/src/settings.ts            |  10 +
- 22 files changed, 2038 insertions(+), 247 deletions(-)
+ 22 files changed, 2049 insertions(+), 248 deletions(-)
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index d41cc9f3be..c25035d8e9 100644
@@ -131,7 +131,7 @@ index d41cc9f3be..c25035d8e9 100644
                      sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                      contextWindow: activeContextWindow,
 diff --git a/apps/web/src/components/chat/ComposerStats.logic.test.ts b/apps/web/src/components/chat/ComposerStats.logic.test.ts
-index 79b01fd80e..9fb2ce1954 100644
+index 79b01fd80e..84ead00a7d 100644
 --- a/apps/web/src/components/chat/ComposerStats.logic.test.ts
 +++ b/apps/web/src/components/chat/ComposerStats.logic.test.ts
 @@ -1,6 +1,10 @@
@@ -173,7 +173,7 @@ index 79b01fd80e..9fb2ce1954 100644
  } from "./ComposerStats.logic";
  
  const start = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
-@@ -533,3 +550,416 @@ describe("context compaction pressure", () => {
+@@ -533,3 +550,418 @@ describe("context compaction pressure", () => {
      ).toMatchObject({ remainingTokens: 220_000, pressurePercentage: 90 });
    });
  });
@@ -491,12 +491,14 @@ index 79b01fd80e..9fb2ce1954 100644
 +  });
 +
 +  it.each([
-+    ["Claude & GPT (shared) · 5-hour", "Claude & GPT · 5h"],
++    ["Claude & GPT (shared) · 5-hour", "Others · 5h"],
 +    ["Gemini · Weekly", "Gemini · Week"],
 +    ["Weekly · Fable", "Week · Fable"],
 +    ["Session", "Session"],
 +    ["Monthly spend", "Monthly spend"],
 +    ["Gemini Argon · 7-day", "Gemini Argon · 7d"],
++    ["Gemini Models · 5h", "Gemini · 5h"],
++    ["Claude and GPT models · Weekly", "Others · Week"],
 +  ])("shortens %s to %s", (label, short) => {
 +    expect(shortLimitLabel(label)).toBe(short);
 +  });
@@ -591,7 +593,7 @@ index 79b01fd80e..9fb2ce1954 100644
 +  });
 +});
 diff --git a/apps/web/src/components/chat/ComposerStats.logic.ts b/apps/web/src/components/chat/ComposerStats.logic.ts
-index 7d344f7d90..c9e3182d02 100644
+index 7d344f7d90..e82c8c52e3 100644
 --- a/apps/web/src/components/chat/ComposerStats.logic.ts
 +++ b/apps/web/src/components/chat/ComposerStats.logic.ts
 @@ -2,6 +2,8 @@ import type {
@@ -603,7 +605,7 @@ index 7d344f7d90..c9e3182d02 100644
    ServerProviderUsageLimits,
    ServerProviderUsageWindow,
    TurnTokenUsage,
-@@ -166,6 +168,256 @@ export function selectComposerLimitWindows(
+@@ -166,6 +168,264 @@ export function selectComposerLimitWindows(
    });
  }
  
@@ -790,6 +792,12 @@ index 7d344f7d90..c9e3182d02 100644
 +  Hourly: "Hour",
 +};
 +
++/** Antigravity meters Gemini apart from every other model it offers. */
++const GROUP_WORDS: Readonly<Record<string, string>> = {
++  "Claude & GPT": "Others",
++  "Claude and GPT": "Others",
++};
++
 +/**
 + * "Claude & GPT (shared) · 5-hour" reads "Claude & GPT · 5h": each part of a pool label loses its
 + * parenthetical and a period word shortens. The full label stays in the tooltip.
@@ -802,7 +810,9 @@ index 7d344f7d90..c9e3182d02 100644
 +      const span = /^(\d+)[- ]?(hour|day|minute)s?$/i.exec(bare);
 +      if (span)
 +        return `${span[1]}${span[2]!.toLowerCase() === "minute" ? "m" : span[2]![0]!.toLowerCase()}`;
-+      return PERIOD_WORDS[bare] ?? bare;
++      // "Gemini Models" and "Claude and GPT models" name a group; the group name is enough.
++      const group = bare.replace(/\s+models$/i, "");
++      return PERIOD_WORDS[bare] ?? GROUP_WORDS[group] ?? group;
 +    })
 +    .filter((part) => part.length > 0)
 +    .join(" · ");
@@ -860,7 +870,7 @@ index 7d344f7d90..c9e3182d02 100644
  export const COMPOSER_STATS_CLOCK_MS = 30_000;
  
  /** Age of the newest valid fetch among the displayed windows. */
-@@ -210,10 +462,78 @@ export function composerLimitSourceLabel(
+@@ -210,10 +470,78 @@ export function composerLimitSourceLabel(
    return source === "account" ? "account" : source === "turn" ? "turn" : "CLI estimate";
  }
  
@@ -939,7 +949,7 @@ index 7d344f7d90..c9e3182d02 100644
  ): {
    readonly freshness: ReturnType<typeof composerLimitsFreshness>;
    readonly resetPending: boolean;
-@@ -227,8 +547,8 @@ export function composerLimitDisplay(
+@@ -227,8 +555,8 @@ export function composerLimitDisplay(
      return {
        freshness,
        resetPending: true,
@@ -950,7 +960,7 @@ index 7d344f7d90..c9e3182d02 100644
        dimmed: true,
      };
    }
-@@ -243,11 +563,12 @@ export function composerLimitDisplay(
+@@ -243,11 +571,12 @@ export function composerLimitDisplay(
    }
    const age =
      freshness.status === "stale" && freshness.ageMins !== null ? ` · ${freshness.ageMins}m` : "";
@@ -1735,7 +1745,7 @@ index e423db4cbf..3e209e5bbf 100644
    providerInstanceId: ProviderInstanceId | null,
    sources: UsageLimitSourceSnapshots,
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index aae3598f4e..d29eaf041a 100644
+index aae3598f4e..513e575ac2 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 @@ -17,10 +17,15 @@ import {
@@ -2214,6 +2224,15 @@ index aae3598f4e..d29eaf041a 100644
                />
              ) : null}
              {tick !== null ? (
+@@ -425,7 +667,7 @@ export function UsageRow({
+         <span
+           className={cn(
+             // Text-only rows span the bar column so they never widen the shared value column.
+-            "text-end font-medium tabular-nums",
++            "whitespace-nowrap text-end font-medium tabular-nums",
+             fill === null && "col-span-2",
+             tone === "error"
+               ? "text-error-foreground"
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
 index 4a2b81a243..512f79038d 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx

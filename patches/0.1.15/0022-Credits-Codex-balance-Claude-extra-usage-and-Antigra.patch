@@ -843,7 +843,7 @@ index 2513d3e848..89f7e30c51 100644
                  <Button
                    size="sm"
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index d29eaf041a..5642c95f07 100644
+index 513e575ac2..a552564d29 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 @@ -3,6 +3,7 @@ import {
