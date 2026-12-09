@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Wed, 9 Dec 2026 09:19:40 +0800
+Subject: [PATCH] Antigravity: one account across machines
+
+agy keeps the signed-in Google email in its sign-in file. The usage read
+hashes it into the limits' credential fingerprint, so the same account
+on two machines shares one row, as Codex and Claude do by email. Only
+the email is read; the token is left alone.
+---
+ .../src/provider/Drivers/AntigravityDriver.ts |  7 ++-
+ .../src/provider/antigravityCliUsage.test.ts  | 56 ++++++++++++++++++-
+ .../src/provider/antigravityCliUsage.ts       | 46 ++++++++++++++-
+ 3 files changed, 106 insertions(+), 3 deletions(-)
+
+diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+index 172b6ad058..533c72fdcf 100644
+--- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
++++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+@@ -586,7 +586,12 @@ export const AntigravityDriver: ProviderDriver<
+       // Limits come from the agy CLI's own sign-in, so they show before a session confirms T3's.
+       pollUsageLimits: (snapshot) =>
+         readsAntigravityUsage(snapshot)
+-          ? usage.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
++          ? usage.pipe(
++              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
++              Effect.provideService(FileSystem.FileSystem, fileSystem),
++              Effect.provideService(Path.Path, path),
++              Effect.provideService(Digest.Digest, digest),
++            )
+           : Effect.undefined,
+       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
+       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
+diff --git a/apps/server/src/provider/antigravityCliUsage.test.ts b/apps/server/src/provider/antigravityCliUsage.test.ts
+index f77bde4b7e..6eebd140f8 100644
+--- a/apps/server/src/provider/antigravityCliUsage.test.ts
++++ b/apps/server/src/provider/antigravityCliUsage.test.ts
+@@ -1,12 +1,15 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { describe, expect, it } from "@effect/vitest";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as Effect from "effect/Effect";
+ import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
+ import * as Path from "effect/Path";
+ import * as TestClock from "effect/testing/TestClock";
+ 
+ import {
++  antigravitySignInEmail,
+   antigravityUsageWindows,
+   makeAntigravityUsageProbe,
+   readsAntigravityUsage,
+@@ -134,7 +137,7 @@ describe("readsAntigravityUsage", () => {
+ });
+ 
+ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Antigravity usage probe", () => {
+-  it.layer(NodeServices.layer)((it) => {
++  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
+     it.effect("asks the CLI's own sign-in at most every five minutes", () =>
+       Effect.gen(function* () {
+         const fs = yield* FileSystem.FileSystem;
+@@ -176,6 +179,48 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Antigravity us
+       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+     );
+ 
++    it.effect("names the CLI's account the same way on every machine", () =>
++      Effect.gen(function* () {
++        const fs = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const directory = yield* fs.makeTempDirectoryScoped();
++        const output = path.join(directory, "usage.json");
++        const agy = path.join(directory, "agy");
++        yield* fs.writeFileString(output, usageOutput);
++        yield* fs.writeFileString(agy, `#!/bin/sh\ncat '${output}'\n`);
++        yield* fs.chmod(agy, 0o755);
++        const read = Effect.fn(function* (signInFile: string | undefined) {
++          const home = yield* fs.makeTempDirectoryScoped();
++          if (signInFile !== undefined) {
++            const cli = path.join(home, ".gemini", "antigravity-cli");
++            yield* fs.makeDirectory(cli, { recursive: true });
++            yield* fs.writeFileString(path.join(cli, "antigravity-oauth-token"), signInFile);
++          }
++          return yield* makeAntigravityUsageProbe({
++            authMethod: "oauth-personal",
++            executable: Effect.succeed({ executablePath: agy }),
++            environment: { PATH: "/usr/bin:/bin", HOME: home },
++          });
++        });
++        const signIn = (email: string, token: string) =>
++          JSON.stringify({
++            token: { access_token: token, refresh_token: token },
++            auth_method: "consumer",
++            id_token_email: email,
++          });
++        const here = yield* read(signIn("Someone@Example.com", "a"));
++        const there = yield* read(signIn("someone@example.com ", "b"));
++        const other = yield* read(signIn("other@example.com", "a"));
++        const unnamed = yield* read(undefined);
++        expect(here.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
++        expect(there.credentialFingerprint).toBe(here.credentialFingerprint);
++        expect(other.credentialFingerprint).not.toBe(here.credentialFingerprint);
++        expect(unnamed.unavailable).toBeUndefined();
++        expect(unnamed.credentialFingerprint).toBeUndefined();
++        expect(JSON.stringify(here)).not.toContain("example.com");
++      }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
++    );
++
+     it.effect("leaves accounts without a subscription alone", () =>
+       Effect.gen(function* () {
+         const limits = yield* makeAntigravityUsageProbe({
+@@ -188,3 +233,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Antigravity us
+     );
+   });
+ });
++
++describe("antigravitySignInEmail", () => {
++  it("reads only the email agy recorded at sign-in", () => {
++    expect(antigravitySignInEmail('{"token":{},"id_token_email":" A@B.co "}')).toBe("a@b.co");
++    expect(antigravitySignInEmail('{"token":{}}')).toBeUndefined();
++    expect(antigravitySignInEmail('{"id_token_email":"not-an-email"}')).toBeUndefined();
++    expect(antigravitySignInEmail("instance-token")).toBeUndefined();
++  });
++});
+diff --git a/apps/server/src/provider/antigravityCliUsage.ts b/apps/server/src/provider/antigravityCliUsage.ts
+index 3feb557459..4f96893c3d 100644
+--- a/apps/server/src/provider/antigravityCliUsage.ts
++++ b/apps/server/src/provider/antigravityCliUsage.ts
+@@ -7,9 +7,13 @@ import type {
+ import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as Clock from "effect/Clock";
++import * as Digest from "effect/crypto/Digest";
+ import * as DateTime from "effect/DateTime";
+ import * as Effect from "effect/Effect";
++import * as Hex from "effect/encoding/Hex";
++import * as FileSystem from "effect/FileSystem";
+ import * as Option from "effect/Option";
++import * as Path from "effect/Path";
+ import * as Schema from "effect/Schema";
+ import type * as Scope from "effect/Scope";
+ import * as ChildProcess from "effect/process/ChildProcess";
+@@ -131,6 +135,42 @@ export function antigravityUsageWindows(
+   return [...windows.values()];
+ }
+ 
++const SignInFile = Schema.Struct({ id_token_email: Schema.optional(Schema.String) });
++const decodeSignInFile = Schema.decodeUnknownOption(Schema.fromJsonString(SignInFile));
++
++/** The signed-in Google account in agy's sign-in file, or nothing when the file names none. */
++export function antigravitySignInEmail(signInFile: string): string | undefined {
++  const email = Option.getOrUndefined(decodeSignInFile(signInFile.trim()))
++    ?.id_token_email?.trim()
++    .toLowerCase();
++  return email?.includes("@") ? email : undefined;
++}
++
++/**
++ * Names the account by a hash of its email, so one account reads as one on every machine. Only the
++ * email is read from the CLI's sign-in file; the token in it is left alone. A keyring sign-in has
++ * no file and no name.
++ */
++const accountFingerprint = Effect.fn("antigravityAccountFingerprint")(
++  function* (environment: NodeJS.ProcessEnv) {
++    const home = environment.HOME || environment.USERPROFILE;
++    if (!home) return undefined;
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const digest = yield* Digest.Digest;
++    const email = antigravitySignInEmail(
++      yield* fs.readFileString(
++        path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
++      ),
++    );
++    if (email === undefined) return undefined;
++    return Hex.encode(
++      yield* digest.digest(Digest.sha256, new TextEncoder().encode(`antigravity\0${email}`)),
++    );
++  },
++  Effect.orElseSucceed(() => undefined),
++);
++
+ /** Variables that would point the CLI at an agent session or T3's profile instead of its own sign-in. */
+ const SESSION_VARIABLES = /^(GEMINI_HOME|ANTIGRAVITY_.*|AGY_ACP_.*|BROWSER)$/;
+ 
+@@ -227,7 +267,11 @@ export function makeAntigravityUsageProbe(input: {
+     if (windows.length === 0) {
+       return yield* unavailable("Antigravity did not return usable quota information.");
+     }
+-    return makeUsageLimits({ checkedAt, windows });
++    const credentialFingerprint = yield* accountFingerprint(input.environment);
++    return {
++      ...makeUsageLimits({ checkedAt, windows }),
++      ...(credentialFingerprint ? { credentialFingerprint } : {}),
++    };
+   }).pipe(
+     Effect.scoped,
+     Effect.catch(() =>

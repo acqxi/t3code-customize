@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Wed, 9 Dec 2026 09:19:41 +0800
+Subject: [PATCH] Antigravity: one account across machines
+
+agy keeps the signed-in Google email in its sign-in file. The usage read
+hashes it into the limits' credential fingerprint, so the same account
+on two machines shares one row, as Codex and Claude do by email. Only
+the email is read; the token is left alone.
+---
+ .../provider/antigravityUsageLimits.test.ts   | 40 ++++++++++++++++++-
+ .../src/provider/antigravityUsageLimits.ts    | 32 ++++++++++++++-
+ 2 files changed, 69 insertions(+), 3 deletions(-)
+
+diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
+index 19b5f029ef..eee52c5b5d 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.test.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.test.ts
+@@ -1,7 +1,9 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { describe, expect, it } from "@effect/vitest";
+ import * as Effect from "effect/Effect";
+ import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
+ import * as Path from "effect/Path";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ 
+@@ -10,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
+ import {
+   antigravityCreditsOutputToCredits,
+   antigravityCreditsSpentTurn,
++  antigravitySignInEmail,
+   makeAntigravityUsageProbe,
+ } from "./antigravityUsageLimits.ts";
+ 
+@@ -78,6 +81,7 @@ const makeProbe = Effect.fn("makeProbe")(function* (input: {
+   readonly script: string;
+   readonly version?: string | null;
+   readonly signedIn?: boolean;
++  readonly signInFile?: string;
+ }) {
+   const fs = yield* FileSystem.FileSystem;
+   const path = yield* Path.Path;
+@@ -87,7 +91,7 @@ const makeProbe = Effect.fn("makeProbe")(function* (input: {
+     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
+     yield* fs.writeFileString(
+       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+-      "instance-token",
++      input.signInFile ?? "instance-token",
+     );
+   }
+   const executablePath = path.join(root, "agy");
+@@ -110,7 +114,7 @@ const probeWith = (input: Parameters<typeof makeProbe>[0]) =>
+ 
+ // The fake agy is a POSIX shell script.
+ describe("Antigravity usage limits", () => {
+-  it.layer(NodeServices.layer)((it) => {
++  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
+     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+@@ -150,6 +154,29 @@ describe("Antigravity usage limits", () => {
+       }).pipe(Effect.scoped),
+     );
+ 
++    it.effect("names the signed-in account the same way on every machine", () =>
++      Effect.gen(function* () {
++        if (yield* HostProcess.isWindows) return;
++        const script = `[ "$1 $2" = "usage --json" ] && printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`;
++        const signIn = (email: string, token: string) =>
++          JSON.stringify({
++            token: { access_token: token, refresh_token: token },
++            auth_method: "consumer",
++            id_token_email: email,
++          });
++        const here = yield* probeWith({ script, signInFile: signIn("Someone@Example.com", "a") });
++        const there = yield* probeWith({ script, signInFile: signIn("someone@example.com ", "b") });
++        const other = yield* probeWith({ script, signInFile: signIn("other@example.com", "a") });
++        const unnamed = yield* probeWith({ script });
++        expect(here.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
++        expect(there.credentialFingerprint).toBe(here.credentialFingerprint);
++        expect(other.credentialFingerprint).not.toBe(here.credentialFingerprint);
++        expect(unnamed.unavailable).toBeUndefined();
++        expect(unnamed.credentialFingerprint).toBeUndefined();
++        expect(JSON.stringify(here)).not.toContain("example.com");
++      }).pipe(Effect.scoped),
++    );
++
+     it.effect("reads Google AI credits with a turn-free `/credits` after the limits", () =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+@@ -359,3 +386,12 @@ describe("antigravityCreditsOutputToCredits", () => {
+     expect(antigravityCreditsOutputToCredits("The model answered in prose.")).toBeUndefined();
+   });
+ });
++
++describe("antigravitySignInEmail", () => {
++  it("reads only the email agy recorded at sign-in", () => {
++    expect(antigravitySignInEmail('{"token":{},"id_token_email":" A@B.co "}')).toBe("a@b.co");
++    expect(antigravitySignInEmail('{"token":{}}')).toBeUndefined();
++    expect(antigravitySignInEmail('{"id_token_email":"not-an-email"}')).toBeUndefined();
++    expect(antigravitySignInEmail("instance-token")).toBeUndefined();
++  });
++});
+diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/src/provider/antigravityUsageLimits.ts
+index 55c581a0d5..7c2952e871 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.ts
+@@ -10,8 +10,10 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
+ import { resolveSpawnCommand } from "@t3tools/shared/shell";
+ import { sortUsageWindows } from "@t3tools/shared/usageLimits";
+ import * as Clock from "effect/Clock";
++import * as Digest from "effect/crypto/Digest";
+ import * as DateTime from "effect/DateTime";
+ import * as Effect from "effect/Effect";
++import * as Hex from "effect/encoding/Hex";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Option from "effect/Option";
+ import * as Path from "effect/Path";
+@@ -106,6 +108,17 @@ export function antigravityCreditsSpentTurn(stdout: string): boolean {
+   return run.command?.name !== "credits" && (run.usage?.total_tokens ?? 0) > 0;
+ }
+ 
++const SignInFile = Schema.Struct({ id_token_email: Schema.optional(Schema.String) });
++const decodeSignInFile = Schema.decodeUnknownOption(Schema.fromJsonString(SignInFile));
++
++/** The signed-in Google account in agy's sign-in file, or nothing when the file names none. */
++export function antigravitySignInEmail(signInFile: string): string | undefined {
++  const email = Option.getOrUndefined(decodeSignInFile(signInFile.trim()))
++    ?.id_token_email?.trim()
++    .toLowerCase();
++  return email?.includes("@") ? email : undefined;
++}
++
+ /** After an ordinary failure, `/credits` waits this long before it is asked again. */
+ const CREDITS_RETRY_MS = 60 * 60_000;
+ 
+@@ -188,6 +201,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     "antigravity-oauth-token",
+   );
+ 
++  const digest = yield* Digest.Digest;
++  // Names the account by a hash of its email, so one account reads as one on every machine. Only
++  // the email is read from the sign-in file; the token in it is left alone.
++  const accountFingerprint = fs.readFileString(tokenPath).pipe(
++    Effect.map(antigravitySignInEmail),
++    Effect.flatMap((email) =>
++      email === undefined
++        ? Effect.undefined
++        : digest
++            .digest(Digest.sha256, new TextEncoder().encode(`antigravity\0${email}`))
++            .pipe(Effect.map(Hex.encode)),
++    ),
++    Effect.orElseSucceed(() => undefined),
++  );
++
+   // Set for the life of this probe once `/credits` spends a turn; a failure only backs off.
+   let creditsOff = false;
+   let creditsRetryAtMs = 0;
+@@ -245,7 +273,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     }, Effect.scoped);
+     const { stdout, stderr, exitCode } = yield* run(["usage", "--json"]);
+     if (exitCode === 0) {
+-      const limits = antigravityUsageOutputToLimits(stdout, checkedAt);
++      const usage = antigravityUsageOutputToLimits(stdout, checkedAt);
++      const credentialFingerprint = usage.unavailable ? undefined : yield* accountFingerprint;
++      const limits = credentialFingerprint ? { ...usage, credentialFingerprint } : usage;
+       const nowMs = yield* Clock.currentTimeMillis;
+       if (limits.unavailable || creditsOff || nowMs < creditsRetryAtMs) return limits;
+       const result = yield* run(ANTIGRAVITY_CREDITS_ARGS).pipe(

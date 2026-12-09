@@ -17,6 +17,7 @@
 - **WSL 主機橋接**（使用 WSL 後端的 Windows Desktop）：WSL 中的代理可以透過 T3 原生的 Linked environments，把需要 Windows 的工作（瀏覽器、Computer Use、GUI 程式或 PowerShell）交給同一台電腦上的 Windows 後端。Desktop 經由 `wsl.exe` 的 stdio 轉送，Windows 後端不必開放網路存取。可在 Environments 地圖上的 **Host bridge** 連線，或在 **Settings > Connections > Local host bridge** 開啟。說明見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 - **Antigravity 額度**：**Usage → Limits** 會再次顯示 Antigravity 的額度（Gemini，以及 Claude 和 GPT 共用；5 小時與每週）。T3 Code 0.1.13 不再從 Google 的內部 API 讀取（0.1.12 仍會讀），0.1.14 已自行讀取，所以該組不含這項；這裡改用 Google 支援的 `agy -p "/usage" --output-format json`，不消耗 token。顯示的是 `agy` CLI 登入帳號（`~/.gemini/antigravity-cli`）的額度，可能和 T3 裡登入的帳號不同；在終端機執行一次 `agy` 即可登入。最多每五分鐘讀一次。
 - **Credits**：在 Thread details、**Usage → Limits** 和輸入框的額度提示框裡，額度旁邊多一行：Codex 剩餘 credits（「58,547 credits」）、Claude 本月 extra usage 已用金額與上限（「$12.34 / $50.00 this month」），以及 Antigravity 的 AI credits 餘額。Antigravity 用 `agy -p "/credits" --output-format json` 讀取，Google 說明這是唯讀指令、不消耗額度；若結果顯示花掉了一輪對話，就停止讀取直到 T3 重啟。0.1.12 不支援。
+- **Antigravity 跨機器同一帳號**：兩台機器登入同一個 Google 帳號的 Antigravity，在 **Usage → Limits** 和 Thread details 只顯示一列，跟 Codex、Claude 帳號一樣。帳號以 agy 登入檔裡 email 的雜湊值辨識；只讀 email，不讀 token。
 - **Sub threads 清單**：Thread details 會列出這個對話串的代理開啟、而且你可以直接對話的 sub threads，包含其他已連線機器上的（例如經由主機橋接的 Windows）。只列出曾經或正在要求你核准、回答的，正在等你的排最前面；其他只是自己跑完任務的，收合在 **Never asked you** 底下。以前它們和代理混在 **Lineage** 裡，閒置的常常看不到。在 Thread details 選單隱藏這一區，它們就會回到 Lineage。
 - **核准卡顯示命令**：Antigravity 要求核准時，會顯示它要執行的命令，不再只有「Ran command」。代理沒有送出命令時，核准卡會直接說明。哪些動作需要核准不變。
 - **客製版控制項**：視窗標題與 **Settings > About** 會標示「(Customized)」；**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟；WSL 後端會顯示 runtime 安裝與啟動進行到哪一步。
@@ -288,6 +289,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0020 | 用 Google 支援的 agy CLI `/usage` 讀取 Antigravity 額度，取代 Google 的內部 API（0.1.12 會讀，0.1.13 已不讀）；0.1.14 已恢復顯示，該組不含 | server、shared |
 | 0021 | Codex thread 在新開、resume、fork 時就套用選定的 reasoning effort；Codex 會忽略高於 thread 載入時的 turn effort。0.1.14 已內建修正，該組不含 | server |
 | 0022 | 額度旁顯示 Credits：Codex 剩餘 credits、Claude extra usage 本月已用與上限、Antigravity AI credits 餘額（`agy -p "/credits"`，只接受沒花掉對話輪次的結果）；0.1.12 不含 | web、server、contracts、provider-core、shared |
+| 0023 | Antigravity 跨機器同一帳號：額度帶上 agy 登入檔裡 email 的雜湊值 | server |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 
