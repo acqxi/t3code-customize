@@ -1,0 +1,1588 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Fri, 11 Dec 2026 12:10:01 +0800
+Subject: [PATCH] WSL host bridge both ways: the way back through the Desktop
+
+The bridge gains a direction: WSL to Windows, as before, or both. There
+is no Windows-to-WSL-only bridge, and nothing chooses both but the user.
+
+With both chosen, the Desktop listens on Windows loopback (13783-13785)
+and carries each connection over the same helper's stdio into WSL, where
+the helper connects it to the WSL backend's own loopback port and nowhere
+else. Frames still carry no addresses; each end numbers the streams it
+opens in its own half of the ids. The helper takes the port only with
+`--reverse-port`, which the Desktop passes only when the WSL backend's
+descriptor says its runtime can carry the way back, and only to the WSL
+environment the way back was paired with; another identity pauses it.
+
+A link through the bridge with `sameHostBridge` works the same either
+way: loopback only, and only to the environment named.
+---
+ .../src/hostBridge/DesktopHostBridge.test.ts  | 130 +++++++++++-
+ .../src/hostBridge/DesktopHostBridge.ts       | 188 +++++++++++++++++-
+ .../src/hostBridge/hostBridgePlan.test.ts     | 100 +++++++++-
+ apps/desktop/src/hostBridge/hostBridgePlan.ts | 104 +++++++++-
+ .../src/settings/DesktopAppSettings.test.ts   |  27 +++
+ .../src/settings/DesktopAppSettings.ts        |  41 +++-
+ .../src/environment/ServerEnvironment.ts      |   1 +
+ .../src/hostBridge/hostBridgeHelper.test.ts   |  53 ++++-
+ .../server/src/hostBridge/hostBridgeHelper.ts |  62 ++++--
+ apps/server/src/peer/PeerLinks.ts             |   7 +-
+ .../settings/LocalHostBridge.logic.test.ts    |  11 +
+ apps/web/src/state/hostBridge.test.ts         |  11 +
+ packages/contracts/src/environment.ts         |   2 +
+ packages/contracts/src/ipc.ts                 |  38 ++++
+ packages/contracts/src/peerLink.ts            |   5 +-
+ packages/shared/src/hostBridgeMux.test.ts     |  98 ++++++++-
+ packages/shared/src/hostBridgeMux.ts          |  49 ++++-
+ 17 files changed, 859 insertions(+), 68 deletions(-)
+
+diff --git a/apps/desktop/src/hostBridge/DesktopHostBridge.test.ts b/apps/desktop/src/hostBridge/DesktopHostBridge.test.ts
+index 87c2c10064..956f886256 100644
+--- a/apps/desktop/src/hostBridge/DesktopHostBridge.test.ts
++++ b/apps/desktop/src/hostBridge/DesktopHostBridge.test.ts
+@@ -35,6 +35,11 @@ interface Fixture {
+   primaryReady: boolean;
+   wslReady: boolean;
+   windowsEnvironmentId: string;
++  wslEnvironmentId: string;
++  /** Whether the WSL runtime's helper can carry streams back. */
++  wslReverse: boolean;
++  /** Each listener the supervisor opened for the way back, and whether it was closed. */
++  readonly backListens: Array<{ closed: boolean }>;
+   /** Each spawn's args, and a way to end that helper with an exit code. */
+   readonly spawns: Array<{
+     readonly args: ReadonlyArray<string>;
+@@ -103,17 +108,43 @@ const layerFor = (
+             Effect.sync(() =>
+               HttpClientResponse.fromWeb(
+                 request,
+-                Response.json({
+-                  environmentId: fixture.windowsEnvironmentId,
+-                  label: "Same Name",
+-                  platform: { os: "windows", arch: "x64" },
+-                  serverVersion: "0.0.0-test",
+-                  capabilities: { repositoryIdentity: true },
+-                }),
++                // The WSL backend answers at its own address, Windows on Windows loopback.
++                Response.json(
++                  new URL(request.url).hostname === "192.0.2.10"
++                    ? {
++                        environmentId: fixture.wslEnvironmentId,
++                        label: "Same Name",
++                        platform: { os: "linux", arch: "x64" },
++                        serverVersion: "0.0.0-test",
++                        capabilities: {
++                          repositoryIdentity: true,
++                          hostBridgeReverse: fixture.wslReverse,
++                        },
++                      }
++                    : {
++                        environmentId: fixture.windowsEnvironmentId,
++                        label: "Same Name",
++                        platform: { os: "windows", arch: "x64" },
++                        serverVersion: "0.0.0-test",
++                        capabilities: { repositoryIdentity: true },
++                      },
++                ),
+               ),
+             ),
+           ),
+         ),
++        Layer.succeed(DesktopHostBridge.BackListen, () =>
++          Effect.sync(() => {
++            const listen = { closed: false };
++            fixture.backListens.push(listen);
++            return {
++              url: "http://127.0.0.1:13783",
++              close: () => {
++                listen.closed = true;
++              },
++            };
++          }),
++        ),
+         Layer.succeed(
+           ChildProcessSpawner.ChildProcessSpawner,
+           ChildProcessSpawner.make((command) =>
+@@ -126,7 +157,15 @@ const layerFor = (
+                 pid: ChildProcessSpawner.ProcessId(77),
+                 // Says where it listens, then stays up until its exit is decided.
+                 stdout: Stream.concat(
+-                  Stream.make(encodeHello({ ok: true, version: 1, port: 13773, pid: 77 })),
++                  Stream.make(
++                    encodeHello({
++                      ok: true,
++                      version: 2,
++                      port: 13773,
++                      pid: 77,
++                      reverse: args.includes("--reverse-port"),
++                    }),
++                  ),
+                   Stream.never,
+                 ),
+                 stderr: Stream.make(new TextEncoder().encode("helper log line\n")),
+@@ -156,6 +195,9 @@ const fixture = (): Fixture => ({
+   primaryReady: true,
+   wslReady: true,
+   windowsEnvironmentId: "env-windows",
++  wslEnvironmentId: "env-wsl",
++  wslReverse: true,
++  backListens: [],
+   spawns: [],
+ });
+ 
+@@ -334,4 +376,76 @@ describe("DesktopHostBridge", () => {
+       assert.strictEqual(fx.spawns.length, 0);
+     }).pipe(Effect.scoped, Effect.provide(layerFor(fx, { hostBridgeEnabled: true }, "linux")));
+   });
++
++  it.effect("carries the way back only when both directions are chosen, and stops it after", () => {
++    const fx = fixture();
++    return Effect.gen(function* () {
++      const bridge = yield* DesktopHostBridge.DesktopHostBridge;
++      yield* Effect.forkScoped(bridge.run);
++      yield* settle(Duration.seconds(3));
++      yield* settle(Duration.seconds(3));
++      const both = yield* bridge.state;
++      assert.strictEqual(both.phase, "running");
++      assert.strictEqual(both.direction, "both");
++      assert.deepStrictEqual(fx.spawns.at(-1)!.args.slice(-2), ["--reverse-port", "3774"]);
++      assert.strictEqual(both.reverse.phase, "listening");
++      assert.strictEqual(both.reverse.url, "http://127.0.0.1:13783");
++      assert.strictEqual(both.reverse.wslEnvironmentId, "env-wsl");
++      assert.strictEqual(fx.backListens.length, 1);
++
++      const one = yield* bridge.set({ enabled: true, direction: "wsl-to-windows" });
++      yield* settle(Duration.seconds(3));
++      assert.strictEqual(one.reverse.phase, "off");
++      assert.strictEqual(fx.backListens[0]!.closed, true);
++      // The helper is started again for one direction; the bridge itself stays up.
++      assert.strictEqual(fx.spawns.at(-1)!.args.includes("--reverse-port"), false);
++      assert.strictEqual((yield* bridge.state).phase, "running");
++    }).pipe(
++      Effect.scoped,
++      Effect.provide(layerFor(fx, { hostBridgeEnabled: true, hostBridgeDirection: "both" })),
++    );
++  });
++
++  it.effect("pauses only the way back when WSL answers as another environment", () => {
++    const fx = fixture();
++    return Effect.gen(function* () {
++      const bridge = yield* DesktopHostBridge.DesktopHostBridge;
++      yield* Effect.forkScoped(bridge.run);
++      yield* settle(Duration.seconds(3));
++      yield* settle(Duration.seconds(3));
++      const state = yield* bridge.state;
++      assert.strictEqual(state.phase, "running");
++      assert.strictEqual(state.reverse.phase, "identity-mismatch");
++      assert.strictEqual(fx.backListens.length, 0);
++      assert.strictEqual(fx.spawns.at(-1)!.args.includes("--reverse-port"), false);
++    }).pipe(
++      Effect.scoped,
++      Effect.provide(
++        layerFor(fx, {
++          hostBridgeEnabled: true,
++          hostBridgeDirection: "both",
++          hostBridgeReverseEnvironmentId: "env-wsl-before",
++        }),
++      ),
++    );
++  });
++
++  it.effect("keeps an older WSL runtime one way, and says why", () => {
++    const fx = { ...fixture(), wslReverse: false };
++    return Effect.gen(function* () {
++      const bridge = yield* DesktopHostBridge.DesktopHostBridge;
++      yield* Effect.forkScoped(bridge.run);
++      yield* settle(Duration.seconds(3));
++      yield* settle(Duration.seconds(3));
++      const state = yield* bridge.state;
++      assert.strictEqual(state.phase, "running");
++      assert.strictEqual(state.reverse.phase, "unsupported");
++      assert.strictEqual(fx.backListens.length, 0);
++      // An older helper would refuse the argument and take the way there down with it.
++      assert.strictEqual(fx.spawns.at(-1)!.args.includes("--reverse-port"), false);
++    }).pipe(
++      Effect.scoped,
++      Effect.provide(layerFor(fx, { hostBridgeEnabled: true, hostBridgeDirection: "both" })),
++    );
++  });
+ });
+diff --git a/apps/desktop/src/hostBridge/DesktopHostBridge.ts b/apps/desktop/src/hostBridge/DesktopHostBridge.ts
+index 76ebb15ffc..8d0065d380 100644
+--- a/apps/desktop/src/hostBridge/DesktopHostBridge.ts
++++ b/apps/desktop/src/hostBridge/DesktopHostBridge.ts
+@@ -1,4 +1,4 @@
+-// @effect-diagnostics nodeBuiltinImport:off -- Bridged streams connect to the Windows backend over Windows loopback sockets.
++// @effect-diagnostics nodeBuiltinImport:off -- Bridged streams connect to the Windows backend, and come back to WSL, over Windows loopback sockets.
+ import * as NodeNet from "node:net";
+ 
+ import {
+@@ -35,8 +35,10 @@ import {
+   BACKOFF_STABLE_MS,
+   HELLO_TIMEOUT_MS,
+   helperLaunchFromBackend,
++  HOST_BRIDGE_BACK_PORTS,
+   HOST_BRIDGE_PORTS,
+   planBridge,
++  planReverse,
+   wslNetworkingOf,
+   type BridgeObservation,
+   type HelperLaunch,
+@@ -66,6 +68,17 @@ const DISABLED_STATE: DesktopHostBridgeState = {
+   lastError: null,
+   streams: { open: 0, total: 0, refused: 0 },
+   since: "1970-01-01T00:00:00.000Z",
++  direction: "wsl-to-windows",
++  reverse: {
++    phase: "off",
++    detail: null,
++    urls: hostBridgeUrls(HOST_BRIDGE_BACK_PORTS),
++    url: null,
++    wslEnvironmentId: null,
++    wslLabel: null,
++    wslPort: null,
++    pairedEnvironmentId: null,
++  },
+ };
+ 
+ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("desktop-host-bridge");
+@@ -82,6 +95,48 @@ export class DesktopHostBridge extends Context.Service<
+   }
+ >()("@t3tools/desktop/hostBridge/DesktopHostBridge") {}
+ 
++/** The Desktop's listener on Windows loopback for the way back to WSL. */
++export interface BackListener {
++  readonly url: string;
++  readonly close: () => void;
++}
++
++/** Binds the first free port on Windows loopback; never any other interface. */
++const listenOnWindowsLoopback = (accept: (socket: NodeNet.Socket) => void) =>
++  Effect.promise(async (): Promise<BackListener | { readonly error: string }> => {
++    const server = NodeNet.createServer({ allowHalfOpen: true }, accept);
++    for (const port of HOST_BRIDGE_BACK_PORTS) {
++      const result = await new Promise<"listening" | "in_use" | "failed">((resolve) => {
++        const onError = (error: NodeJS.ErrnoException) => {
++          server.off("listening", onListening);
++          resolve(error.code === "EADDRINUSE" || error.code === "EACCES" ? "in_use" : "failed");
++        };
++        const onListening = () => {
++          server.off("error", onError);
++          resolve("listening");
++        };
++        server.once("error", onError);
++        server.once("listening", onListening);
++        server.listen({ port, host: "127.0.0.1", exclusive: true });
++      });
++      if (result === "listening") {
++        return { url: `http://127.0.0.1:${port}`, close: () => server.close() };
++      }
++      if (result === "failed") break;
++    }
++    server.close();
++    return {
++      error: `Windows loopback ports ${HOST_BRIDGE_BACK_PORTS.join(", ")} are not free for the way back.`,
++    };
++  });
++
++/** How the supervisor listens for the way back; tests listen nowhere. */
++export const BackListen = Context.Reference<
++  (
++    accept: (socket: NodeNet.Socket) => void,
++  ) => Effect.Effect<BackListener | { readonly error: string }>
++>("@t3tools/desktop/hostBridge/BackListen", { defaultValue: () => listenOnWindowsLoopback });
++
+ /** Everything the supervisor tracks between ticks; read and written only on its fibers and socket callbacks. */
+ interface Runtime {
+   windowsPort: number | null;
+@@ -100,6 +155,17 @@ interface Runtime {
+   lastError: string | null;
+   resumed: boolean;
+   streams: MuxStats;
++  /** The WSL backend's identity, read only while both directions are chosen. */
++  wslEnvironmentId: string | null;
++  wslLabel: string | null;
++  wslReverseSupported: boolean | null;
++  wslDescriptorPort: number | null;
++  /** What the running helper said it carries back; null until it says. */
++  helperReverse: boolean | null;
++  /** The Desktop's listener on Windows loopback for the way back, while it should listen. */
++  backListener: BackListener | null;
++  backUrl: string | null;
++  backError: string | null;
+ }
+ 
+ const decodeUtf8 = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+@@ -111,6 +177,7 @@ const make = Effect.gen(function* () {
+   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+   const httpClient = yield* HttpClient.HttpClient;
+   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
++  const backListen = yield* BackListen;
+   // Helpers live in the service's scope: a tick run for an IPC call must not take its helper along.
+   const helperScope = yield* Effect.scope;
+   const wake = yield* Queue.sliding<void>(1);
+@@ -137,6 +204,14 @@ const make = Effect.gen(function* () {
+     lastError: null,
+     resumed: false,
+     streams: { open: 0, total: 0, refused: 0 },
++    wslEnvironmentId: null,
++    wslLabel: null,
++    wslReverseSupported: null,
++    wslDescriptorPort: null,
++    helperReverse: null,
++    backListener: null,
++    backUrl: null,
++    backError: null,
+   };
+ 
+   const initial: DesktopHostBridgeState = {
+@@ -145,16 +220,18 @@ const make = Effect.gen(function* () {
+   };
+   const stateRef = yield* Ref.make(initial);
+ 
+-  /** The Windows backend's own descriptor: the only source of the identity the bridge reaches. */
+-  const readWindowsDescriptor = (port: number) =>
++  /** A backend's own descriptor: the only source of the identity the bridge reaches. */
++  const readDescriptor = (url: string) =>
+     httpClient
+-      .get(`http://127.0.0.1:${port}/.well-known/t3/environment`)
++      .get(url)
+       .pipe(
+         Effect.flatMap(HttpClientResponse.filterStatusOk),
+         Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
+         Effect.timeout(DESCRIPTOR_TIMEOUT),
+         Effect.option,
+       );
++  const readWindowsDescriptor = (port: number) =>
++    readDescriptor(`http://127.0.0.1:${port}/.well-known/t3/environment`);
+ 
+   const observe = Effect.gen(function* () {
+     const settings = yield* appSettings.get;
+@@ -192,18 +269,49 @@ const make = Effect.gen(function* () {
+       onSome: (config) =>
+         Option.isNone(config.preflightFailure) ? helperLaunchFromBackend(config) : undefined,
+     });
++    const wslPort = Option.match(wslConfig, {
++      onNone: () => null,
++      onSome: (config) => Number(config.httpBaseUrl.port) || null,
++    });
++    const bothWays = settings.hostBridgeEnabled && settings.hostBridgeDirection === "both";
++    if (bothWays && wslReady && Option.isSome(wslConfig)) {
++      const descriptor = yield* readDescriptor(
++        new URL("/.well-known/t3/environment", wslConfig.value.httpBaseUrl).href,
++      );
++      if (Option.isSome(descriptor)) {
++        runtime.wslEnvironmentId = descriptor.value.environmentId;
++        runtime.wslLabel = descriptor.value.label;
++        runtime.wslReverseSupported = descriptor.value.capabilities.hostBridgeReverse === true;
++        runtime.wslDescriptorPort = wslPort;
++      } else if (runtime.wslDescriptorPort !== wslPort) {
++        // A port that changed is a different backend until it answers.
++        runtime.wslEnvironmentId = null;
++        runtime.wslReverseSupported = null;
++      }
++    }
+     const observation: BridgeObservation = {
+       enabled: settings.hostBridgeEnabled,
+       platform: environment.platform,
+       wslOnly: settings.wslOnly && settings.wslBackendEnabled,
+       pairedEnvironmentId: settings.hostBridgeEnvironmentId,
++      direction: settings.hostBridgeDirection,
++      reversePairedEnvironmentId: settings.hostBridgeReverseEnvironmentId,
+       windows: {
+         ready: primaryReady,
+         port,
+         environmentId: primaryReady ? runtime.windowsEnvironmentId : null,
+         error: windowsError,
+       },
+-      wsl: wslInstance === undefined ? null : { ready: wslReady, launch },
++      wsl:
++        wslInstance === undefined
++          ? null
++          : {
++              ready: wslReady,
++              launch,
++              port: wslPort,
++              environmentId: bothWays && wslReady ? runtime.wslEnvironmentId : null,
++              reverseSupported: bothWays && wslReady ? runtime.wslReverseSupported : null,
++            },
+     };
+     return {
+       observation,
+@@ -234,6 +342,38 @@ const make = Effect.gen(function* () {
+     return socket;
+   };
+ 
++  /**
++   * A connection on the Desktop's Windows loopback listener goes back to WSL through the helper
++   * running now, and only while that helper said it carries streams back.
++   */
++  const acceptBack = (socket: NodeNet.Socket) => {
++    const mux = runtime.mux;
++    if (mux === null || runtime.helperReverse !== true) {
++      socket.destroy();
++      return;
++    }
++    socket.setNoDelay(true);
++    mux.accept(socket);
++  };
++
++  const stopBack = Effect.sync(() => {
++    runtime.backListener?.close();
++    runtime.backListener = null;
++    runtime.backUrl = null;
++  });
++
++  const startBack = Effect.gen(function* () {
++    const bound = yield* backListen(acceptBack);
++    if ("error" in bound) {
++      runtime.backError = bound.error;
++      return;
++    }
++    runtime.backListener = bound;
++    runtime.backUrl = bound.url;
++    runtime.backError = null;
++    yield* logInfo("listening for the way back to WSL", { url: bound.url });
++  });
++
+   const runHelper = Effect.fn("desktop.hostBridge.runHelper")(function* (launch: HelperLaunch) {
+     const input = yield* Queue.unbounded<Uint8Array>();
+     const seen = { stderrTail: "", failure: null as string | null, listening: false };
+@@ -248,6 +388,7 @@ const make = Effect.gen(function* () {
+             seen.listening = true;
+             runtime.listeningUrl = `http://127.0.0.1:${hello.port}`;
+             runtime.helperPid = hello.pid;
++            runtime.helperReverse = hello.reverse === true;
+           } else {
+             seen.failure = hello.message;
+           }
+@@ -257,6 +398,7 @@ const make = Effect.gen(function* () {
+           seen.failure = `The bridge helper sent something unreadable (${error.message}).`;
+         },
+       },
++      "desktop",
+     );
+     runtime.mux = mux;
+     const command = ChildProcess.make("wsl.exe", launch.args, {
+@@ -311,6 +453,7 @@ const make = Effect.gen(function* () {
+     runtime.helperFiber = null;
+     runtime.helperPid = null;
+     runtime.listeningUrl = null;
++    runtime.helperReverse = null;
+     if (runtime.mux !== null) runtime.streams = runtime.mux.stats;
+   };
+ 
+@@ -399,6 +542,24 @@ const make = Effect.gen(function* () {
+       runtime.attempt = 0;
+       runtime.nextRetryAt = null;
+     }
++    const back = planReverse(
++      observation,
++      phase,
++      { listening: runtime.listeningUrl !== null, reverse: runtime.helperReverse },
++      { url: runtime.backUrl, error: runtime.backError },
++    );
++    if (back.listen && runtime.backListener === null) yield* startBack;
++    if (!back.listen) {
++      yield* stopBack;
++      runtime.backError = null;
++    }
++    const backPhase = back.listen
++      ? runtime.backUrl !== null
++        ? "listening"
++        : runtime.backError !== null
++          ? "failed"
++          : back.phase
++      : back.phase;
+     if (runtime.mux !== null) runtime.streams = runtime.mux.stats;
+     const previous = yield* Ref.get(stateRef);
+     const next: DesktopHostBridgeState = {
+@@ -427,6 +588,17 @@ const make = Effect.gen(function* () {
+         previous.phase === phase && previous.enabled === observation.enabled
+           ? previous.since
+           : DateTime.formatIso(yield* DateTime.now),
++      direction: observation.direction,
++      reverse: {
++        phase: backPhase,
++        detail: backPhase === "failed" ? runtime.backError : back.detail,
++        urls: hostBridgeUrls(HOST_BRIDGE_BACK_PORTS),
++        url: runtime.backUrl,
++        wslEnvironmentId: observation.wsl?.environmentId ?? null,
++        wslLabel: observation.wsl?.environmentId == null ? null : runtime.wslLabel,
++        wslPort: observation.wsl?.port ?? null,
++        pairedEnvironmentId: observation.reversePairedEnvironmentId,
++      },
+     };
+     yield* Ref.set(stateRef, next);
+     return next;
+@@ -439,7 +611,7 @@ const make = Effect.gen(function* () {
+       wakeUnsafe();
+     });
+     // The helper ends with this scope, and by itself when its stdin closes.
+-    yield* Effect.addFinalizer(() => stopHelper);
++    yield* Effect.addFinalizer(() => Effect.andThen(stopBack, stopHelper));
+     return yield* tick.pipe(
+       Effect.catchCause((cause) =>
+         logWarning("WSL host bridge tick failed", { cause: Cause.pretty(cause) }),
+@@ -455,6 +627,10 @@ const make = Effect.gen(function* () {
+       yield* appSettings.setHostBridge({
+         enabled: input.enabled,
+         ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
++        ...(input.direction === undefined ? {} : { direction: input.direction }),
++        ...(input.reverseEnvironmentId === undefined
++          ? {}
++          : { reverseEnvironmentId: input.reverseEnvironmentId }),
+       });
+       // Pairing runs in the app; its failures belong in the same diagnostics as the helper's.
+       if (input.failure !== undefined) runtime.lastError = input.failure;
+diff --git a/apps/desktop/src/hostBridge/hostBridgePlan.test.ts b/apps/desktop/src/hostBridge/hostBridgePlan.test.ts
+index a6b985cf71..396da76371 100644
+--- a/apps/desktop/src/hostBridge/hostBridgePlan.test.ts
++++ b/apps/desktop/src/hostBridge/hostBridgePlan.test.ts
+@@ -6,6 +6,8 @@ import {
+   helperLaunchFromBackend,
+   launchKey,
+   planBridge,
++  planReverse,
++  reversePortOf,
+   wslNetworkingOf,
+   type BridgeObservation,
+   type HelperStatus,
+@@ -35,8 +37,10 @@ const ready: BridgeObservation = {
+   platform: "win32",
+   wslOnly: false,
+   pairedEnvironmentId: null,
++  direction: "wsl-to-windows",
++  reversePairedEnvironmentId: null,
+   windows: { ready: true, port: 3773, environmentId: "env-windows", error: null },
+-  wsl: { ready: true, launch },
++  wsl: { ready: true, launch, port: 3774, environmentId: null, reverseSupported: null },
+ };
+ const idle: HelperStatus = {
+   runningKey: null,
+@@ -134,11 +138,11 @@ describe("planBridge", () => {
+       ),
+     ).toEqual({ action: "stop", phase: "waiting-windows", detail: "no answer" });
+     expect(planBridge({ ...ready, wsl: null }, idle, 0)).toMatchObject({ phase: "waiting-wsl" });
+-    expect(planBridge({ ...ready, wsl: { ready: false, launch } }, idle, 0)).toMatchObject({
++    expect(planBridge({ ...ready, wsl: { ...ready.wsl!, ready: false } }, idle, 0)).toMatchObject({
+       phase: "waiting-wsl",
+     });
+     expect(
+-      planBridge({ ...ready, wsl: { ready: true, launch: undefined } }, idle, 0),
++      planBridge({ ...ready, wsl: { ...ready.wsl!, launch: undefined } }, idle, 0),
+     ).toMatchObject({ phase: "waiting-wsl" });
+   });
+ 
+@@ -170,9 +174,9 @@ describe("planBridge", () => {
+       env: {},
+       extendEnv: false,
+     })!;
+-    expect(planBridge({ ...ready, wsl: { ready: true, launch: moved } }, running, 0)).toMatchObject(
+-      { action: "start", key: launchKey(moved) },
+-    );
++    expect(
++      planBridge({ ...ready, wsl: { ...ready.wsl!, launch: moved } }, running, 0),
++    ).toMatchObject({ action: "start", key: launchKey(moved) });
+   });
+ 
+   it("backs off after a failure instead of restarting in a loop", () => {
+@@ -205,3 +209,87 @@ describe("wslNetworkingOf", () => {
+     expect(wslNetworkingOf(new URL("http://192.0.2.10:3774"))).toBe("nat");
+   });
+ });
++
++describe("both directions", () => {
++  const both: BridgeObservation = {
++    ...ready,
++    direction: "both",
++    wsl: { ready: true, launch, port: 3774, environmentId: "env-wsl", reverseSupported: true },
++  };
++  const listening = { listening: true, reverse: true };
++  const up = { url: "http://127.0.0.1:13783", error: null };
++
++  it("starts the helper for the way back only when both directions are chosen", () => {
++    expect(reversePortOf(ready)).toBeUndefined();
++    expect(reversePortOf({ ...both, direction: "wsl-to-windows" })).toBeUndefined();
++    const plan = planBridge(both, idle, 0);
++    expect(plan.action).toBe("start");
++    if (plan.action !== "start") return;
++    expect(plan.launch.args.slice(-5)).toEqual([
++      "__host-bridge",
++      "--ports",
++      "13773,13774,13775",
++      "--reverse-port",
++      "3774",
++    ]);
++    // Choosing it restarts a helper started for one direction.
++    expect(plan.key).not.toBe(launchKey(launch));
++  });
++
++  it("never carries streams from Windows to a WSL backend it cannot vouch for", () => {
++    const unknown = { ...both, wsl: { ...both.wsl!, environmentId: null } };
++    const other = { ...both, reversePairedEnvironmentId: "env-wsl-before" };
++    const old = { ...both, wsl: { ...both.wsl!, reverseSupported: false } };
++    for (const observation of [unknown, other, old]) {
++      expect(reversePortOf(observation)).toBeUndefined();
++      const plan = planBridge(observation, idle, 0);
++      expect(plan.action === "start" && plan.launch.args.includes("--reverse-port")).toBe(false);
++    }
++    expect(planReverse(unknown, "running", listening, up)).toMatchObject({
++      listen: false,
++      phase: "waiting",
++    });
++    expect(planReverse(other, "running", listening, up)).toMatchObject({
++      listen: false,
++      phase: "identity-mismatch",
++    });
++    expect(planReverse(old, "running", { listening: true, reverse: false }, up)).toMatchObject({
++      listen: false,
++      phase: "unsupported",
++    });
++  });
++
++  it("listens on Windows loopback once the helper carries the way back", () => {
++    expect(planReverse(both, "running", listening, up)).toEqual({
++      listen: true,
++      phase: "listening",
++      detail: null,
++    });
++    expect(planReverse(both, "running", listening, { url: null, error: null })).toMatchObject({
++      listen: true,
++      phase: "waiting",
++    });
++    expect(planReverse(both, "running", listening, { url: null, error: "ports in use" })).toEqual({
++      listen: true,
++      phase: "failed",
++      detail: "ports in use",
++    });
++    expect(planReverse(both, "starting", { listening: false, reverse: null }, up)).toMatchObject({
++      listen: false,
++      phase: "waiting",
++    });
++  });
++
++  it("is off with one direction, with the bridge off, and waits while the bridge waits", () => {
++    expect(planReverse(ready, "running", listening, up)).toEqual({
++      listen: false,
++      phase: "off",
++      detail: null,
++    });
++    expect(planReverse({ ...both, enabled: false }, "disabled", listening, up).phase).toBe("off");
++    expect(planReverse(both, "waiting-windows", listening, up)).toMatchObject({
++      listen: false,
++      phase: "waiting",
++    });
++  });
++});
+diff --git a/apps/desktop/src/hostBridge/hostBridgePlan.ts b/apps/desktop/src/hostBridge/hostBridgePlan.ts
+index 94bed81f52..723273dc85 100644
+--- a/apps/desktop/src/hostBridge/hostBridgePlan.ts
++++ b/apps/desktop/src/hostBridge/hostBridgePlan.ts
+@@ -1,9 +1,18 @@
+-import type { DesktopHostBridgePhase } from "@t3tools/contracts";
+-import { HOST_BRIDGE_DEFAULT_PORTS } from "@t3tools/shared/hostBridgeMux";
++import type {
++  DesktopHostBridgeDirection,
++  DesktopHostBridgePhase,
++  DesktopHostBridgeReversePhase,
++} from "@t3tools/contracts";
++import {
++  HOST_BRIDGE_DEFAULT_PORTS,
++  HOST_BRIDGE_REVERSE_PORTS,
++} from "@t3tools/shared/hostBridgeMux";
+ 
+ /** The hidden `t3` subcommand that listens in WSL; the server's bin dispatches it. */
+ export const HOST_BRIDGE_HELPER_COMMAND = "__host-bridge";
+ export const HOST_BRIDGE_PORTS = HOST_BRIDGE_DEFAULT_PORTS;
++/** Where the Desktop listens on Windows loopback for the way back to WSL. */
++export const HOST_BRIDGE_BACK_PORTS = HOST_BRIDGE_REVERSE_PORTS;
+ 
+ export const BACKOFF_INITIAL_MS = 1_000;
+ export const BACKOFF_MAX_MS = 60_000;
+@@ -50,6 +59,12 @@ export const helperLaunchFromBackend = (
+   };
+ };
+ 
++/** The same helper, also connecting the Desktop's streams to the WSL backend's `port` on WSL loopback. */
++export const withReversePort = (launch: HelperLaunch, port: number): HelperLaunch => ({
++  ...launch,
++  args: [...launch.args, "--reverse-port", String(port)],
++});
++
+ /** Mirrored networking shares loopback with Windows; Desktop then reaches WSL at 127.0.0.1. */
+ export const wslNetworkingOf = (httpBaseUrl: URL): "nat" | "mirrored" =>
+   httpBaseUrl.hostname === "127.0.0.1" ? "mirrored" : "nat";
+@@ -59,6 +74,9 @@ export interface BridgeObservation {
+   readonly platform: NodeJS.Platform;
+   readonly wslOnly: boolean;
+   readonly pairedEnvironmentId: string | null;
++  readonly direction: DesktopHostBridgeDirection;
++  /** The WSL environment the way back was paired with. */
++  readonly reversePairedEnvironmentId: string | null;
+   readonly windows: {
+     readonly ready: boolean;
+     readonly port: number | null;
+@@ -68,9 +86,27 @@ export interface BridgeObservation {
+   readonly wsl: {
+     readonly ready: boolean;
+     readonly launch: HelperLaunch | undefined;
++    /** The WSL backend's port, the same on WSL loopback. */
++    readonly port: number | null;
++    /** Read from the WSL backend's descriptor, only while both directions are chosen. */
++    readonly environmentId: string | null;
++    /** Whether its runtime's helper takes `--reverse-port`; an older one would not start at all. */
++    readonly reverseSupported: boolean | null;
+   } | null;
+ }
+ 
++/**
++ * Streams from Windows are carried only to a known WSL backend whose helper can take them and
++ * that is the one paired, if any.
++ */
++export const reversePortOf = (observation: BridgeObservation): number | undefined => {
++  const { wsl } = observation;
++  if (observation.direction !== "both" || wsl === null || wsl.port === null) return undefined;
++  if (wsl.environmentId === null || wsl.reverseSupported !== true) return undefined;
++  const paired = observation.reversePairedEnvironmentId;
++  return paired === null || paired === wsl.environmentId ? wsl.port : undefined;
++};
++
+ export interface HelperStatus {
+   /** The launch the running helper was started with, if one runs. */
+   readonly runningKey: string | null;
+@@ -142,7 +178,9 @@ export const planBridge = (
+   if (wsl.launch === undefined) {
+     return stop("waiting-wsl", "The WSL backend did not start from a runtime the bridge can use.");
+   }
+-  const key = launchKey(wsl.launch);
++  const reversePort = reversePortOf(observation);
++  const launch = reversePort === undefined ? wsl.launch : withReversePort(wsl.launch, reversePort);
++  const key = launchKey(launch);
+   if (helper.runningKey === key) {
+     return {
+       action: "keep",
+@@ -153,5 +191,63 @@ export const planBridge = (
+   if (helper.runningKey === null && helper.nextRetryAt !== null && now < helper.nextRetryAt) {
+     return { action: "wait", phase: "recovering", detail: helper.lastError };
+   }
+-  return { action: "start", launch: wsl.launch, key };
++  return { action: "start", launch, key };
++};
++
++export interface ReversePlan {
++  /** Whether the Desktop should listen on Windows loopback for the way back. */
++  readonly listen: boolean;
++  readonly phase: DesktopHostBridgeReversePhase;
++  readonly detail: string | null;
++}
++
++/** The way back from Windows to WSL, given the bridge's own phase and its helper. Pure. */
++export const planReverse = (
++  observation: BridgeObservation,
++  bridgePhase: DesktopHostBridgePhase,
++  helper: {
++    readonly listening: boolean;
++    /** What the running helper said it carries; null before it said anything. */
++    readonly reverse: boolean | null;
++  },
++  listener: { readonly url: string | null; readonly error: string | null },
++): ReversePlan => {
++  const off = (phase: DesktopHostBridgeReversePhase, detail: string | null): ReversePlan => ({
++    listen: false,
++    phase,
++    detail,
++  });
++  if (!observation.enabled || observation.direction !== "both") return off("off", null);
++  if (bridgePhase !== "running" && bridgePhase !== "starting" && bridgePhase !== "recovering") {
++    return off("waiting", null);
++  }
++  const { wsl } = observation;
++  if (wsl === null || wsl.port === null || wsl.environmentId === null) {
++    return off("waiting", "Waiting for the WSL backend to say who it is.");
++  }
++  const paired = observation.reversePairedEnvironmentId;
++  if (paired !== null && paired !== wsl.environmentId) {
++    return off(
++      "identity-mismatch",
++      "The WSL backend answers as a different environment than the one paired. The way back is paused until you confirm.",
++    );
++  }
++  if (!helper.listening || helper.reverse === null) {
++    return wsl.reverseSupported === false
++      ? off(
++          "unsupported",
++          "The WSL runtime's bridge helper cannot carry streams from Windows. Rebuild the customized app.",
++        )
++      : off("waiting", null);
++  }
++  if (!helper.reverse) {
++    return off(
++      "unsupported",
++      "The WSL runtime's bridge helper cannot carry streams from Windows. Rebuild the customized app.",
++    );
++  }
++  if (listener.error !== null && listener.url === null) {
++    return { listen: true, phase: "failed", detail: listener.error };
++  }
++  return { listen: true, phase: listener.url === null ? "waiting" : "listening", detail: null };
+ };
+diff --git a/apps/desktop/src/settings/DesktopAppSettings.test.ts b/apps/desktop/src/settings/DesktopAppSettings.test.ts
+index 4d3031517a..176ff62064 100644
+--- a/apps/desktop/src/settings/DesktopAppSettings.test.ts
++++ b/apps/desktop/src/settings/DesktopAppSettings.test.ts
+@@ -247,6 +247,8 @@ describe("DesktopSettings", () => {
+           wslDistro: null,
+           hostBridgeEnabled: false,
+           hostBridgeEnvironmentId: null,
++          hostBridgeDirection: "wsl-to-windows",
++          hostBridgeReverseEnvironmentId: null,
+         } satisfies DesktopAppSettings.DesktopSettings);
+       }),
+       { appVersion: "0.0.17-nightly.20260415.1" },
+@@ -278,6 +280,8 @@ describe("DesktopSettings", () => {
+           wslDistro: null,
+           hostBridgeEnabled: false,
+           hostBridgeEnvironmentId: null,
++          hostBridgeDirection: "wsl-to-windows",
++          hostBridgeReverseEnvironmentId: null,
+         } satisfies DesktopAppSettings.DesktopSettings);
+       }),
+       { appVersion: "0.0.17-nightly.20260415.1" },
+@@ -377,4 +381,27 @@ describe("setHostBridge", () => {
+     });
+     assert.strictEqual(forgotten.hostBridgeEnvironmentId, null);
+   });
++
++  it("keeps one direction unless both are chosen, and the way back's pairing with it", () => {
++    const both = DesktopAppSettings.setHostBridge(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, {
++      enabled: true,
++      direction: "both",
++      reverseEnvironmentId: " env-wsl ",
++    });
++    assert.strictEqual(both.hostBridgeDirection, "both");
++    assert.strictEqual(both.hostBridgeReverseEnvironmentId, "env-wsl");
++    // Turning the bridge off and on again keeps the choice.
++    const again = DesktopAppSettings.setHostBridge(
++      DesktopAppSettings.setHostBridge(both, { enabled: false }),
++      { enabled: true },
++    );
++    assert.strictEqual(again.hostBridgeDirection, "both");
++    const one = DesktopAppSettings.setHostBridge(again, {
++      enabled: true,
++      direction: "wsl-to-windows",
++      reverseEnvironmentId: null,
++    });
++    assert.strictEqual(one.hostBridgeDirection, "wsl-to-windows");
++    assert.strictEqual(one.hostBridgeReverseEnvironmentId, null);
++  });
+ });
+diff --git a/apps/desktop/src/settings/DesktopAppSettings.ts b/apps/desktop/src/settings/DesktopAppSettings.ts
+index 751eb4f5f9..115361a47d 100644
+--- a/apps/desktop/src/settings/DesktopAppSettings.ts
++++ b/apps/desktop/src/settings/DesktopAppSettings.ts
+@@ -1,6 +1,8 @@
+ import {
++  DesktopHostBridgeDirectionSchema,
+   DesktopServerExposureModeSchema,
+   DesktopUpdateChannelSchema,
++  type DesktopHostBridgeDirection,
+   type DesktopServerExposureMode,
+   type DesktopUpdateChannel,
+ } from "@t3tools/contracts";
+@@ -45,6 +47,10 @@ export interface DesktopSettings {
+   readonly hostBridgeEnabled: boolean;
+   /** The Windows environment the bridge was paired with; a different one pauses it. */
+   readonly hostBridgeEnvironmentId: string | null;
++  /** Also from Windows to WSL, only when the user chose it. */
++  readonly hostBridgeDirection: DesktopHostBridgeDirection;
++  /** The WSL environment the way back was paired with; a different one pauses that way. */
++  readonly hostBridgeReverseEnvironmentId: string | null;
+ }
+ 
+ export interface DesktopSettingsChange {
+@@ -87,6 +93,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+   wslOnly: false,
+   hostBridgeEnabled: false,
+   hostBridgeEnvironmentId: null,
++  hostBridgeDirection: "wsl-to-windows",
++  hostBridgeReverseEnvironmentId: null,
+ };
+ 
+ const DesktopWindowBoundsDocument = Schema.Struct({
+@@ -117,6 +125,8 @@ const DesktopSettingsDocument = Schema.Struct({
+   wslOnly: optionalReadableKey(Schema.Boolean),
+   hostBridgeEnabled: optionalReadableKey(Schema.Boolean),
+   hostBridgeEnvironmentId: optionalReadableKey(Schema.NullOr(Schema.String)),
++  hostBridgeDirection: optionalReadableKey(DesktopHostBridgeDirectionSchema),
++  hostBridgeReverseEnvironmentId: optionalReadableKey(Schema.NullOr(Schema.String)),
+ });
+ 
+ type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
+@@ -253,6 +263,10 @@ function normalizeDesktopSettingsDocument(
+     wslOnly: parsed.wslOnly === true,
+     hostBridgeEnabled: parsed.hostBridgeEnabled === true,
+     hostBridgeEnvironmentId: normalizeHostBridgeEnvironmentId(parsed.hostBridgeEnvironmentId),
++    hostBridgeDirection: parsed.hostBridgeDirection === "both" ? "both" : "wsl-to-windows",
++    hostBridgeReverseEnvironmentId: normalizeHostBridgeEnvironmentId(
++      parsed.hostBridgeReverseEnvironmentId,
++    ),
+   };
+ }
+ 
+@@ -305,6 +319,12 @@ function toDesktopSettingsDocument(
+   if (settings.hostBridgeEnvironmentId !== defaults.hostBridgeEnvironmentId) {
+     document.hostBridgeEnvironmentId = settings.hostBridgeEnvironmentId;
+   }
++  if (settings.hostBridgeDirection !== defaults.hostBridgeDirection) {
++    document.hostBridgeDirection = settings.hostBridgeDirection;
++  }
++  if (settings.hostBridgeReverseEnvironmentId !== defaults.hostBridgeReverseEnvironmentId) {
++    document.hostBridgeReverseEnvironmentId = settings.hostBridgeReverseEnvironmentId;
++  }
+ 
+   return document;
+ }
+@@ -390,6 +410,10 @@ export interface DesktopHostBridgeSettingsInput {
+   readonly enabled: boolean;
+   /** Absent keeps the paired environment; null forgets it. */
+   readonly environmentId?: string | null;
++  /** Absent keeps the direction. */
++  readonly direction?: DesktopHostBridgeDirection;
++  /** Absent keeps the WSL environment the way back was paired with; null forgets it. */
++  readonly reverseEnvironmentId?: string | null;
+ }
+ 
+ const normalizeHostBridgeEnvironmentId = (value: string | null | undefined): string | null => {
+@@ -405,10 +429,23 @@ export function setHostBridge(
+     input.environmentId === undefined
+       ? settings.hostBridgeEnvironmentId
+       : normalizeHostBridgeEnvironmentId(input.environmentId);
++  const direction = input.direction ?? settings.hostBridgeDirection;
++  const reverseEnvironmentId =
++    input.reverseEnvironmentId === undefined
++      ? settings.hostBridgeReverseEnvironmentId
++      : normalizeHostBridgeEnvironmentId(input.reverseEnvironmentId);
+   return settings.hostBridgeEnabled === input.enabled &&
+-    settings.hostBridgeEnvironmentId === environmentId
++    settings.hostBridgeEnvironmentId === environmentId &&
++    settings.hostBridgeDirection === direction &&
++    settings.hostBridgeReverseEnvironmentId === reverseEnvironmentId
+     ? settings
+-    : { ...settings, hostBridgeEnabled: input.enabled, hostBridgeEnvironmentId: environmentId };
++    : {
++        ...settings,
++        hostBridgeEnabled: input.enabled,
++        hostBridgeEnvironmentId: environmentId,
++        hostBridgeDirection: direction,
++        hostBridgeReverseEnvironmentId: reverseEnvironmentId,
++      };
+ }
+ 
+ function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSettings {
+diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
+index 5c1cfbd44b..e28e86197b 100644
+--- a/apps/server/src/environment/ServerEnvironment.ts
++++ b/apps/server/src/environment/ServerEnvironment.ts
+@@ -313,6 +313,7 @@ export const make = Effect.gen(function* () {
+       linkPairingForLink: true,
+       threadImport: true,
+       hostBridgeLinks: true,
++      hostBridgeReverse: true,
+       mcpApprovalCodes: true,
+       peerLinkPairingCodes: true,
+       mcpHostedApproval: true,
+diff --git a/apps/server/src/hostBridge/hostBridgeHelper.test.ts b/apps/server/src/hostBridge/hostBridgeHelper.test.ts
+index c81abcf79a..0d2e2a6c46 100644
+--- a/apps/server/src/hostBridge/hostBridgeHelper.test.ts
++++ b/apps/server/src/hostBridge/hostBridgeHelper.test.ts
+@@ -85,6 +85,21 @@ describe("parseHostBridgeHelperArgs", () => {
+     expect(parseHostBridgeHelperArgs(["--target", "192.0.2.1"]).ok).toBe(false);
+     expect(parseHostBridgeHelperArgs(["--ports", "x"]).ok).toBe(false);
+   });
++
++  it("takes the WSL backend's port for the way back, and only a port", () => {
++    expect(parseHostBridgeHelperArgs(["--ports", "13773", "--reverse-port", "3774"])).toEqual({
++      ok: true,
++      ports: [13773],
++      reversePort: 3774,
++    });
++    expect(
++      parseHostBridgeHelperArgs(["--ports", "13773", "--reverse-port", "192.0.2.1:3774"]).ok,
++    ).toBe(false);
++    expect(parseHostBridgeHelperArgs(["--ports", "13773", "--reverse-port", "80"]).ok).toBe(false);
++    expect(parseHostBridgeHelperArgs(["--ports", "13773", "--reverse-host", "3774"]).ok).toBe(
++      false,
++    );
++  });
+ });
+ 
+ describe("listenOnFirstFree", () => {
+@@ -113,9 +128,10 @@ describe("runHostBridgeHelper", () => {
+     expect(helper.frames[0]?.type).toBe(FrameType.hello);
+     expect(decodeHello(helper.frames[0]!.payload)).toEqual({
+       ok: true,
+-      version: 1,
++      version: 2,
+       port,
+       pid: 4242,
++      reverse: false,
+     });
+ 
+     const client = NodeNet.connect({ host: "127.0.0.1", port });
+@@ -149,6 +165,41 @@ describe("runHostBridgeHelper", () => {
+     expect(helper.exits).toEqual([2]);
+   });
+ 
++  it("connects streams from Windows only to the WSL backend's port, when started for it", async () => {
++    const backend = NodeNet.createServer((socket) => socket.end("from the WSL backend"));
++    const backendPort = await new Promise<number>((resolve) =>
++      backend.listen(0, "127.0.0.1", () =>
++        resolve((backend.address() as NodeNet.AddressInfo).port),
++      ),
++    );
++    closers.push(() => backend.close());
++    const port = await freePort();
++    const helper = await startHelper([
++      "--ports",
++      String(port),
++      "--reverse-port",
++      String(backendPort),
++    ]);
++    expect(decodeHello(helper.frames[0]!.payload)).toMatchObject({ ok: true, reverse: true });
++    const stream = 0x8000_0001;
++    helper.input.write(encodeFrame(FrameType.open, stream));
++    await helper.when(() =>
++      helper.frames.some((frame) => frame.type === FrameType.data && frame.stream === stream),
++    );
++    const data = helper.frames.find(
++      (frame) => frame.type === FrameType.data && frame.stream === stream,
++    )!;
++    expect(new TextDecoder().decode(data.payload)).toBe("from the WSL backend");
++  });
++
++  it("refuses streams from Windows when started for one direction only", async () => {
++    const port = await freePort();
++    const helper = await startHelper(["--ports", String(port)]);
++    helper.input.write(encodeFrame(FrameType.open, 0x8000_0001));
++    await helper.when(() => helper.frames.some((frame) => frame.type === FrameType.close));
++    expect(helper.frames.find((frame) => frame.type === FrameType.close)?.stream).toBe(0x8000_0001);
++  });
++
+   it("reports ports in use instead of listening elsewhere", async () => {
+     const port = await freePort();
+     await occupy(port);
+diff --git a/apps/server/src/hostBridge/hostBridgeHelper.ts b/apps/server/src/hostBridge/hostBridgeHelper.ts
+index f558abe181..9a941903df 100644
+--- a/apps/server/src/hostBridge/hostBridgeHelper.ts
++++ b/apps/server/src/hostBridge/hostBridgeHelper.ts
+@@ -11,23 +11,37 @@ import {
+ export const HOST_BRIDGE_HELPER_COMMAND = "__host-bridge";
+ 
+ export type HostBridgeHelperArgs =
+-  | { readonly ok: true; readonly ports: ReadonlyArray<number> }
++  | {
++      readonly ok: true;
++      readonly ports: ReadonlyArray<number>;
++      /** The WSL backend's port on WSL loopback, where streams from Windows go; absent, none are taken. */
++      readonly reversePort?: number;
++    }
+   | { readonly ok: false; readonly message: string };
+ 
+-/** `--ports 13773,13774,13775`: where to listen, first free wins. Nothing else is accepted. */
++const USAGE = "usage: t3 __host-bridge --ports <port>[,<port>…] [--reverse-port <port>]";
++
++const isPort = (port: number) => Number.isInteger(port) && port >= 1024 && port <= 65_535;
++
++/**
++ * `--ports 13773,13774,13775`: where to listen, first free wins. `--reverse-port 3774` also
++ * connects the Desktop's streams to that port on WSL loopback. Nothing else is accepted.
++ */
+ export const parseHostBridgeHelperArgs = (argv: ReadonlyArray<string>): HostBridgeHelperArgs => {
+-  if (argv.length !== 2 || argv[0] !== "--ports") {
+-    return { ok: false, message: "usage: t3 __host-bridge --ports <port>[,<port>…]" };
++  const reverse = argv.length === 4 && argv[2] === "--reverse-port";
++  if ((argv.length !== 2 && !reverse) || argv[0] !== "--ports") {
++    return { ok: false, message: USAGE };
+   }
+   const ports = argv[1]!.split(",").map((value) => Number(value));
+-  if (
+-    ports.length === 0 ||
+-    ports.length > 8 ||
+-    ports.some((port) => !Number.isInteger(port) || port < 1024 || port > 65_535)
+-  ) {
++  if (ports.length === 0 || ports.length > 8 || !ports.every(isPort)) {
+     return { ok: false, message: "ports must be 1–8 integers between 1024 and 65535" };
+   }
+-  return { ok: true, ports };
++  if (!reverse) return { ok: true, ports };
++  const reversePort = Number(argv[3]);
++  if (!isPort(reversePort)) {
++    return { ok: false, message: "the reverse port must be an integer between 1024 and 65535" };
++  }
++  return { ok: true, ports, reversePort };
+ };
+ 
+ /** Binds the first port that is free on IPv4 loopback; never any other interface. */
+@@ -63,9 +77,9 @@ interface HelperIo {
+ }
+ 
+ /**
+- * Listens on WSL loopback and carries each connection over stdio to the
+- * Desktop, which alone decides where it goes. Ends when stdin ends, so it
+- * never outlives the Desktop that started it.
++ * Carries WSL loopback connections over stdio to the Desktop, which alone decides where they
++ * go. With `--reverse-port`, streams the Desktop opens go to that WSL loopback port, nowhere
++ * else. Ends with stdin, so it never outlives the Desktop that started it.
+  */
+ export const runHostBridgeHelper = async (
+   argv: ReadonlyArray<string>,
+@@ -88,8 +102,22 @@ export const runHostBridgeHelper = async (
+     io.exit(2);
+     return;
+   }
++  const { reversePort } = args;
+   const mux = new HostBridgeMux((bytes) => io.output.write(bytes), {
+     onProtocolError: () => io.exit(3),
++    ...(reversePort === undefined
++      ? {}
++      : {
++          onOpen: () => {
++            const socket = NodeNet.connect({
++              host: "127.0.0.1",
++              port: reversePort,
++              allowHalfOpen: true,
++            });
++            socket.setNoDelay(true);
++            return socket;
++          },
++        }),
+   });
+   const server = NodeNet.createServer({ allowHalfOpen: true, pauseOnConnect: false }, (socket) => {
+     socket.setNoDelay(true);
+@@ -111,7 +139,13 @@ export const runHostBridgeHelper = async (
+     io.exit(4);
+     return;
+   }
+-  send({ ok: true, version: HOST_BRIDGE_PROTOCOL_VERSION, port: bound.port, pid: io.pid });
++  send({
++    ok: true,
++    version: HOST_BRIDGE_PROTOCOL_VERSION,
++    port: bound.port,
++    pid: io.pid,
++    reverse: reversePort !== undefined,
++  });
+   const stop = () => {
+     mux.stop();
+     server.close();
+diff --git a/apps/server/src/peer/PeerLinks.ts b/apps/server/src/peer/PeerLinks.ts
+index 87282d3105..f456ae2a22 100644
+--- a/apps/server/src/peer/PeerLinks.ts
++++ b/apps/server/src/peer/PeerLinks.ts
+@@ -513,10 +513,9 @@ const make = Effect.gen(function* () {
+   });
+ 
+   /**
+-   * The Desktop's WSL host bridge: loopback addresses that the Desktop relays
+-   * to its own Windows backend. Only loopback is accepted here, and only an
+-   * address answering as `environmentId` is kept, so the pairing code never
+-   * goes to whatever else might listen on this machine.
++   * The Desktop's WSL host bridge: loopback addresses it relays to its other backend, either
++   * way. Only loopback answering as `environmentId` is kept, so the pairing code never goes
++   * to whatever else might listen on this machine.
+    */
+   const answeringAsThroughBridge = Effect.fn("PeerLinks.answeringAsThroughBridge")(function* (
+     urls: ReadonlyArray<string>,
+diff --git a/apps/web/src/components/settings/LocalHostBridge.logic.test.ts b/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
+index af379b615a..97be5d360d 100644
+--- a/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
++++ b/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
+@@ -45,6 +45,17 @@ const desktop: DesktopHostBridgeState = {
+   lastError: null,
+   streams: { open: 0, total: 3, refused: 0 },
+   since: "2026-01-09T00:00:00.000Z",
++  direction: "wsl-to-windows",
++  reverse: {
++    phase: "off",
++    detail: null,
++    urls: ["http://127.0.0.1:13783", "http://127.0.0.1:13784"],
++    url: null,
++    wslEnvironmentId: null,
++    wslLabel: null,
++    wslPort: 3774,
++    pairedEnvironmentId: null,
++  },
+ };
+ 
+ const link = (overrides: Partial<PeerLinkSummary> = {}): PeerLinkSummary => ({
+diff --git a/apps/web/src/state/hostBridge.test.ts b/apps/web/src/state/hostBridge.test.ts
+index b3e35a1d66..679f3ea007 100644
+--- a/apps/web/src/state/hostBridge.test.ts
++++ b/apps/web/src/state/hostBridge.test.ts
+@@ -39,6 +39,17 @@ const base: DesktopHostBridgeState = {
+   lastError: null,
+   streams: { open: 0, total: 0, refused: 0 },
+   since: "2026-01-01T00:00:00.000Z",
++  direction: "wsl-to-windows",
++  reverse: {
++    phase: "off",
++    detail: null,
++    urls: ["http://127.0.0.1:13783", "http://127.0.0.1:13784"],
++    url: null,
++    wslEnvironmentId: null,
++    wslLabel: null,
++    wslPort: 3774,
++    pairedEnvironmentId: null,
++  },
+ };
+ const listening: DesktopHostBridgeState = {
+   ...base,
+diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
+index f7f8141bb3..014521ffd8 100644
+--- a/packages/contracts/src/environment.ts
++++ b/packages/contracts/src/environment.ts
+@@ -216,6 +216,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+   peerLinkPairingCodes: Schema.optionalKey(Schema.Boolean),
+   /** Links through the Desktop's WSL host bridge (`sameHostBridge`); absent on stock servers. */
+   hostBridgeLinks: Schema.optionalKey(Schema.Boolean),
++  /** Its bridge helper also takes streams from Windows to this backend; absent before that. */
++  hostBridgeReverse: Schema.optionalKey(Schema.Boolean),
+   /** Agent sign-ins on its T3 Connect address are approved on the hosted app, without a code. */
+   mcpHostedApproval: Schema.optionalKey(Schema.Boolean),
+   /** Server answers server.prepareTriage. */
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index 17d37a1e89..23d812b0ce 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -645,9 +645,29 @@ export const DesktopHostBridgePhaseSchema = Schema.Literals([
+ ]);
+ export type DesktopHostBridgePhase = typeof DesktopHostBridgePhaseSchema.Type;
+ 
++/** WSL to Windows only, or also Windows to WSL; there is no Windows-to-WSL-only bridge. */
++export const DesktopHostBridgeDirectionSchema = Schema.Literals(["wsl-to-windows", "both"]);
++export type DesktopHostBridgeDirection = typeof DesktopHostBridgeDirectionSchema.Type;
++
++export const DesktopHostBridgeReversePhaseSchema = Schema.Literals([
++  /** One direction only, or the bridge is off. */
++  "off",
++  /** The helper, the WSL backend or its identity is not known yet. */
++  "waiting",
++  "listening",
++  /** The WSL backend answers as another environment than the one paired; nothing listens. */
++  "identity-mismatch",
++  /** The WSL runtime's helper cannot take streams from Windows. */
++  "unsupported",
++  /** No Windows loopback port could be listened on. */
++  "failed",
++]);
++export type DesktopHostBridgeReversePhase = typeof DesktopHostBridgeReversePhaseSchema.Type;
++
+ export const DesktopHostBridgeStateSchema = Schema.Struct({
+   enabled: Schema.Boolean,
+   phase: DesktopHostBridgePhaseSchema,
++  direction: DesktopHostBridgeDirectionSchema,
+   /** Why the bridge is unsupported, recovering or waiting, in words for the user. */
+   detail: Schema.NullOr(Schema.String),
+   /** Link addresses in order; the helper listens on the first free one. */
+@@ -671,6 +691,20 @@ export const DesktopHostBridgeStateSchema = Schema.Struct({
+   lastError: Schema.NullOr(Schema.String),
+   streams: Schema.Struct({ open: Schema.Number, total: Schema.Number, refused: Schema.Number }),
+   since: Schema.String,
++  /** The way back, from Windows to WSL, when the user chose both directions. */
++  reverse: Schema.Struct({
++    phase: DesktopHostBridgeReversePhaseSchema,
++    detail: Schema.NullOr(Schema.String),
++    /** Link addresses on Windows loopback, in order; the Desktop listens on the first free one. */
++    urls: Schema.Array(Schema.String),
++    url: Schema.NullOr(Schema.String),
++    /** The WSL backend the way back carries to, as its own descriptor names it. */
++    wslEnvironmentId: Schema.NullOr(Schema.String),
++    wslLabel: Schema.NullOr(Schema.String),
++    wslPort: Schema.NullOr(Schema.Number),
++    /** The WSL environment the way back was paired with. */
++    pairedEnvironmentId: Schema.NullOr(Schema.String),
++  }),
+ });
+ export type DesktopHostBridgeState = typeof DesktopHostBridgeStateSchema.Type;
+ 
+@@ -680,6 +714,10 @@ export const DesktopHostBridgeSetInputSchema = Schema.Struct({
+   environmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+   /** Why pairing failed in the app, kept as the bridge's last error; null clears it. */
+   failure: Schema.optionalKey(Schema.NullOr(Schema.String)),
++  /** Absent keeps the direction. */
++  direction: Schema.optionalKey(DesktopHostBridgeDirectionSchema),
++  /** The WSL environment the way back was paired with; absent keeps it, null forgets it. */
++  reverseEnvironmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+ });
+ export type DesktopHostBridgeSetInput = typeof DesktopHostBridgeSetInputSchema.Type;
+ 
+diff --git a/packages/contracts/src/peerLink.ts b/packages/contracts/src/peerLink.ts
+index a9af6d4aa3..3f80b2fbed 100644
+--- a/packages/contracts/src/peerLink.ts
++++ b/packages/contracts/src/peerLink.ts
+@@ -59,8 +59,9 @@ export const PeerLinkCreateInput = Schema.Struct({
+   expectedLabel: Schema.optionalKey(TrimmedNonEmptyString),
+   /**
+    * Every address is this machine's loopback end of the Desktop's WSL host
+-   * bridge to `expectedEnvironmentId` on the same computer. Loopback is then
+-   * accepted, and only an address answering as that environment gets the code.
++   * bridge to `expectedEnvironmentId` on the same computer, in either direction.
++   * Loopback is then accepted, and only an address answering as that
++   * environment gets the code.
+    */
+   sameHostBridge: Schema.optionalKey(Schema.Boolean),
+ });
+diff --git a/packages/shared/src/hostBridgeMux.test.ts b/packages/shared/src/hostBridgeMux.test.ts
+index c39d083369..e6e715f515 100644
+--- a/packages/shared/src/hostBridgeMux.test.ts
++++ b/packages/shared/src/hostBridgeMux.test.ts
+@@ -72,27 +72,44 @@ const listen = (server: NodeNet.Server) =>
+     server.listen(0, "127.0.0.1", () => resolve((server.address() as NodeNet.AddressInfo).port)),
+   );
+ 
+-const bridge = async (target: NodeNet.Server) => {
++const bridge = async (target: NodeNet.Server, wslTarget?: NodeNet.Server) => {
+   const targetPort = await listen(target);
++  const wslPort = wslTarget === undefined ? undefined : await listen(wslTarget);
+   let helper!: HostBridgeMux;
+   let hello: HostBridgeHello | undefined;
+   // Delivery is asynchronous, like a pipe, so one side never re-enters the other.
+-  const desktop = new HostBridgeMux((bytes) => setImmediate(() => helper.receive(bytes)), {
+-    onOpen: () => NodeNet.connect({ host: "127.0.0.1", port: targetPort, allowHalfOpen: true }),
+-    onHello: (value) => {
+-      hello = value;
++  const desktop = new HostBridgeMux(
++    (bytes) => setImmediate(() => helper.receive(bytes)),
++    {
++      onOpen: () => NodeNet.connect({ host: "127.0.0.1", port: targetPort, allowHalfOpen: true }),
++      onHello: (value) => {
++        hello = value;
++      },
+     },
+-  });
+-  helper = new HostBridgeMux((bytes) => setImmediate(() => desktop.receive(bytes)));
++    "desktop",
++  );
++  helper = new HostBridgeMux(
++    (bytes) => setImmediate(() => desktop.receive(bytes)),
++    wslPort === undefined
++      ? {}
++      : {
++          onOpen: () => NodeNet.connect({ host: "127.0.0.1", port: wslPort, allowHalfOpen: true }),
++        },
++  );
+   const front = NodeNet.createServer({ allowHalfOpen: true }, (socket) => helper.accept(socket));
+   const port = await listen(front);
++  // The Desktop's listener on Windows loopback, for the way back to WSL.
++  const back = NodeNet.createServer({ allowHalfOpen: true }, (socket) => desktop.accept(socket));
++  const backPort = await listen(back);
+   cleanups.push(() => {
+     helper.stop();
+     desktop.stop();
+     front.close();
++    back.close();
+     target.close();
++    wslTarget?.close();
+   });
+-  return { port, helper, desktop, hello: () => hello };
++  return { port, backPort, helper, desktop, hello: () => hello };
+ };
+ 
+ const exchange = (port: number, request: Uint8Array) =>
+@@ -177,9 +194,11 @@ describe("HostBridgeMux", () => {
+ 
+   it("refuses streams past the cap and when the Desktop declines", () => {
+     const written: Array<Uint8Array> = [];
+-    const desktop = new HostBridgeMux((bytes) => written.push(bytes), {
+-      onOpen: () => undefined,
+-    });
++    const desktop = new HostBridgeMux(
++      (bytes) => written.push(bytes),
++      { onOpen: () => undefined },
++      "desktop",
++    );
+     desktop.receive(encodeFrame(FrameType.open, 5));
+     const [close] = new FrameDecoder().push(written[0]!);
+     expect(close).toMatchObject({ type: FrameType.close, stream: 5 });
+@@ -199,6 +218,63 @@ describe("HostBridgeMux", () => {
+     expect(helper.stats).toMatchObject({ open: MAX_STREAMS, refused: 1 });
+   });
+ 
++  it("carries streams the Desktop opens to the WSL backend, alongside the usual ones", async () => {
++    const { port, backPort, helper, desktop } = await bridge(echoServer(), echoServer());
++    const forward = new Uint8Array(NodeCrypto.randomBytes(2 * STREAM_WINDOW_BYTES + 5));
++    const back = new Uint8Array(NodeCrypto.randomBytes(2 * STREAM_WINDOW_BYTES + 9));
++    const [there, here] = await Promise.all([exchange(port, forward), exchange(backPort, back)]);
++    expect(Buffer.compare(Buffer.from(there), Buffer.from(forward))).toBe(0);
++    expect(Buffer.compare(Buffer.from(here), Buffer.from(back))).toBe(0);
++    expect(helper.stats.total).toBe(2);
++    expect(desktop.stats.total).toBe(2);
++  });
++
++  it("refuses the way back when the helper was not started for it", async () => {
++    const { backPort } = await bridge(echoServer());
++    const result = await new Promise<string>((resolve) => {
++      const socket = NodeNet.connect({ host: "127.0.0.1", port: backPort });
++      socket.on("close", () => resolve("closed"));
++      socket.on("error", () => undefined);
++      socket.resume();
++    });
++    expect(result).toBe("closed");
++  });
++
++  it("never lets the other end open a stream in this end's half of the ids", () => {
++    const opened: Array<number> = [];
++    const written: Array<Uint8Array> = [];
++    const fake = () => ({
++      write: () => true,
++      end: () => undefined,
++      destroy: () => undefined,
++      pause: () => undefined,
++      resume: () => undefined,
++      on: () => undefined,
++    });
++    const desktop = new HostBridgeMux(
++      (bytes) => written.push(bytes),
++      {
++        onOpen: (stream) => {
++          opened.push(stream);
++          return fake();
++        },
++      },
++      "desktop",
++    );
++    desktop.receive(encodeFrame(FrameType.open, 0x8000_0001));
++    desktop.receive(encodeFrame(FrameType.open, 3));
++    expect(opened).toEqual([3]);
++    expect(desktop.stats.refused).toBe(1);
++    // Its own streams are numbered in its half, so they never meet the helper's.
++    const ownWrites: Array<Uint8Array> = [];
++    const own = new HostBridgeMux((bytes) => ownWrites.push(bytes), {}, "desktop");
++    own.accept(fake());
++    expect(new FrameDecoder().push(ownWrites[0]!)[0]).toMatchObject({
++      type: FrameType.open,
++      stream: 0x8000_0001,
++    });
++  });
++
+   it("reports the helper's hello and stops on garbage", () => {
+     const hellos: Array<HostBridgeHello> = [];
+     const errors: Array<Error> = [];
+diff --git a/packages/shared/src/hostBridgeMux.ts b/packages/shared/src/hostBridgeMux.ts
+index 91feddf9c5..0ff1a628f4 100644
+--- a/packages/shared/src/hostBridgeMux.ts
++++ b/packages/shared/src/hostBridgeMux.ts
+@@ -1,15 +1,17 @@
+ /**
+- * WSL host bridge framing: WSL loopback connections ride the helper's stdio to the Desktop.
+- * Frames carry streams, never addresses, so the helper cannot choose where one goes.
++ * WSL host bridge framing: loopback connections ride the helper's stdio between WSL and the
++ * Desktop. Frames carry streams, never addresses: each end connects an opened stream only to
++ * the one backend it was started for, so neither can choose where a stream goes.
+  * Frame: type (u8), stream id (u32), payload length (u32), payload.
+  */
+ 
+-export const HOST_BRIDGE_PROTOCOL_VERSION = 1;
++/** 2 adds streams the Desktop opens toward the WSL backend, when the user chose both directions. */
++export const HOST_BRIDGE_PROTOCOL_VERSION = 2;
+ 
+ export const FrameType = {
+   /** Helper → Desktop, once: JSON `HostBridgeHello`. */
+   hello: 0,
+-  /** Helper → Desktop: a connection was accepted on loopback. */
++  /** A connection was accepted on loopback at the sender's end. */
+   open: 1,
+   data: 2,
+   /** The sender will write no more on this stream (TCP half-close). */
+@@ -37,6 +39,8 @@ export type HostBridgeHello =
+       readonly version: number;
+       readonly port: number;
+       readonly pid: number;
++      /** The helper connects streams the Desktop opens to the WSL backend; absent before version 2. */
++      readonly reverse?: boolean;
+     }
+   | {
+       readonly ok: false;
+@@ -147,8 +151,20 @@ export interface MuxStats {
+   readonly refused: number;
+ }
+ 
++/**
++ * Which end a mux is. Each end numbers the streams it opens in its own half of the id space,
++ * so streams opened at both ends at once never share an id.
++ */
++export type HostBridgeSide = "helper" | "desktop";
++
++const DESKTOP_STREAM_BIT = 0x8000_0000;
++const STREAM_INDEX_MAX = 0x7fff_ffff;
++
++const sideOf = (stream: number): HostBridgeSide =>
++  stream >= DESKTOP_STREAM_BIT ? "desktop" : "helper";
++
+ export interface HostBridgeMuxHandlers {
+-  /** Desktop side: the helper accepted a connection; return its socket, or undefined to refuse. */
++  /** The other end accepted a connection; return the socket it goes to, or undefined to refuse. */
+   readonly onOpen?: (stream: number) => StreamSocket | undefined;
+   readonly onHello?: (hello: HostBridgeHello) => void;
+   readonly onProtocolError?: (error: Error) => void;
+@@ -167,25 +183,32 @@ export class HostBridgeMux {
+   private stopped = false;
+   private readonly write: (bytes: Uint8Array) => void;
+   private readonly handlers: HostBridgeMuxHandlers;
++  private readonly side: HostBridgeSide;
+ 
+-  constructor(write: (bytes: Uint8Array) => void, handlers: HostBridgeMuxHandlers = {}) {
++  constructor(
++    write: (bytes: Uint8Array) => void,
++    handlers: HostBridgeMuxHandlers = {},
++    side: HostBridgeSide = "helper",
++  ) {
+     this.write = write;
+     this.handlers = handlers;
++    this.side = side;
+   }
+ 
+   get stats(): MuxStats {
+     return { open: this.streams.size, total: this.total, refused: this.refused };
+   }
+ 
+-  /** Helper side: carry a newly accepted connection to the other end. */
++  /** Carries a connection accepted at this end to the other end. */
+   accept(socket: StreamSocket): number | undefined {
+     if (this.stopped || this.streams.size >= MAX_STREAMS) {
+       this.refused += 1;
+       socket.destroy();
+       return undefined;
+     }
+-    const stream = this.nextStream;
+-    this.nextStream = this.nextStream >= 0xffff_ffff ? 1 : this.nextStream + 1;
++    const index = this.nextStream;
++    this.nextStream = index >= STREAM_INDEX_MAX ? 1 : index + 1;
++    const stream = this.side === "desktop" ? (DESKTOP_STREAM_BIT | index) >>> 0 : index;
+     this.write(encodeFrame(FrameType.open, stream));
+     this.attach(stream, socket);
+     return stream;
+@@ -227,8 +250,11 @@ export class HostBridgeMux {
+       }
+       case FrameType.open: {
+         if (this.streams.has(frame.stream)) return;
++        // Ids in this end's own half are ones only this end hands out.
+         const socket =
+-          this.streams.size < MAX_STREAMS ? this.handlers.onOpen?.(frame.stream) : undefined;
++          sideOf(frame.stream) !== this.side && this.streams.size < MAX_STREAMS
++            ? this.handlers.onOpen?.(frame.stream)
++            : undefined;
+         if (socket === undefined) {
+           this.refused += 1;
+           this.write(encodeFrame(FrameType.close, frame.stream));
+@@ -309,6 +335,9 @@ export class HostBridgeMux {
+ /** The loopback ports a bridge may listen on, in order: a squatted first port moves it, never the link. */
+ export const HOST_BRIDGE_DEFAULT_PORTS: ReadonlyArray<number> = [13773, 13774, 13775];
+ 
++/** The Windows loopback ports the Desktop listens on for the way back to WSL, in the same order. */
++export const HOST_BRIDGE_REVERSE_PORTS: ReadonlyArray<number> = [13783, 13784, 13785];
++
+ export const hostBridgeUrls = (ports: ReadonlyArray<number> = HOST_BRIDGE_DEFAULT_PORTS) =>
+   ports.map((port) => `http://127.0.0.1:${port}`);
+ 

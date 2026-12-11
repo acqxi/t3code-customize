@@ -7,7 +7,7 @@ PowerShell) to the Windows backend on the same machine, through T3's own
 Linked environments. Projects stay on WSL's ext4 disk; only delegated tasks run
 on Windows, under the Windows worker's own permissions, sign-ins and approvals.
 
-It is patches 0014 (helper, link path, Desktop supervisor) and 0015 (the controls on the Environments map and in Connections), built and installed like the others.
+It is patches 0014 (helper, link path, Desktop supervisor) and 0015 (the controls on the Environments map and in Connections), built and installed like the others. Patches 0025 and 0026 add an optional way back, from Windows to WSL, only when the user chooses both directions; see [Both directions](#both-directions).
 
 ## Why a bridge is needed
 
@@ -151,6 +151,47 @@ the patches are the extension mechanism.
   connecting to `127.0.0.1:B` reaches only the same Windows backend it could
   reach directly.
 
+## Both directions
+
+The bridge has a direction: **WSL to Windows** (the default, and all of the
+above) or **both directions**. There is no Windows-to-WSL-only bridge, and the
+way back never comes with the bridge by itself: the user chooses it, confirms
+it, and picks its own access level ("Access for Windows agents in WSL").
+
+- **Transport.** With both chosen, the Desktop also listens on Windows
+  loopback (`127.0.0.1:13783`, else `:13784`, `:13785`) and carries each
+  connection over the same helper's stdio into WSL. The helper connects it to
+  the WSL backend's own port on WSL loopback (the backend binds `0.0.0.0`
+  inside WSL) and nowhere else. Frames still carry no addresses: the helper is
+  started with `--reverse-port <port>` and that port is all it will connect.
+  Each end numbers the streams it opens in its own half of the ids, and refuses
+  an open in its own half, so both ways share one helper without mixing.
+- **Who it reaches.** The Desktop reads the WSL backend's descriptor and passes
+  `--reverse-port` only when that runtime says it can carry the way back
+  (`hostBridgeReverse`) and, once paired, only while it answers as the paired
+  WSL environment. Otherwise the way back is paused (**Identity mismatch**) or
+  **Not available**, and the way there keeps running: an older helper would
+  refuse the extra argument and take the way there down with it.
+- **Pairing.** Choosing both turns the way back on, waits for the Desktop to
+  listen, mints a pairing code on WSL, and links from the Windows backend with
+  `sameHostBridge` and the WSL ID expected, so the code only goes to an address
+  that answers as that WSL environment. Each step shows, with progress and
+  elapsed time; a failure says why and lands in **Last error** as `way back,
+  <step>: <reason>`. Windows keeps that link, so Windows agents see WSL in
+  `t3_environment_links` and can delegate there.
+- **Turning it off.** Choosing **WSL to Windows** revokes the way back on
+  Windows and stops listening; the way there is kept. **Revoke** ends both
+  ways. Nothing pairs the way back again on its own.
+- **Why it is opt-in.** The way back gives agents on Windows, and anyone who can
+  drive the Windows backend, reach into WSL, where the repositories live. That
+  should be a choice made for this computer, not something the bridge brings
+  along. Loopback alone proves nothing about who answers, which is why the
+  ordinary link path still refuses it; the bridge accepts it only because the
+  Desktop runs both ends and the link names the environment it expects.
+- **Map.** Both ways are one line with an arrowhead at each end, each half in
+  its own way's state; the label reads **Host bridge, both ways · there / back**.
+  Windows' link back is part of that line, never a line of its own.
+
 ## Link lifecycle and authorization
 
 | Situation | What happens |
@@ -224,6 +265,10 @@ Once linked, a WSL agent sees the Windows environment in
 Windows worker away from the WSL repository. Transparent forwarding of Windows
 tools into a WSL model session is a separate, later feature.
 
+With both directions chosen, a Windows agent sees the WSL environment the same
+way and can delegate there. Either way, the work runs as an agent on the other
+side: that side needs a provider installed and signed in.
+
 ## Compatibility
 
 - Needs both the Windows server and the WSL runtime from this build: the link
@@ -289,6 +334,13 @@ approval).
 | Enable turns the bridge on before pairing, waits for the helper, links with the exact input; each failure (helper never listening, Linked environments off, impostor, refused) has a reason and reaches Last error, also once off | F `hostBridge.test.ts`, `LocalHostBridge.logic.test.ts`, `DesktopHostBridge.test.ts` | Passed |
 | Map: the bridge is its own link kind, a link to another Windows ID shows as an identity mismatch, a pending edge appears while enabling, no "link back" offer and not counted as a two-way link | F `environmentsMap.logic.test.ts` | Passed |
 | Shipped helper answers as the Windows environment through a Windows relay, on the real machine, without restarting the Desktop | R | Passed |
+| A link kept while the bridge is off is recognized, even after a stock run dropped the paired ID; Enable needs no pairing | F `LocalHostBridge.logic.test.ts` | Passed |
+| Both directions: streams opened at either end carry intact bytes at once; an open in the other end's half is refused; the way back is refused when the helper was not started for it | F `hostBridgeMux.test.ts`, `hostBridgeHelper.test.ts` | Passed |
+| The helper connects streams from Windows only to the WSL backend's port, and only with `--reverse-port` | F `hostBridgeHelper.test.ts` | Passed |
+| The Desktop starts the way back only when both are chosen, only to the paired WSL environment and a runtime that supports it, and stops it on one direction while the way there stays up | F `hostBridgePlan.test.ts`, `DesktopHostBridge.test.ts`, `DesktopAppSettings.test.ts` | Passed |
+| Pairing the way back mints on WSL and links from Windows with the exact input; one direction revokes it on Windows and keeps the way there; states, failures and blockers | F `hostBridge.test.ts`, `LocalHostBridge.logic.test.ts` | Passed |
+| Map: both ways are one line with two arrowheads, Windows' link back never a line of its own, laid out again when the direction changes | F `environmentsMap.logic.test.ts` | Passed |
+| Choose both directions in the real Desktop; a Windows agent delegates to WSL; choose one direction again | U | Pending |
 | First enable and user approval in the real Desktop | U | Pending |
 | CLI (`t3 environment list --json` in WSL), map and agent (`t3_environment_links`) agree | U | Pending |
 | WSL agent delegates to a Windows worker, which reports Windows OS, its environment ID and tools | U | Pending |

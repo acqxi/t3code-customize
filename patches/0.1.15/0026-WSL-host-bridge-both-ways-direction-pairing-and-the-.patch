@@ -1,0 +1,2803 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <kacqxi@gmail.com>
+Date: Fri, 11 Dec 2026 12:10:52 +0800
+Subject: [PATCH] WSL host bridge both ways: direction, pairing and the map
+
+Settings > Connections and the Environments map gain the bridge's
+direction: WSL to Windows, or both directions. Choosing both pairs the
+way back after a confirmation: the app mints a code on WSL and links
+from the Windows backend through the Desktop, with each step, a progress
+bar and elapsed time shown, and a failure's reason and next step in Last
+error. Windows keeps that link, with its own access level and state.
+Choosing one direction revokes it there; Revoke ends both ways. Nothing
+pairs the way back on its own.
+
+The map draws both ways as the bridge's one line with an arrowhead at
+each end, each half in its own way's state; Windows' link back is part of
+that line, never one of its own.
+---
+ .../components/settings/EnvironmentsMap.tsx   |  76 +++-
+ .../settings/HostBridgeControls.tsx           | 392 +++++++++++++++++-
+ .../settings/LocalHostBridge.logic.test.ts    | 105 +++++
+ .../settings/LocalHostBridge.logic.ts         | 172 +++++++-
+ .../settings/environmentsMap.logic.test.ts    |  46 +-
+ .../settings/environmentsMap.logic.ts         |  49 ++-
+ apps/web/src/i18n/translations/de.json        |  80 +++-
+ apps/web/src/i18n/translations/en.json        |  81 +++-
+ apps/web/src/i18n/translations/es.json        |  85 +++-
+ apps/web/src/i18n/translations/fr.json        |  85 +++-
+ apps/web/src/i18n/translations/ja.json        |  79 +++-
+ apps/web/src/i18n/translations/ko.json        |  79 +++-
+ apps/web/src/i18n/translations/pl.json        |  81 +++-
+ apps/web/src/i18n/translations/pt-BR.json     |  81 +++-
+ apps/web/src/i18n/translations/ru.json        |  81 +++-
+ apps/web/src/i18n/translations/sv.json        |  81 +++-
+ apps/web/src/i18n/translations/zh.json        |  80 +++-
+ apps/web/src/state/hostBridge.test.ts         |  99 ++++-
+ apps/web/src/state/hostBridge.ts              | 295 +++++++++----
+ 19 files changed, 1975 insertions(+), 152 deletions(-)
+
+diff --git a/apps/web/src/components/settings/EnvironmentsMap.tsx b/apps/web/src/components/settings/EnvironmentsMap.tsx
+index 063f799ffe..00e7e5ac65 100644
+--- a/apps/web/src/components/settings/EnvironmentsMap.tsx
++++ b/apps/web/src/components/settings/EnvironmentsMap.tsx
+@@ -105,6 +105,7 @@ import {
+   type FleetGraph,
+   type FleetHeldView,
+   type FleetHostBridgeInput,
++  type FleetHostBridgeBackMark,
+   type FleetHostBridgeMark,
+   type FleetLayout,
+   type FleetLinkAction,
+@@ -136,12 +137,14 @@ import {
+   healthTone,
+ } from "./EnvironmentsMapDetails";
+ import {
++  hostBridgeBackLabel,
++  hostBridgeBackTone,
+   hostBridgeStatusLabel,
+   hostBridgeTone,
+   useHostBridgeModel,
+   type HostBridgeModel,
+ } from "./HostBridgeControls";
+-import { bridgePorts } from "./LocalHostBridge.logic";
++import { backBridgePorts, bridgePorts } from "./LocalHostBridge.logic";
+ import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
+ import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
+ import { savedBackendStatus } from "./SavedEnvironmentRows";
+@@ -193,9 +196,21 @@ function hostBridgeEdgeStatus(mark: FleetHostBridgeMark, gt: GT): string {
+   }
+ }
+ 
++/** What the way back's arrow says: a pairing in progress or failed, else its state. */
++function hostBridgeBackEdgeStatus(mark: FleetHostBridgeBackMark, gt: GT): string {
++  switch (mark.pairing) {
++    case "running":
++      return gt`Pairing…`;
++    case "failed":
++      return gt`Pairing failed`;
++    default:
++      return hostBridgeBackLabel(mark.status, gt);
++  }
++}
++
+ /** The host bridge is its own kind of line: violet, a fixed width, dashed until it is linked. */
+ const HOST_BRIDGE_STROKE_WIDTH = 3;
+-function hostBridgeLine(mark: FleetHostBridgeMark): {
++function hostBridgeLine(mark: Pick<FleetHostBridgeMark, "tone">): {
+   readonly tone: string;
+   readonly dash: string | undefined;
+ } {
+@@ -406,9 +421,10 @@ function hostBridgeGraphInput(
+   model: HostBridgeModel,
+   nowMinute: string,
+ ): FleetHostBridgeInput | undefined {
+-  const { desktop, wsl, windows, view, pairing } = model;
++  const { desktop, wsl, windows, view, pairing, back, backView } = model;
+   if (desktop === null || wsl === null) return undefined;
+   const ports = bridgePorts(desktop);
++  const backPorts = backBridgePorts(desktop);
+   const targetEnvironmentId =
+     (desktop.windowsEnvironmentId as EnvironmentId | null) ?? windows?.environmentId ?? null;
+   const now = DateTime.makeUnsafe(nowMinute);
+@@ -435,6 +451,18 @@ function hostBridgeGraphInput(
+             status: "unreachable",
+           }
+         : null,
++    back: {
++      isBackLink: (link) =>
++        link.urls.length > 0 && link.urls.every((url) => isHostBridgeUrl(url, backPorts)),
++      mark:
++        desktop.direction === "both"
++          ? {
++              tone: hostBridgeBackTone(backView.status, back),
++              status: backView.status,
++              pairing: back?.status ?? null,
++            }
++          : null,
++    },
+   };
+ }
+ 
+@@ -1350,7 +1378,11 @@ function linkName(
+   const source = labelOf(edge.from);
+   const target = labelOf(edge.to);
+   if (edge.hostBridge !== undefined) {
+-    return gt`Host bridge from ${{ source }} to ${{ target }}: ${{ status: hostBridgeStatusLabel(edge.hostBridge.status, gt) }}`;
++    const status = hostBridgeStatusLabel(edge.hostBridge.status, gt);
++    const wayBack = edge.hostBridge.back ?? null;
++    return wayBack === null
++      ? gt`Host bridge from ${{ source }} to ${{ target }}: ${{ status }}`
++      : gt`Host bridge between ${{ source }} and ${{ target }}, both ways. ${{ source }} to ${{ target }}: ${{ status }}. ${{ target }} to ${{ source }}: ${{ back: hostBridgeBackLabel(wayBack.status, gt) }}`;
+   }
+   return back === undefined
+     ? gt`Link from ${{ source }} to ${{ target }}: ${{ summary: linkSummary(edge, gt, m) }}`
+@@ -1785,29 +1817,39 @@ const FleetScene = memo(function FleetScene({
+           const selected = isSelected("edge", edge.id);
+           const level = accessLevel(edge.link.access);
+           const back = backOf(edge);
++          const bridge = edge.hostBridge;
++          const wayBack = bridge?.back ?? null;
+           // A two-way link is drawn in halves, each leading into the machine its link reaches,
+-          // so a direction in trouble shows at its own end.
+-          const parts: ReadonlyArray<readonly [string, FleetArrow, PeerLinkHealth]> =
++          // so a direction in trouble shows at its own end. The bridge's halves wear each way's
++          // own state.
++          const parts: ReadonlyArray<
++            readonly [string, FleetArrow, PeerLinkHealth, Pick<FleetHostBridgeMark, "tone"> | null]
++          > =
+             geometry.twoWay !== null && back !== undefined
+               ? [
+-                  [geometry.twoWay.forward, geometry.arrow, edge.health],
+-                  [geometry.twoWay.back, geometry.twoWay.backArrow, back.health],
++                  [geometry.twoWay.forward, geometry.arrow, edge.health, null],
++                  [geometry.twoWay.back, geometry.twoWay.backArrow, back.health, null],
+                 ]
+-              : [[geometry.d, geometry.arrow, edge.health]];
++              : geometry.twoWay !== null && bridge !== undefined && wayBack !== null
++                ? [
++                    [geometry.twoWay.forward, geometry.arrow, edge.health, bridge],
++                    [geometry.twoWay.back, geometry.twoWay.backArrow, edge.health, wayBack],
++                  ]
++                : [[geometry.d, geometry.arrow, edge.health, bridge ?? null]];
+           return (
+             <g
+               key={edge.id}
+               className={cn("pointer-events-none", fadeLine(lit !== null && !linkLit(edge)))}
+               opacity={linkLit(edge) ? 1 : ACCESS_STROKE_OPACITIES[level]}
+             >
+-              {parts.map(([d, arrow, health]) => (
++              {parts.map(([d, arrow, health, mark]) => (
+                 <g
+                   key={d}
+                   className={
+                     selected
+                       ? "text-primary"
+-                      : edge.hostBridge !== undefined
+-                        ? hostBridgeLine(edge.hostBridge).tone
++                      : mark !== null
++                        ? hostBridgeLine(mark).tone
+                         : linkNeedsAttention(health)
+                           ? healthTone(health)
+                           : "text-foreground"
+@@ -1822,11 +1864,7 @@ const FleetScene = memo(function FleetScene({
+                         ? HOST_BRIDGE_STROKE_WIDTH
+                         : (ACCESS_STROKE_WIDTHS[level] ?? 2)) + (selected ? 1 : 0)
+                     }
+-                    strokeDasharray={
+-                      edge.hostBridge !== undefined
+-                        ? hostBridgeLine(edge.hostBridge).dash
+-                        : healthDash(health)
+-                    }
++                    strokeDasharray={mark !== null ? hostBridgeLine(mark).dash : healthDash(health)}
+                   />
+                   <path
+                     d={`M${arrow.x - arrow.dir * 7} ${arrow.y - 4}L${arrow.x} ${arrow.y}L${arrow.x - arrow.dir * 7} ${arrow.y + 4}Z`}
+@@ -1941,7 +1979,9 @@ const FleetScene = memo(function FleetScene({
+                   isSelected("edge", edge.id) ? null : hostBridgeLine(edge.hostBridge).tone,
+                 )}
+               >
+-                {gt`Host bridge · ${{ status: hostBridgeEdgeStatus(edge.hostBridge, gt) }}`}
++                {edge.hostBridge.back == null
++                  ? gt`Host bridge · ${{ status: hostBridgeEdgeStatus(edge.hostBridge, gt) }}`
++                  : gt`Host bridge, both ways · ${{ status: hostBridgeEdgeStatus(edge.hostBridge, gt) }} / ${{ back: hostBridgeBackEdgeStatus(edge.hostBridge.back, gt) }}`}
+               </span>
+             ) : (
+               <>
+diff --git a/apps/web/src/components/settings/HostBridgeControls.tsx b/apps/web/src/components/settings/HostBridgeControls.tsx
+index b02c421371..7ef063535b 100644
+--- a/apps/web/src/components/settings/HostBridgeControls.tsx
++++ b/apps/web/src/components/settings/HostBridgeControls.tsx
+@@ -1,6 +1,7 @@
+ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+ import {
+   AuthMcpClientAccess,
++  type DesktopHostBridgeDirection,
+   type DesktopHostBridgeState,
+   type EnvironmentId,
+ } from "@t3tools/contracts";
+@@ -16,7 +17,9 @@ import { cn } from "~/lib/utils";
+ import { useEnvironments, type EnvironmentPresentation } from "~/state/environments";
+ import {
+   dismissHostBridgePairing,
++  oneWayHostBridge,
+   pairHostBridge,
++  pairHostBridgeBack,
+   revokeHostBridge,
+   setHostBridge,
+   useHostBridgeSnapshot,
+@@ -29,10 +32,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
+ import { toastManager } from "../ui/toast";
+ import {
+   HOST_BRIDGE_PAIRING_STEPS,
++  hostBridgeBackBlocker,
+   hostBridgeBackends,
++  hostBridgeBackView,
+   hostBridgeBlocker,
+   localHostBridgeView,
+   pairingProgress,
++  type HostBridgeBackBlocker,
++  type HostBridgeBackStatus,
+   type HostBridgeBlocker,
+   type HostBridgeFailureCode,
+   type HostBridgePairing,
+@@ -47,20 +54,28 @@ type GT = ReturnType<typeof useGT>;
+ 
+ /** Everything the card and the map show about the bridge, from one Desktop poll and one link list. */
+ export function useHostBridgeModel() {
+-  const { desktop, pairing } = useHostBridgeSnapshot();
++  const { desktop, pairing, back } = useHostBridgeSnapshot();
+   const { environments } = useEnvironments();
+   const { wsl, windows } = hostBridgeBackends(environments, desktop?.windowsEnvironmentId ?? null);
+   const wslId = wsl?.environmentId ?? null;
++  const windowsId = windows?.environmentId ?? null;
+   const links = useEnvironmentQuery(
+     wslId === null ? null : peerLinkEnvironment.list({ environmentId: wslId, input: {} }),
+   );
+-  // Listing asks the Windows backend through the bridge, so it runs only while a view shows it.
++  // Windows keeps the way back's link; asked only where the Desktop could carry one.
++  const backLinks = useEnvironmentQuery(
++    windowsId === null || desktop === null
++      ? null
++      : peerLinkEnvironment.list({ environmentId: windowsId, input: {} }),
++  );
++  // Listing asks the other backend through the bridge, so it runs only while a view shows it.
+   useLiveRefresh(
+     () => {
+       if (!links.isPending) links.refresh();
++      if (desktop?.direction === "both" && !backLinks.isPending) backLinks.refresh();
+     },
+     {
+-      key: `host-bridge:${wslId ?? "none"}`,
++      key: `host-bridge:${wslId ?? "none"}:${windowsId ?? "none"}`,
+       intervalMs: LINKS_REFRESH_MS,
+       refreshOnShow: true,
+     },
+@@ -87,7 +102,22 @@ export function useHostBridgeModel() {
+       windows?.serverConfig == null ? null : offersLinkedEnvironments(windows.serverConfig),
+     wslSupportsBridge,
+   });
+-  return { desktop, pairing, view, wsl, windows, blocker };
++  const backView = hostBridgeBackView({
++    desktop,
++    links: backLinks.data?.links ?? null,
++    wslEnvironmentId: wslId,
++    now: DateTime.makeUnsafe(nowMinute),
++  });
++  const backBlocker = hostBridgeBackBlocker({
++    wayThereConnected: view.status === "connected",
++    wslSupportsBack:
++      wslConfig === null ? null : wslConfig.environment.capabilities.hostBridgeReverse === true,
++    windowsSupportsBridge:
++      windows?.serverConfig == null
++        ? null
++        : windows.serverConfig.environment.capabilities.hostBridgeLinks === true,
++  });
++  return { desktop, pairing, back, view, backView, wsl, windows, blocker, backBlocker };
+ }
+ 
+ export type HostBridgeModel = ReturnType<typeof useHostBridgeModel>;
+@@ -138,7 +168,31 @@ export function hostBridgeTone(status: LocalHostBridgeStatus, pairing: HostBridg
+   }
+ }
+ 
+-function stepLabel(step: HostBridgePairingStep, gt: GT, listeningUrl: string | null): string {
++/** Which way a pairing links: from WSL to Windows, or the way back. */
++type Toward = "windows" | "wsl";
++
++function stepLabel(
++  step: HostBridgePairingStep,
++  gt: GT,
++  listeningUrl: string | null,
++  toward: Toward,
++): string {
++  if (toward === "wsl") {
++    switch (step) {
++      case "enabling":
++        return gt`Choosing both directions`;
++      case "starting-helper":
++        return gt`Listening on Windows loopback for the way back`;
++      case "minting":
++        return listeningUrl === null
++          ? gt`Getting a pairing code from WSL`
++          : gt`Listening on ${{ url: listeningUrl }}. Getting a pairing code from WSL`;
++      case "linking":
++        return gt`Checking WSL's identity through the bridge and pairing`;
++      case "linked":
++        return gt`Linked`;
++    }
++  }
+   switch (step) {
+     case "enabling":
+       return gt`Turning on the bridge`;
+@@ -155,7 +209,38 @@ function stepLabel(step: HostBridgePairingStep, gt: GT, listeningUrl: string | n
+   }
+ }
+ 
+-function failureText(code: HostBridgeFailureCode, gt: GT) {
++function failureText(code: HostBridgeFailureCode, gt: GT, toward: Toward) {
++  if (toward === "wsl") {
++    switch (code) {
++      case "identity-mismatch":
++        return {
++          reason: gt`The WSL backend answers as a different environment than the one paired.`,
++          next: gt`Review the change, then pair the way back again.`,
++        };
++      case "mint-failed":
++        return {
++          reason: gt`WSL did not give a pairing code.`,
++          next: gt`Check that this app may manage access on WSL, then try again.`,
++        };
++      case "bridge-not-windows":
++        return {
++          reason: gt`Something else answered on the way back's port, not this WSL backend.`,
++          next: gt`Nothing was sent to it. Close what uses that port, or restart T3 Code.`,
++        };
++      case "bridge-unreachable":
++        return {
++          reason: gt`Windows could not reach WSL through the bridge.`,
++          next: gt`See the last error below, then try again.`,
++        };
++      case "link-refused":
++        return {
++          reason: gt`WSL refused the pairing.`,
++          next: gt`Try again; a fresh code is made each time.`,
++        };
++      default:
++        break;
++    }
++  }
+   switch (code) {
+     case "windows-not-ready":
+       return {
+@@ -213,6 +298,21 @@ function failureText(code: HostBridgeFailureCode, gt: GT) {
+         reason: gt`Linking failed.`,
+         next: gt`See the details below, then try again.`,
+       };
++    case "back-not-ready":
++      return {
++        reason: gt`The Desktop did not start listening for the way back.`,
++        next: gt`See the last error below. If it repeats, restart T3 Code.`,
++      };
++    case "back-unsupported":
++      return {
++        reason: gt`The WSL runtime cannot carry the way back.`,
++        next: gt`Rebuild the customized app, then try again.`,
++      };
++    case "back-ports-in-use":
++      return {
++        reason: gt`No Windows loopback port was free for the way back.`,
++        next: gt`Close what uses those ports, or restart T3 Code.`,
++      };
+   }
+ }
+ 
+@@ -250,11 +350,17 @@ function useElapsed(since: number | null): number {
+ const formatElapsed = (seconds: number) =>
+   seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+ 
+-function PairingProgress({ pairing }: { readonly pairing: HostBridgePairing }) {
++function PairingProgress({
++  pairing,
++  toward = "windows",
++}: {
++  readonly pairing: HostBridgePairing;
++  readonly toward?: Toward;
++}) {
+   const gt = useGT();
+   const elapsed = useElapsed(pairing.status === "running" ? pairing.startedAt : null);
+   const current = HOST_BRIDGE_PAIRING_STEPS.indexOf(pairing.step);
+-  const failure = pairing.failure === null ? null : failureText(pairing.failure.code, gt);
++  const failure = pairing.failure === null ? null : failureText(pairing.failure.code, gt, toward);
+   return (
+     <div className="space-y-2 rounded-md border border-border/70 bg-muted/30 p-2.5 text-xs">
+       <div className="flex items-center justify-between gap-3">
+@@ -271,7 +377,7 @@ function PairingProgress({ pairing }: { readonly pairing: HostBridgePairing }) {
+           <button
+             type="button"
+             className="text-muted-foreground hover:text-foreground"
+-            onClick={dismissHostBridgePairing}
++            onClick={() => dismissHostBridgePairing(toward === "wsl" ? "back" : "pairing")}
+           >
+             {gt`Dismiss`}
+           </button>
+@@ -313,7 +419,7 @@ function PairingProgress({ pairing }: { readonly pairing: HostBridgePairing }) {
+               ) : (
+                 <span aria-hidden className="inline-block size-3" />
+               )}
+-              {stepLabel(step, gt, step === "minting" ? pairing.listeningUrl : null)}
++              {stepLabel(step, gt, step === "minting" ? pairing.listeningUrl : null, toward)}
+             </li>
+           );
+         })}
+@@ -335,12 +441,13 @@ function AccessSelect({
+   value,
+   onChange,
+   disabled,
++  label,
+ }: {
+   readonly value: AuthMcpClientAccess;
+   readonly onChange: (access: AuthMcpClientAccess) => void;
+   readonly disabled: boolean;
++  readonly label: string;
+ }) {
+-  const gt = useGT();
+   const m = useMessages();
+   const selected = accessConfig[value];
+   return (
+@@ -351,11 +458,7 @@ function AccessSelect({
+         if (next !== null) onChange(next as AuthMcpClientAccess);
+       }}
+     >
+-      <SelectTrigger
+-        size="sm"
+-        className="w-auto min-w-36"
+-        aria-label={gt`Access for WSL agents on Windows`}
+-      >
++      <SelectTrigger size="sm" className="w-auto min-w-36" aria-label={label}>
+         <SelectValue>
+           <span className="flex items-center gap-1.5">
+             <selected.icon aria-hidden className="size-3.5" />
+@@ -479,8 +582,11 @@ export function HostBridgeControls({ model }: { readonly model: HostBridgeModel
+ 
+   const revoke = async () => {
+     const target = view.link ?? view.staleLink;
++    const backTarget = model.backView.link ?? model.backView.staleLink;
+     const confirmed = await requestConfirmDialog(
+-      gt`Revoke the link from ${{ wsl: names.wsl }} to ${{ windows: target?.label ?? names.windows }}? Agents in WSL can no longer start work on Windows, and the bridge turns off. It is not paired again until you pair it.`,
++      desktop.direction === "both"
++        ? gt`Revoke the links between ${{ wsl: names.wsl }} and ${{ windows: target?.label ?? names.windows }}, both ways? Agents on either side can no longer start work on the other, and the bridge turns off. It is not paired again until you pair it.`
++        : gt`Revoke the link from ${{ wsl: names.wsl }} to ${{ windows: target?.label ?? names.windows }}? Agents in WSL can no longer start work on Windows, and the bridge turns off. It is not paired again until you pair it.`,
+       { variant: "destructive" },
+     );
+     if (confirmed !== true || wslId === null) return;
+@@ -488,6 +594,8 @@ export function HostBridgeControls({ model }: { readonly model: HostBridgeModel
+       const failed = await revokeHostBridge({
+         wslEnvironmentId: wslId,
+         linkedEnvironmentId: target?.environmentId ?? null,
++        windowsEnvironmentId: windows?.environmentId ?? null,
++        backLinkEnvironmentId: backTarget?.environmentId ?? null,
+       });
+       if (failed !== null) {
+         toastManager.add({
+@@ -586,7 +694,12 @@ export function HostBridgeControls({ model }: { readonly model: HostBridgeModel
+               : gt`Access for WSL agents on Windows`}
+           </span>
+           <div className="flex items-center gap-1.5">
+-            <AccessSelect value={access} onChange={setAccess} disabled={locked} />
++            <AccessSelect
++              value={access}
++              onChange={setAccess}
++              disabled={locked}
++              label={gt`Access for WSL agents on Windows`}
++            />
+             {view.link !== null && view.link.access !== access ? (
+               <Button size="xs" variant="outline" disabled={locked} onClick={() => void pair()}>
+                 {gt`Apply`}
+@@ -595,11 +708,241 @@ export function HostBridgeControls({ model }: { readonly model: HostBridgeModel
+           </div>
+         </div>
+       ) : null}
++      {view.status !== "unsupported" ? (
++        <WayBack model={model} names={names} busy={busy} run={run} />
++      ) : null}
+       <Diagnostics state={desktop} linkUrls={view.link?.urls ?? null} />
+     </div>
+   );
+ }
+ 
++export function hostBridgeBackLabel(status: HostBridgeBackStatus, gt: GT): string {
++  switch (status) {
++    case "off":
++      return gt`Off`;
++    case "unsupported":
++      return gt`Not available`;
++    case "waiting":
++      return gt`Waiting`;
++    case "pairing-required":
++      return gt`Pairing required`;
++    case "connected":
++      return gt`Connected`;
++    case "recovering":
++      return gt`Recovering`;
++    case "permission-denied":
++      return gt`Permission denied`;
++    case "identity-mismatch":
++      return gt`Identity mismatch`;
++  }
++}
++
++function backBlockerText(blocker: HostBridgeBackBlocker, gt: GT): string {
++  switch (blocker) {
++    case "way-there-first":
++      return gt`Both directions need the way from WSL to Windows connected first.`;
++    case "runtime-lacks-way-back":
++      return gt`The WSL backend runs a T3 Code runtime that cannot carry the way back. Rebuild the customized app.`;
++    case "windows-lacks-bridge":
++      return gt`The Windows backend runs a T3 Code server without the host bridge. Rebuild the customized app.`;
++  }
++}
++
++/**
++ * The bridge's direction: WSL to Windows only, or also back from Windows to WSL. The way back
++ * is a separate link that Windows keeps, paired and revoked on its own, and only by choice.
++ */
++function WayBack({
++  model,
++  names,
++  busy,
++  run,
++}: {
++  readonly model: HostBridgeModel;
++  readonly names: { readonly wsl: string; readonly windows: string };
++  readonly busy: boolean;
++  readonly run: (task: () => Promise<void>) => Promise<void>;
++}) {
++  const gt = useGT();
++  const { desktop, back, backView, backBlocker, pairing, windows } = model;
++  const [accessChoice, setAccess] = useState<AuthMcpClientAccess | null>(null);
++  if (desktop === null) return null;
++  const access = accessChoice ?? backView.link?.access ?? "approval-required";
++  const windowsId: EnvironmentId | null = windows?.environmentId ?? null;
++  const running = back?.status === "running" || pairing?.status === "running";
++  const locked = busy || running;
++  const both = desktop.direction === "both";
++
++  const pairBack = async (replacing?: EnvironmentId) => {
++    if (windowsId === null) return;
++    const confirmed = await requestConfirmDialog(
++      replacing === undefined
++        ? gt`Also link ${{ windows: names.windows }} back to ${{ wsl: names.wsl }} on this computer? Agents on Windows can then start work in WSL, up to the access you picked. WSL keeps its own sign-ins and approvals. Nothing leaves this computer.`
++        : gt`The WSL backend now answers as a different environment than the one the way back was paired with. Forget the old link and pair with ${{ wsl: names.wsl }}?`,
++    );
++    if (confirmed !== true) return;
++    const linked = await pairHostBridgeBack({
++      windowsEnvironmentId: windowsId,
++      access,
++      ...(replacing === undefined ? {} : { replacing }),
++    });
++    if (linked) {
++      setAccess(null);
++      toastManager.add({
++        type: "success",
++        title: gt`${{ windows: names.windows }} can now delegate work to ${{ wsl: names.wsl }}`,
++      });
++    }
++  };
++
++  const choose = async (direction: DesktopHostBridgeDirection) => {
++    if (direction === desktop.direction) return;
++    if (direction === "both") {
++      // A way-back link kept from before needs no pairing, only the choice again.
++      if (backView.link !== null) {
++        await run(() => setHostBridge({ enabled: desktop.enabled, direction: "both" }));
++        return;
++      }
++      await pairBack();
++      return;
++    }
++    const confirmed = await requestConfirmDialog(
++      gt`Use one direction only? The link from ${{ windows: names.windows }} back to ${{ wsl: names.wsl }} is revoked, so agents on Windows can no longer start work in WSL. Agents in WSL keep their link to Windows.`,
++      { variant: "destructive" },
++    );
++    if (confirmed !== true) return;
++    await run(async () => {
++      const failed = await oneWayHostBridge({
++        windowsEnvironmentId: windowsId,
++        backLinkEnvironmentId: (backView.link ?? backView.staleLink)?.environmentId ?? null,
++      });
++      if (failed !== null) {
++        toastManager.add({
++          type: "error",
++          title: gt`Could not revoke the way back`,
++          description: failed,
++        });
++      }
++    });
++  };
++
++  const blocked = !both && backBlocker !== null;
++  const action = (() => {
++    if (!both || running) return null;
++    switch (backView.status) {
++      case "pairing-required":
++      case "permission-denied":
++        return (
++          <Button size="xs" disabled={locked} onClick={() => void pairBack()}>
++            {backView.pairingReason === "unlinked" ? gt`Pair the way back` : gt`Pair again`}
++          </Button>
++        );
++      case "identity-mismatch":
++        return (
++          <Button
++            size="xs"
++            disabled={locked}
++            onClick={() => void pairBack(backView.staleLink?.environmentId)}
++          >
++            {gt`Review and pair`}
++          </Button>
++        );
++      default:
++        return null;
++    }
++  })();
++
++  return (
++    <div className="space-y-2 border-t border-border/60 pt-2.5">
++      <div className="flex flex-wrap items-center justify-between gap-2">
++        <div className="min-w-0 space-y-0.5">
++          <p className="text-muted-foreground">{gt`Direction`}</p>
++          {both ? (
++            <p className="flex items-center gap-2">
++              <StatusDot tone={hostBridgeBackTone(backView.status, back)} />
++              <span>
++                {back?.status === "running"
++                  ? gt`Windows to WSL: pairing…`
++                  : gt`Windows to WSL: ${{ status: hostBridgeBackLabel(backView.status, gt) }}`}
++              </span>
++            </p>
++          ) : blocked && backBlocker !== null ? (
++            <p className="text-muted-foreground">{backBlockerText(backBlocker, gt)}</p>
++          ) : null}
++          {both && backView.detail !== null && backView.status !== "connected" ? (
++            <p className="break-words text-muted-foreground">{backView.detail}</p>
++          ) : null}
++        </div>
++        <div className="flex items-center gap-1.5">
++          {action}
++          <Select
++            value={desktop.direction}
++            disabled={locked}
++            onValueChange={(next) => {
++              if (next !== null) void choose(next as DesktopHostBridgeDirection);
++            }}
++          >
++            <SelectTrigger size="sm" className="w-auto min-w-36" aria-label={gt`Direction`}>
++              <SelectValue>{both ? gt`Both directions` : gt`WSL to Windows`}</SelectValue>
++            </SelectTrigger>
++            <SelectPopup alignItemWithTrigger={false}>
++              <SelectItem value="wsl-to-windows">{gt`WSL to Windows`}</SelectItem>
++              <SelectItem value="both" disabled={blocked}>
++                {gt`Both directions`}
++              </SelectItem>
++            </SelectPopup>
++          </Select>
++        </div>
++      </div>
++      {back !== null ? <PairingProgress pairing={back} toward="wsl" /> : null}
++      {both || !blocked ? (
++        <div className="flex flex-wrap items-center justify-between gap-2">
++          <span className="text-muted-foreground">
++            {backView.link !== null && backView.link.access !== access
++              ? gt`Changing it pairs the way back again at the new level.`
++              : gt`Access for Windows agents in WSL`}
++          </span>
++          <div className="flex items-center gap-1.5">
++            <AccessSelect
++              value={access}
++              onChange={setAccess}
++              disabled={locked}
++              label={gt`Access for Windows agents in WSL`}
++            />
++            {both && backView.link !== null && backView.link.access !== access ? (
++              <Button size="xs" variant="outline" disabled={locked} onClick={() => void pairBack()}>
++                {gt`Apply`}
++              </Button>
++            ) : null}
++          </div>
++        </div>
++      ) : null}
++    </div>
++  );
++}
++
++/** The way back's state as a dot and as the map's second arrow shows it. */
++export function hostBridgeBackTone(
++  status: HostBridgeBackStatus,
++  pairing: HostBridgePairing | null,
++) {
++  if (pairing?.status === "running") return "progress" as const;
++  if (pairing?.status === "failed") return "error" as const;
++  switch (status) {
++    case "connected":
++      return "linked" as const;
++    case "identity-mismatch":
++      return "paused" as const;
++    case "permission-denied":
++      return "error" as const;
++    case "off":
++    case "unsupported":
++      return "off" as const;
++    default:
++      return "progress" as const;
++  }
++}
++
+ function Diagnostics({
+   state,
+   linkUrls,
+@@ -634,6 +977,19 @@ function Diagnostics({
+     [gt`Next retry`, state.nextRetryAt ?? NONE],
+     [gt`Last error`, state.lastError ?? NONE],
+     [gt`Since`, state.since],
++    [gt`Direction`, state.direction],
++    [gt`Way back`, state.reverse.phase],
++    [gt`Way back listening on (Windows loopback)`, state.reverse.url ?? NONE],
++    [
++      gt`Way back to WSL environment`,
++      state.reverse.wslEnvironmentId === null
++        ? NONE
++        : `${state.reverse.wslLabel ?? ""} ${state.reverse.wslEnvironmentId}`.trim(),
++    ],
++    [
++      gt`WSL backend port (WSL loopback)`,
++      state.reverse.wslPort === null ? NONE : String(state.reverse.wslPort),
++    ],
+   ];
+   return (
+     <details className="group">
+diff --git a/apps/web/src/components/settings/LocalHostBridge.logic.test.ts b/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
+index 97be5d360d..ed06e6fe45 100644
+--- a/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
++++ b/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
+@@ -11,9 +11,12 @@ import * as DateTime from "effect/DateTime";
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  backWaitFailure,
+   bridgePorts,
+   helperWaitFailure,
++  hostBridgeBackBlocker,
+   hostBridgeBackends,
++  hostBridgeBackView,
+   hostBridgeBlocker,
+   linkFailure,
+   localHostBridgeView,
+@@ -315,3 +318,105 @@ describe("hostBridgeBackends", () => {
+     expect(hostBridgeBackends([wsl], wslId).windows).toBeNull();
+   });
+ });
++
++describe("the way back", () => {
++  const backUrls = ["http://127.0.0.1:13783", "http://127.0.0.1:13784"];
++  const both: DesktopHostBridgeState = {
++    ...desktop,
++    direction: "both",
++    reverse: {
++      ...desktop.reverse,
++      phase: "listening",
++      url: backUrls[0]!,
++      wslEnvironmentId: wslId,
++      wslLabel: "Same Name",
++      pairedEnvironmentId: wslId,
++    },
++  };
++  const backLink = (overrides: Partial<PeerLinkSummary> = {}) =>
++    link({ environmentId: wslId, urls: backUrls, ...overrides });
++  const backOf = (input: Partial<Parameters<typeof hostBridgeBackView>[0]> = {}) =>
++    hostBridgeBackView({
++      desktop: both,
++      links: [backLink()],
++      wslEnvironmentId: wslId,
++      now,
++      ...input,
++    });
++
++  it("is connected only when Windows' own link back answers", () => {
++    expect(backOf()).toMatchObject({ status: "connected", link: { environmentId: wslId } });
++    expect(backOf({ links: [] })).toMatchObject({
++      status: "pairing-required",
++      pairingReason: "unlinked",
++    });
++    expect(backOf({ links: [backLink({ status: "expired" })] }).status).toBe("pairing-required");
++  });
++
++  it("is off with one direction, and keeps a link from before for choosing both again", () => {
++    const one = { ...both, direction: "wsl-to-windows" as const };
++    expect(backOf({ desktop: one })).toMatchObject({
++      status: "off",
++      link: { environmentId: wslId },
++    });
++    expect(backOf({ desktop: { ...both, enabled: false } }).status).toBe("off");
++  });
++
++  it("never counts a link to WSL elsewhere, or the way there, as the way back", () => {
++    const elsewhere = link({ environmentId: wslId, urls: ["https://wsl.example.ts.net"] });
++    const wayThere = link({ environmentId: wslId });
++    expect(backOf({ links: [elsewhere, wayThere] })).toMatchObject({
++      status: "pairing-required",
++      link: null,
++    });
++  });
++
++  it("follows the Desktop while it waits, and pauses on another WSL identity", () => {
++    expect(
++      backOf({ desktop: { ...both, reverse: { ...both.reverse, phase: "waiting", url: null } } })
++        .status,
++    ).toBe("waiting");
++    expect(
++      backOf({ desktop: { ...both, reverse: { ...both.reverse, phase: "identity-mismatch" } } })
++        .status,
++    ).toBe("identity-mismatch");
++    const before = backLink({ environmentId: EnvironmentId.make("env-wsl-before") });
++    expect(backOf({ links: [before] })).toMatchObject({
++      status: "identity-mismatch",
++      staleLink: { environmentId: "env-wsl-before" },
++    });
++    expect(
++      backOf({ desktop: { ...both, reverse: { ...both.reverse, phase: "unsupported" } } }).status,
++    ).toBe("unsupported");
++  });
++
++  it("says why the way back never listened", () => {
++    const at = (phase: DesktopHostBridgeState["reverse"]["phase"]) =>
++      backWaitFailure({ ...both, reverse: { ...both.reverse, phase, detail: "x" } }).code;
++    expect(at("unsupported")).toBe("back-unsupported");
++    expect(at("failed")).toBe("back-ports-in-use");
++    expect(at("identity-mismatch")).toBe("identity-mismatch");
++    expect(at("waiting")).toBe("back-not-ready");
++    // The way back rides the same helper: a bridge still waiting for WSL says so.
++    expect(
++      backWaitFailure({
++        ...both,
++        phase: "waiting-wsl",
++        reverse: { ...both.reverse, phase: "waiting" },
++      }).code,
++    ).toBe("wsl-not-running");
++  });
++
++  it("asks for the way there first, and a runtime and server that can carry it", () => {
++    const ready = { wayThereConnected: true, wslSupportsBack: true, windowsSupportsBridge: true };
++    expect(hostBridgeBackBlocker(ready)).toBeNull();
++    expect(hostBridgeBackBlocker({ ...ready, wayThereConnected: false })).toBe("way-there-first");
++    expect(hostBridgeBackBlocker({ ...ready, wslSupportsBack: false })).toBe(
++      "runtime-lacks-way-back",
++    );
++    expect(hostBridgeBackBlocker({ ...ready, windowsSupportsBridge: false })).toBe(
++      "windows-lacks-bridge",
++    );
++    expect(hostBridgeBackBlocker({ ...ready, wslSupportsBack: null })).toBeNull();
++  });
++});
+diff --git a/apps/web/src/components/settings/LocalHostBridge.logic.ts b/apps/web/src/components/settings/LocalHostBridge.logic.ts
+index 04e1c4d57e..8a8ef3a3b3 100644
+--- a/apps/web/src/components/settings/LocalHostBridge.logic.ts
++++ b/apps/web/src/components/settings/LocalHostBridge.logic.ts
+@@ -37,12 +37,44 @@ const REJECTED_LINK = "no longer accepts this link";
+ const urlsAreBridge = (link: PeerLinkSummary, ports: ReadonlyArray<number>) =>
+   link.urls.length > 0 && link.urls.every((url) => isHostBridgeUrl(url, ports));
+ 
+-export const bridgePorts = (state: DesktopHostBridgeState): ReadonlyArray<number> =>
+-  state.urls.flatMap((url) => {
++const portsOf = (urls: ReadonlyArray<string>): ReadonlyArray<number> =>
++  urls.flatMap((url) => {
+     const port = Number(URL.parse(url)?.port);
+     return Number.isInteger(port) && port > 0 ? [port] : [];
+   });
+ 
++export const bridgePorts = (state: DesktopHostBridgeState): ReadonlyArray<number> =>
++  portsOf(state.urls);
++
++/** The Desktop's Windows loopback ports for the way back to WSL. */
++export const backBridgePorts = (state: DesktopHostBridgeState): ReadonlyArray<number> =>
++  portsOf(state.reverse.urls);
++
++type LinkState =
++  | { readonly status: "pairing-required"; readonly pairingReason: "expired" }
++  | {
++      readonly status: "permission-denied" | "recovering";
++      readonly detail: string | null;
++    }
++  | { readonly status: "connected" };
++
++/** What a bridge link's own health says, the same either way. */
++const linkState = (link: PeerLinkSummary, now: DateTime.Utc): LinkState => {
++  const health = peerLinkHealth(link, now);
++  switch (health.kind) {
++    case "expired":
++      return { status: "pairing-required", pairingReason: "expired" };
++    case "failing":
++      return health.detail.includes(REJECTED_LINK)
++        ? { status: "permission-denied", detail: health.detail }
++        : { status: "recovering", detail: health.detail };
++    case "unreachable":
++      return { status: "recovering", detail: health.detail };
++    case "reachable":
++      return { status: "connected" };
++  }
++};
++
+ /**
+  * The card's state, from the Desktop's helper and the WSL backend's own link
+  * list. A port that answers is never enough: Connected needs the native link.
+@@ -121,19 +153,85 @@ export function localHostBridgeView(input: {
+   }
+   if (desktop.phase === "starting") return view("starting", known);
+   if (desktop.phase === "recovering") return view("recovering", known);
+-  const health = peerLinkHealth(link, input.now);
+-  switch (health.kind) {
+-    case "expired":
+-      return view("pairing-required", { ...known, pairingReason: "expired" });
+-    case "failing":
+-      return health.detail.includes(REJECTED_LINK)
+-        ? view("permission-denied", { ...known, detail: health.detail })
+-        : view("recovering", { ...known, detail: health.detail });
+-    case "unreachable":
+-      return view("recovering", { ...known, detail: health.detail });
+-    case "reachable":
+-      return view("connected", known);
++  const { status, ...rest } = linkState(link, input.now);
++  return view(status, { ...known, ...rest });
++}
++
++export type HostBridgeBackStatus =
++  | "off"
++  | "unsupported"
++  | "waiting"
++  | "pairing-required"
++  | "connected"
++  | "recovering"
++  | "permission-denied"
++  | "identity-mismatch";
++
++export interface HostBridgeBackView {
++  readonly status: HostBridgeBackStatus;
++  /** The Windows backend's link back to WSL through the Desktop, if any. */
++  readonly link: PeerLinkSummary | null;
++  /** A way-back link to a WSL environment that is no longer the one the Desktop runs. */
++  readonly staleLink: PeerLinkSummary | null;
++  readonly pairingReason: "unlinked" | "expired" | null;
++  readonly detail: string | null;
++}
++
++/**
++ * The way back from Windows to WSL, from the Desktop and the Windows backend's own link list.
++ * Only a link at the Desktop's way-back addresses counts, never a link to WSL elsewhere.
++ */
++export function hostBridgeBackView(input: {
++  readonly desktop: DesktopHostBridgeState | null;
++  /** The Windows backend's links; null while loading or not asked. */
++  readonly links: ReadonlyArray<PeerLinkSummary> | null;
++  /** The WSL backend as the app knows it. */
++  readonly wslEnvironmentId: EnvironmentId | null;
++  readonly now: DateTime.Utc;
++}): HostBridgeBackView {
++  const view = (
++    status: HostBridgeBackStatus,
++    rest: Partial<Omit<HostBridgeBackView, "status">> = {},
++  ): HostBridgeBackView => ({
++    status,
++    link: null,
++    staleLink: null,
++    pairingReason: null,
++    detail: null,
++    ...rest,
++  });
++  const { desktop } = input;
++  if (desktop === null) return view("off");
++  const ports = backBridgePorts(desktop);
++  const wslId =
++    desktop.reverse.wslEnvironmentId ??
++    desktop.reverse.pairedEnvironmentId ??
++    input.wslEnvironmentId;
++  const bridged = (input.links ?? []).filter((candidate) => urlsAreBridge(candidate, ports));
++  const link = bridged.find((candidate) => candidate.environmentId === wslId) ?? null;
++  const staleLink = bridged.find((candidate) => candidate.environmentId !== wslId) ?? null;
++  const known = { link, staleLink, detail: desktop.reverse.detail };
++  if (!desktop.enabled || desktop.direction !== "both") return view("off", known);
++  switch (desktop.reverse.phase) {
++    case "off":
++      return view("off", known);
++    case "unsupported":
++    case "identity-mismatch":
++      return view(desktop.reverse.phase, known);
++    case "failed":
++      return view("recovering", known);
++    default:
++      break;
+   }
++  if (input.links === null) return view("waiting", known);
++  if (link === null) {
++    return staleLink !== null
++      ? view("identity-mismatch", known)
++      : view("pairing-required", { ...known, pairingReason: "unlinked" });
++  }
++  if (desktop.reverse.phase !== "listening") return view("waiting", known);
++  const { status, ...rest } = linkState(link, input.now);
++  return view(status, { ...known, ...rest });
+ }
+ 
+ /** The steps Enable and pair goes through, in order. */
+@@ -159,7 +257,10 @@ export type HostBridgeFailureCode =
+   | "bridge-unreachable"
+   | "link-refused"
+   | "link-failed"
+-  | "desktop-failed";
++  | "desktop-failed"
++  | "back-not-ready"
++  | "back-unsupported"
++  | "back-ports-in-use";
+ 
+ export interface HostBridgeFailure {
+   readonly code: HostBridgeFailureCode;
+@@ -199,7 +300,26 @@ export function helperWaitFailure(state: DesktopHostBridgeState | null): HostBri
+   }
+ }
+ 
+-/** Why linking through the bridge failed, from the WSL backend's PeerLinkError. */
++/** Why the Desktop never listened for the way back, from what it last reported. */
++export function backWaitFailure(state: DesktopHostBridgeState | null): HostBridgeFailure {
++  if (state === null) return helperWaitFailure(state);
++  const detail = state.reverse.detail;
++  switch (state.reverse.phase) {
++    case "unsupported":
++      return { code: "back-unsupported", detail };
++    case "identity-mismatch":
++      return { code: "identity-mismatch", detail };
++    case "failed":
++      return { code: "back-ports-in-use", detail };
++    default:
++      // The way back rides the same helper: a bridge that is not up says why first.
++      return state.phase === "running"
++        ? { code: "back-not-ready", detail }
++        : helperWaitFailure(state);
++  }
++}
++
++/** Why linking through the bridge failed, from the linking backend's PeerLinkError. */
+ export function linkFailure(error: unknown): HostBridgeFailure {
+   const field = (name: string) =>
+     typeof error === "object" && error !== null && name in error
+@@ -256,6 +376,26 @@ export function hostBridgeBlocker(input: {
+   return null;
+ }
+ 
++/** What has to change before the way back can be paired. */
++export type HostBridgeBackBlocker =
++  | "way-there-first"
++  | "runtime-lacks-way-back"
++  | "windows-lacks-bridge";
++
++export function hostBridgeBackBlocker(input: {
++  /** The way from WSL to Windows is linked and answering. */
++  readonly wayThereConnected: boolean;
++  /** Null while the WSL backend's config is not loaded yet. */
++  readonly wslSupportsBack: boolean | null;
++  /** Null while the Windows backend's config is not loaded yet. */
++  readonly windowsSupportsBridge: boolean | null;
++}): HostBridgeBackBlocker | null {
++  if (!input.wayThereConnected) return "way-there-first";
++  if (input.wslSupportsBack === false) return "runtime-lacks-way-back";
++  if (input.windowsSupportsBridge === false) return "windows-lacks-bridge";
++  return null;
++}
++
+ interface BridgeEnvironment {
+   readonly environmentId: EnvironmentId;
+   readonly entry: { readonly target: Parameters<typeof desktopLocalBackendId>[0] };
+diff --git a/apps/web/src/components/settings/environmentsMap.logic.test.ts b/apps/web/src/components/settings/environmentsMap.logic.test.ts
+index 48d770b344..5309f62667 100644
+--- a/apps/web/src/components/settings/environmentsMap.logic.test.ts
++++ b/apps/web/src/components/settings/environmentsMap.logic.test.ts
+@@ -12,8 +12,10 @@ import {
+   fleetLinkOffer,
+   fleetSearch,
+   fleetStacks,
++  fleetShapeKey,
+   fleetSummary,
+   fleetTwoWayLinks,
++  hostBridgeBothWays,
+   isLinkEdge,
+   isRouteEdge,
+   layoutFleetGraph,
+@@ -413,12 +415,13 @@ describe("the WSL host bridge on the map", () => {
+   const graphWith = (
+     wslLinks: ReadonlyArray<PeerLinkSummary>,
+     bridge: Partial<Parameters<typeof buildFleetGraph>[0]["hostBridge"] & object> = {},
++    windowsLinks: ReadonlyArray<PeerLinkSummary> = [],
+   ) =>
+     buildFleetGraph({
+       clientLabel: "This device",
+       environments: [
+         environment("wsl", wslLinks, { label: "Same Name" }),
+-        environment("windows", [], { label: "Same Name" }),
++        environment("windows", windowsLinks, { label: "Same Name" }),
+       ],
+       hostBridge: {
+         sourceEnvironmentId: id("wsl"),
+@@ -469,6 +472,47 @@ describe("the WSL host bridge on the map", () => {
+     expect(fleetLinkBackOffered(graph, edge)).toBe(false);
+   });
+ 
++  const backUrls = ["http://127.0.0.1:13783", "http://127.0.0.1:13784"];
++  const isBackLink = (candidate: PeerLinkSummary) =>
++    candidate.urls.every((url) => backUrls.includes(url));
++  const backLink = link("wsl", { urls: backUrls });
++
++  it("draws both directions as the bridge's one line, an arrowhead at each end", () => {
++    const back = {
++      isBackLink,
++      mark: { tone: "linked" as const, status: "connected" as const, pairing: null },
++    };
++    const graph = graphWith([bridgeLink("windows")], { back }, [backLink]);
++    const links = graph.edges.filter(isLinkEdge);
++    // Windows' link back is part of the bridge's line, not a line of its own.
++    expect(links).toHaveLength(1);
++    const edge = bridgeEdge(graph)!;
++    expect(edge.hostBridge?.back).toEqual(back.mark);
++    expect(hostBridgeBothWays(edge)).toBe(true);
++    expect(fleetTwoWayLinks(graph).size).toBe(0);
++    expect(fleetSummary(graph).links).toBe(1);
++    // Choosing both changes the line's shape, so it is laid out again.
++    const one = graphWith([bridgeLink("windows")], { back: { isBackLink, mark: null } }, [
++      backLink,
++    ]);
++    expect(fleetShapeKey(graph, [])).not.toBe(fleetShapeKey(one, []));
++    expect(layoutFleetGraph(graph).links.get(edge.id)?.twoWay).not.toBeNull();
++    expect(layoutFleetGraph(one).links.get(bridgeEdge(one)!.id)?.twoWay).toBeNull();
++  });
++
++  it("with one direction, draws a kept way-back link as nothing of its own", () => {
++    const graph = graphWith([bridgeLink("windows")], { back: { isBackLink, mark: null } }, [
++      backLink,
++    ]);
++    expect(graph.edges.filter(isLinkEdge)).toHaveLength(1);
++    expect(hostBridgeBothWays(bridgeEdge(graph)!)).toBe(false);
++    // A link from Windows to WSL elsewhere stays an ordinary link.
++    const elsewhere = graphWith([bridgeLink("windows")], { back: { isBackLink, mark: null } }, [
++      link("wsl", { urls: ["https://wsl.example.ts.net"] }),
++    ]);
++    expect(elsewhere.edges.filter(isLinkEdge)).toHaveLength(2);
++  });
++
+   it("shows a bridge link to an earlier Windows identity as paused", () => {
+     const graph = graphWith([bridgeLink("windows-before")], {
+       tone: "paused",
+diff --git a/apps/web/src/components/settings/environmentsMap.logic.ts b/apps/web/src/components/settings/environmentsMap.logic.ts
+index 430bb38953..c81ee7a2fe 100644
+--- a/apps/web/src/components/settings/environmentsMap.logic.ts
++++ b/apps/web/src/components/settings/environmentsMap.logic.ts
+@@ -12,7 +12,7 @@ import {
+ } from "@t3tools/contracts";
+ import type * as DateTime from "effect/DateTime";
+ 
+-import type { LocalHostBridgeStatus } from "./LocalHostBridge.logic";
++import type { HostBridgeBackStatus, LocalHostBridgeStatus } from "./LocalHostBridge.logic";
+ 
+ export const FLEET_CLIENT_NODE_ID = "client";
+ 
+@@ -153,6 +153,14 @@ export interface FleetHostBridgeMark {
+   readonly pending: boolean;
+   /** A pairing this app is running, or just finished or failed. */
+   readonly pairing: "running" | "failed" | "done" | null;
++  /** The way back from Windows, drawn as the line's second arrow while both directions are chosen. */
++  readonly back?: FleetHostBridgeBackMark | null;
++}
++
++export interface FleetHostBridgeBackMark {
++  readonly tone: FleetHostBridgeTone;
++  readonly status: HostBridgeBackStatus;
++  readonly pairing: "running" | "failed" | "done" | null;
+ }
+ 
+ /** The host bridge between this Desktop's WSL and Windows backends, as the map should show it. */
+@@ -167,6 +175,14 @@ export interface FleetHostBridgeInput {
+   readonly isBridgeLink: (link: PeerLinkSummary) => boolean;
+   /** What to draw while no native link exists yet; null draws nothing. */
+   readonly pendingLink: PeerLinkSummary | null;
++  /**
++   * The way back. Windows' links at the Desktop's way-back addresses are part of the bridge's
++   * line, never lines of their own; `mark` is null while one direction is chosen.
++   */
++  readonly back?: {
++    readonly isBackLink: (link: PeerLinkSummary) => boolean;
++    readonly mark: FleetHostBridgeBackMark | null;
++  };
+ }
+ 
+ export type FleetRouteEdge = Extract<FleetEdge, { kind: "route" }>;
+@@ -321,6 +337,15 @@ function markHostBridge(
+   bridge: FleetHostBridgeInput,
+ ) {
+   const from = fleetEnvironmentNodeId(bridge.sourceEnvironmentId);
++  // Present only where the bridge has a way back to tell about.
++  const back = bridge.back === undefined ? {} : { back: bridge.back.mark };
++  if (bridge.back !== undefined) {
++    for (const [id, edge] of edges) {
++      if (edge.kind === "link" && edge.to === from && bridge.back.isBackLink(edge.link)) {
++        edges.delete(id);
++      }
++    }
++  }
+   let linked = false;
+   for (const [id, edge] of edges) {
+     if (edge.kind !== "link" || edge.from !== from || !bridge.isBridgeLink(edge.link)) continue;
+@@ -329,7 +354,13 @@ function markHostBridge(
+     edges.set(id, {
+       ...edge,
+       hostBridge: current
+-        ? { tone: bridge.tone, status: bridge.status, pending: false, pairing: bridge.pairing }
++        ? {
++            tone: bridge.tone,
++            status: bridge.status,
++            pending: false,
++            pairing: bridge.pairing,
++            ...back,
++          }
+         : { tone: "paused", status: "identity-mismatch", pending: false, pairing: null },
+     });
+   }
+@@ -350,10 +381,15 @@ function markHostBridge(
+       status: bridge.status,
+       pending: true,
+       pairing: bridge.pairing,
++      ...back,
+     },
+   });
+ }
+ 
++/** The bridge's line carries the way back too: an arrowhead at each end. */
++export const hostBridgeBothWays = (edge: FleetLinkEdge) =>
++  edge.hostBridge?.back !== undefined && edge.hostBridge.back !== null;
++
+ /** A line the map draws for the bridge before any native link exists. */
+ export const isPendingHostBridge = (edge: FleetEdge) =>
+   edge.kind === "link" && edge.hostBridge?.pending === true;
+@@ -813,7 +849,9 @@ export function fleetShapeKey(graph: FleetGraph, stacks: ReadonlyArray<FleetStac
+   return [
+     ...graph.nodes.map((node) => `${node.kind}\u0000${node.id}\u0000${node.label}`),
+     ...graph.edges.map((edge) =>
+-      edge.kind === "link" ? `${edge.id}\u0000${edge.link.access}` : edge.id,
++      edge.kind === "link"
++        ? `${edge.id}\u0000${edge.link.access}\u0000${hostBridgeBothWays(edge) ? "both" : ""}`
++        : edge.id,
+     ),
+     // Which environments fold follows their state, which nothing above carries.
+     ...stacks.map(
+@@ -1302,9 +1340,10 @@ function layoutFleetGraphAt(
+   const reach = (link: FleetLinkEdge) => Math.abs(indexOf(link.to) - indexOf(link.from));
+   const low = (link: FleetLinkEdge) => Math.min(indexOf(link.from), indexOf(link.to));
+   const high = (link: FleetLinkEdge) => Math.max(indexOf(link.from), indexOf(link.to));
+-  // A two-way link is drawn once, as the link from the machine listed first.
++  // A two-way link is drawn once, as the link from the machine listed first; the bridge both
++  // ways is one line with an arrowhead at each end too.
+   const pairs = fleetTwoWayLinks(graph);
+-  const twoWay = (link: FleetLinkEdge) => pairs.has(link.id);
++  const twoWay = (link: FleetLinkEdge) => pairs.has(link.id) || hostBridgeBothWays(link);
+   const between = links
+     .filter(
+       (link) =>
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 31508e9346..9e9847223f 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -23414,5 +23414,83 @@
+   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
+   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
+   "3c0251c48f1b09b1": "Leitfaden öffnen",
+-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
++  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
++  "db22418fec5a1a4d": ["Host-Brücke, beide Richtungen · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Host-Brücke zwischen ",
++    ["source"],
++    " und ",
++    ["target"],
++    ", in beide Richtungen. ",
++    ["source"],
++    " zu ",
++    ["target"],
++    ": ",
++    ["status"],
++    ". ",
++    ["target"],
++    " zu ",
++    ["source"],
++    ": ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "Die Verknüpfungen zwischen ",
++    ["wsl"],
++    " und ",
++    ["windows"],
++    " in beide Richtungen widerrufen? Agenten auf keiner Seite können dann noch Arbeit auf der anderen starten, und die Brücke wird ausgeschaltet. Sie wird erst wieder gekoppelt, wenn du sie koppelst."
++  ],
++  "9c42f1b8a9986e7b": [
++    ["windows"],
++    " auch zurück mit ",
++    ["wsl"],
++    " auf diesem Computer verknüpfen? Agenten unter Windows können dann Arbeit in WSL starten, bis zum gewählten Zugriff. WSL behält seine eigenen Anmeldungen und Freigaben. Nichts verlässt diesen Computer."
++  ],
++  "c8c4f8a0973ef708": [
++    "Das WSL-Backend meldet sich jetzt als eine andere Umgebung als die, mit der der Rückweg gekoppelt wurde. Die alte Verknüpfung vergessen und mit ",
++    ["wsl"],
++    " koppeln?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " kann jetzt Arbeit an ", ["wsl"], " delegieren"],
++  "da77890073f6f96e": [
++    "Nur eine Richtung verwenden? Die Verknüpfung von ",
++    ["windows"],
++    " zurück zu ",
++    ["wsl"],
++    " wird widerrufen, sodass Agenten unter Windows keine Arbeit mehr in WSL starten können. Agenten in WSL behalten ihre Verknüpfung zu Windows."
++  ],
++  "66e72a5ee447f539": "Rückweg konnte nicht widerrufen werden",
++  "b145e4498708b402": "Rückweg koppeln",
++  "378d7fad5b775524": "Richtung",
++  "c7618246bcae6750": "Windows zu WSL: wird gekoppelt…",
++  "4061d3851881767b": ["Windows zu WSL: ", ["status"]],
++  "116b6de4932b55d1": "Beide Richtungen",
++  "4db4ee0ab53e1997": "WSL zu Windows",
++  "2e71bf63cd8659c4": "Eine Änderung koppelt den Rückweg mit der neuen Stufe erneut.",
++  "7e4f80e66177a387": "Zugriff für Windows-Agenten in WSL",
++  "19b8be8be415f35e": "Rückweg",
++  "74091107b68871a4": "Rückweg lauscht auf (Windows-Loopback)",
++  "15b50a78f4a44475": "Rückweg zur WSL-Umgebung",
++  "55eb4d757829bb03": "Port des WSL-Backends (WSL-Loopback)",
++  "49b2a710e1448021": "Das WSL-Backend meldet sich als eine andere Umgebung als die gekoppelte.",
++  "de86db97152d1b81": "Prüfe die Änderung und kopple den Rückweg dann erneut.",
++  "0635181ee734c26a": "WSL hat keinen Kopplungscode ausgegeben.",
++  "164adfa0d0a4d033": "Prüfe, ob diese App den Zugriff in WSL verwalten darf, und versuche es dann erneut.",
++  "e63749f8d385af86": "Am Port des Rückwegs hat etwas anderes geantwortet, nicht dieses WSL-Backend.",
++  "470bb96812a20cc1": "Windows konnte WSL über die Brücke nicht erreichen.",
++  "1b82fb6f5c848b7a": "WSL hat die Kopplung abgelehnt.",
++  "77437cb6175d1acc": "Der Desktop hat nicht angefangen, auf den Rückweg zu lauschen.",
++  "439ddcde12a40084": "Die WSL-Laufzeit kann den Rückweg nicht tragen.",
++  "cda174c680516f26": "Baue die angepasste App neu und versuche es dann erneut.",
++  "89c98954f4d84e2c": "Für den Rückweg war kein Windows-Loopback-Port frei.",
++  "9b68be0b7cbc7730": "Beende, was diese Ports belegt, oder starte T3 Code neu.",
++  "110bfa83daf48343": "Beide Richtungen werden gewählt",
++  "293accd84432f5ad": "Lausche auf Windows-Loopback für den Rückweg",
++  "ee0003dc6696ffe6": "Kopplungscode wird von WSL abgerufen",
++  "18ea7522fced04ba": ["Lauscht auf ", ["url"], ". Kopplungscode wird von WSL abgerufen"],
++  "a836616f15266d10": "Identität von WSL wird über die Brücke geprüft und gekoppelt",
++  "2aede86b19c723b9": "Beide Richtungen brauchen zuerst eine verbundene Richtung von WSL zu Windows.",
++  "2d9cb6aa86349ae4": "Das WSL-Backend läuft mit einer T3-Code-Laufzeit, die den Rückweg nicht tragen kann. Baue die angepasste App neu.",
++  "e3422d558ed8e760": "Das Windows-Backend läuft mit einem T3-Code-Server ohne Host-Brücke. Baue die angepasste App neu."
+ }
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 9ce4b1012d..1444be8b60 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -23050,5 +23050,84 @@
+   "8a7fde7c3ead39fc": "Review guide ready",
+   "6d7f7e9d1c304fbf": "Review guide failed",
+   "3c0251c48f1b09b1": "Open guide",
+-  "f105ebba00bd4f07": "Could not start a review guide"
++  "f105ebba00bd4f07": "Could not start a review guide",
++  "db22418fec5a1a4d": ["Host bridge, both ways · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Host bridge between ",
++    ["source"],
++    " and ",
++    ["target"],
++    ", both ways. ",
++    ["source"],
++    " to ",
++    ["target"],
++    ": ",
++    ["status"],
++    ". ",
++    ["target"],
++    " to ",
++    ["source"],
++    ": ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "Revoke the links between ",
++    ["wsl"],
++    " and ",
++    ["windows"],
++    ", both ways? Agents on either side can no longer start work on the other, and the bridge turns off. It is not paired again until you pair it."
++  ],
++  "9c42f1b8a9986e7b": [
++    "Also link ",
++    ["windows"],
++    " back to ",
++    ["wsl"],
++    " on this computer? Agents on Windows can then start work in WSL, up to the access you picked. WSL keeps its own sign-ins and approvals. Nothing leaves this computer."
++  ],
++  "c8c4f8a0973ef708": [
++    "The WSL backend now answers as a different environment than the one the way back was paired with. Forget the old link and pair with ",
++    ["wsl"],
++    "?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " can now delegate work to ", ["wsl"]],
++  "da77890073f6f96e": [
++    "Use one direction only? The link from ",
++    ["windows"],
++    " back to ",
++    ["wsl"],
++    " is revoked, so agents on Windows can no longer start work in WSL. Agents in WSL keep their link to Windows."
++  ],
++  "66e72a5ee447f539": "Could not revoke the way back",
++  "b145e4498708b402": "Pair the way back",
++  "378d7fad5b775524": "Direction",
++  "c7618246bcae6750": "Windows to WSL: pairing…",
++  "4061d3851881767b": ["Windows to WSL: ", ["status"]],
++  "116b6de4932b55d1": "Both directions",
++  "4db4ee0ab53e1997": "WSL to Windows",
++  "2e71bf63cd8659c4": "Changing it pairs the way back again at the new level.",
++  "7e4f80e66177a387": "Access for Windows agents in WSL",
++  "19b8be8be415f35e": "Way back",
++  "74091107b68871a4": "Way back listening on (Windows loopback)",
++  "15b50a78f4a44475": "Way back to WSL environment",
++  "55eb4d757829bb03": "WSL backend port (WSL loopback)",
++  "49b2a710e1448021": "The WSL backend answers as a different environment than the one paired.",
++  "de86db97152d1b81": "Review the change, then pair the way back again.",
++  "0635181ee734c26a": "WSL did not give a pairing code.",
++  "164adfa0d0a4d033": "Check that this app may manage access on WSL, then try again.",
++  "e63749f8d385af86": "Something else answered on the way back's port, not this WSL backend.",
++  "470bb96812a20cc1": "Windows could not reach WSL through the bridge.",
++  "1b82fb6f5c848b7a": "WSL refused the pairing.",
++  "77437cb6175d1acc": "The Desktop did not start listening for the way back.",
++  "439ddcde12a40084": "The WSL runtime cannot carry the way back.",
++  "cda174c680516f26": "Rebuild the customized app, then try again.",
++  "89c98954f4d84e2c": "No Windows loopback port was free for the way back.",
++  "9b68be0b7cbc7730": "Close what uses those ports, or restart T3 Code.",
++  "110bfa83daf48343": "Choosing both directions",
++  "293accd84432f5ad": "Listening on Windows loopback for the way back",
++  "ee0003dc6696ffe6": "Getting a pairing code from WSL",
++  "18ea7522fced04ba": ["Listening on ", ["url"], ". Getting a pairing code from WSL"],
++  "a836616f15266d10": "Checking WSL's identity through the bridge and pairing",
++  "2aede86b19c723b9": "Both directions need the way from WSL to Windows connected first.",
++  "2d9cb6aa86349ae4": "The WSL backend runs a T3 Code runtime that cannot carry the way back. Rebuild the customized app.",
++  "e3422d558ed8e760": "The Windows backend runs a T3 Code server without the host bridge. Rebuild the customized app."
+ }
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 68070cfd39..d42ff94b93 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -23340,5 +23340,88 @@
+   "8a7fde7c3ead39fc": "Guía de revisión lista",
+   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
+   "3c0251c48f1b09b1": "Abrir guía",
+-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
++  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
++  "db22418fec5a1a4d": ["Puente de host, en ambos sentidos · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Puente de host entre ",
++    ["source"],
++    " y ",
++    ["target"],
++    ", en ambos sentidos. ",
++    ["source"],
++    " a ",
++    ["target"],
++    ": ",
++    ["status"],
++    ". ",
++    ["target"],
++    " a ",
++    ["source"],
++    ": ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "¿Revocar los vínculos entre ",
++    ["wsl"],
++    " y ",
++    ["windows"],
++    " en ambos sentidos? Los agentes de ningún lado podrán iniciar trabajo en el otro, y el puente se desactiva. No se vuelve a emparejar hasta que lo emparejes."
++  ],
++  "9c42f1b8a9986e7b": [
++    "¿Vincular también ",
++    ["windows"],
++    " de vuelta con ",
++    ["wsl"],
++    " en este equipo? Los agentes de Windows podrán iniciar trabajo en WSL, hasta el acceso que elegiste. WSL conserva sus propios inicios de sesión y aprobaciones. Nada sale de este equipo."
++  ],
++  "c8c4f8a0973ef708": [
++    "El backend de WSL ahora responde como un entorno distinto del que se emparejó para el camino de vuelta. ¿Olvidar el vínculo anterior y emparejar con ",
++    ["wsl"],
++    "?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " ahora puede delegar trabajo a ", ["wsl"]],
++  "da77890073f6f96e": [
++    "¿Usar un solo sentido? Se revoca el vínculo de ",
++    ["windows"],
++    " de vuelta a ",
++    ["wsl"],
++    ", así que los agentes de Windows ya no podrán iniciar trabajo en WSL. Los agentes de WSL conservan su vínculo con Windows."
++  ],
++  "66e72a5ee447f539": "No se pudo revocar el camino de vuelta",
++  "b145e4498708b402": "Emparejar el camino de vuelta",
++  "378d7fad5b775524": "Sentido",
++  "c7618246bcae6750": "Windows a WSL: emparejando…",
++  "4061d3851881767b": ["Windows a WSL: ", ["status"]],
++  "116b6de4932b55d1": "Ambos sentidos",
++  "4db4ee0ab53e1997": "WSL a Windows",
++  "2e71bf63cd8659c4": "Cambiarlo vuelve a emparejar el camino de vuelta con el nuevo nivel.",
++  "7e4f80e66177a387": "Acceso de los agentes de Windows en WSL",
++  "19b8be8be415f35e": "Camino de vuelta",
++  "74091107b68871a4": "Camino de vuelta escuchando en (loopback de Windows)",
++  "15b50a78f4a44475": "Camino de vuelta al entorno de WSL",
++  "55eb4d757829bb03": "Puerto del backend de WSL (loopback de WSL)",
++  "49b2a710e1448021": "El backend de WSL responde como un entorno distinto del emparejado.",
++  "de86db97152d1b81": "Revisa el cambio y vuelve a emparejar el camino de vuelta.",
++  "0635181ee734c26a": "WSL no dio un código de emparejamiento.",
++  "164adfa0d0a4d033": "Comprueba que esta app pueda administrar el acceso en WSL y vuelve a intentarlo.",
++  "e63749f8d385af86": "Respondió otra cosa en el puerto del camino de vuelta, no este backend de WSL.",
++  "470bb96812a20cc1": "Windows no pudo llegar a WSL a través del puente.",
++  "1b82fb6f5c848b7a": "WSL rechazó el emparejamiento.",
++  "77437cb6175d1acc": "El Desktop no empezó a escuchar para el camino de vuelta.",
++  "439ddcde12a40084": "El runtime de WSL no puede llevar el camino de vuelta.",
++  "cda174c680516f26": "Vuelve a compilar la app personalizada y vuelve a intentarlo.",
++  "89c98954f4d84e2c": "No había ningún puerto de loopback de Windows libre para el camino de vuelta.",
++  "9b68be0b7cbc7730": "Cierra lo que use esos puertos o reinicia T3 Code.",
++  "110bfa83daf48343": "Eligiendo ambos sentidos",
++  "293accd84432f5ad": "Escuchando en el loopback de Windows para el camino de vuelta",
++  "ee0003dc6696ffe6": "Obteniendo un código de emparejamiento de WSL",
++  "18ea7522fced04ba": [
++    "Escuchando en ",
++    ["url"],
++    ". Obteniendo un código de emparejamiento de WSL"
++  ],
++  "a836616f15266d10": "Comprobando la identidad de WSL a través del puente y emparejando",
++  "2aede86b19c723b9": "Ambos sentidos necesitan primero el sentido de WSL a Windows conectado.",
++  "2d9cb6aa86349ae4": "El backend de WSL ejecuta un runtime de T3 Code que no puede llevar el camino de vuelta. Vuelve a compilar la app personalizada.",
++  "e3422d558ed8e760": "El backend de Windows ejecuta un servidor de T3 Code sin el puente de host. Vuelve a compilar la app personalizada."
+ }
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index efec764495..8cff5f909e 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -23451,5 +23451,88 @@
+   "8a7fde7c3ead39fc": "Guide de revue prêt",
+   "6d7f7e9d1c304fbf": "Échec du guide de revue",
+   "3c0251c48f1b09b1": "Ouvrir le guide",
+-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
++  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
++  "db22418fec5a1a4d": ["Pont d’hôte, dans les deux sens · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Pont d’hôte entre ",
++    ["source"],
++    " et ",
++    ["target"],
++    ", dans les deux sens. ",
++    ["source"],
++    " vers ",
++    ["target"],
++    " : ",
++    ["status"],
++    ". ",
++    ["target"],
++    " vers ",
++    ["source"],
++    " : ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "Révoquer les liens entre ",
++    ["wsl"],
++    " et ",
++    ["windows"],
++    ", dans les deux sens ? Les agents d’un côté ne pourront plus lancer de travail de l’autre, et le pont s’éteint. Il n’est pas réassocié tant que vous ne l’associez pas."
++  ],
++  "9c42f1b8a9986e7b": [
++    "Lier aussi ",
++    ["windows"],
++    " en retour à ",
++    ["wsl"],
++    " sur cet ordinateur ? Les agents sous Windows pourront alors lancer du travail dans WSL, jusqu’à l’accès choisi. WSL garde ses propres connexions et approbations. Rien ne quitte cet ordinateur."
++  ],
++  "c8c4f8a0973ef708": [
++    "Le backend WSL répond maintenant comme un autre environnement que celui avec lequel le retour a été associé. Oublier l’ancien lien et associer ",
++    ["wsl"],
++    " ?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " peut maintenant déléguer du travail à ", ["wsl"]],
++  "da77890073f6f96e": [
++    "Un seul sens ? Le lien de ",
++    ["windows"],
++    " vers ",
++    ["wsl"],
++    " est révoqué : les agents sous Windows ne pourront plus lancer de travail dans WSL. Les agents dans WSL gardent leur lien vers Windows."
++  ],
++  "66e72a5ee447f539": "Impossible de révoquer le retour",
++  "b145e4498708b402": "Associer le retour",
++  "378d7fad5b775524": "Sens",
++  "c7618246bcae6750": "Windows vers WSL : association…",
++  "4061d3851881767b": ["Windows vers WSL : ", ["status"]],
++  "116b6de4932b55d1": "Les deux sens",
++  "4db4ee0ab53e1997": "WSL vers Windows",
++  "2e71bf63cd8659c4": "Le changer réassocie le retour au nouveau niveau.",
++  "7e4f80e66177a387": "Accès des agents Windows dans WSL",
++  "19b8be8be415f35e": "Retour",
++  "74091107b68871a4": "Retour à l’écoute sur (loopback Windows)",
++  "15b50a78f4a44475": "Retour vers l’environnement WSL",
++  "55eb4d757829bb03": "Port du backend WSL (loopback WSL)",
++  "49b2a710e1448021": "Le backend WSL répond comme un environnement différent de celui associé.",
++  "de86db97152d1b81": "Vérifiez le changement, puis réassociez le retour.",
++  "0635181ee734c26a": "WSL n’a pas fourni de code d’association.",
++  "164adfa0d0a4d033": "Vérifiez que cette application peut gérer l’accès dans WSL, puis réessayez.",
++  "e63749f8d385af86": "Autre chose a répondu sur le port du retour, pas ce backend WSL.",
++  "470bb96812a20cc1": "Windows n’a pas pu joindre WSL via le pont.",
++  "1b82fb6f5c848b7a": "WSL a refusé l’association.",
++  "77437cb6175d1acc": "Le Desktop n’a pas commencé à écouter pour le retour.",
++  "439ddcde12a40084": "Le runtime WSL ne peut pas porter le retour.",
++  "cda174c680516f26": "Recompilez l’application personnalisée, puis réessayez.",
++  "89c98954f4d84e2c": "Aucun port loopback Windows n’était libre pour le retour.",
++  "9b68be0b7cbc7730": "Fermez ce qui utilise ces ports, ou redémarrez T3 Code.",
++  "110bfa83daf48343": "Choix des deux sens",
++  "293accd84432f5ad": "Écoute sur le loopback Windows pour le retour",
++  "ee0003dc6696ffe6": "Obtention d’un code d’association auprès de WSL",
++  "18ea7522fced04ba": [
++    "À l’écoute sur ",
++    ["url"],
++    ". Obtention d’un code d’association auprès de WSL"
++  ],
++  "a836616f15266d10": "Vérification de l’identité de WSL via le pont et association",
++  "2aede86b19c723b9": "Les deux sens exigent d’abord que le sens de WSL vers Windows soit connecté.",
++  "2d9cb6aa86349ae4": "Le backend WSL exécute un runtime T3 Code qui ne peut pas porter le retour. Recompilez l’application personnalisée.",
++  "e3422d558ed8e760": "Le backend Windows exécute un serveur T3 Code sans pont d’hôte. Recompilez l’application personnalisée."
+ }
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index a9d96f6188..1ef0345ddd 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -22325,5 +22325,82 @@
+   "8a7fde7c3ead39fc": "レビューガイドの準備ができました",
+   "6d7f7e9d1c304fbf": "レビューガイドの作成に失敗しました",
+   "3c0251c48f1b09b1": "ガイドを開く",
+-  "f105ebba00bd4f07": "レビューガイドを開始できませんでした"
++  "f105ebba00bd4f07": "レビューガイドを開始できませんでした",
++  "db22418fec5a1a4d": ["ホストブリッジ（双方向） · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    ["source"],
++    " と ",
++    ["target"],
++    " の間のホストブリッジ（双方向）。",
++    ["source"],
++    " から ",
++    ["target"],
++    "：",
++    ["status"],
++    "。",
++    ["target"],
++    " から ",
++    ["source"],
++    "：",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    ["wsl"],
++    " と ",
++    ["windows"],
++    " の間のリンクを双方向とも取り消しますか？どちら側のエージェントも相手側で作業を開始できなくなり、ブリッジはオフになります。ペアリングし直すまで再接続されません。"
++  ],
++  "9c42f1b8a9986e7b": [
++    "このコンピューターで ",
++    ["windows"],
++    " から ",
++    ["wsl"],
++    " へのリンクも作成しますか？Windows のエージェントが、選んだアクセスの範囲で WSL の作業を開始できるようになります。WSL は自分のサインインと承認を保ちます。このコンピューターの外には何も出ません。"
++  ],
++  "c8c4f8a0973ef708": [
++    "WSL バックエンドが、戻り方向をペアリングした環境とは別の環境として応答しています。古いリンクを削除して ",
++    ["wsl"],
++    " とペアリングしますか？"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " から ", ["wsl"], " へ作業を委任できるようになりました"],
++  "da77890073f6f96e": [
++    "一方向だけにしますか？",
++    ["windows"],
++    " から ",
++    ["wsl"],
++    " へのリンクが取り消され、Windows のエージェントは WSL で作業を開始できなくなります。WSL のエージェントは Windows へのリンクをそのまま使えます。"
++  ],
++  "66e72a5ee447f539": "戻り方向を取り消せませんでした",
++  "b145e4498708b402": "戻り方向をペアリング",
++  "378d7fad5b775524": "方向",
++  "c7618246bcae6750": "Windows から WSL：ペアリング中…",
++  "4061d3851881767b": ["Windows から WSL：", ["status"]],
++  "116b6de4932b55d1": "双方向",
++  "4db4ee0ab53e1997": "WSL から Windows",
++  "2e71bf63cd8659c4": "変更すると、新しいレベルで戻り方向をペアリングし直します。",
++  "7e4f80e66177a387": "WSL での Windows エージェントのアクセス",
++  "19b8be8be415f35e": "戻り方向",
++  "74091107b68871a4": "戻り方向の待ち受け先（Windows ループバック）",
++  "15b50a78f4a44475": "戻り方向の WSL 環境",
++  "55eb4d757829bb03": "WSL バックエンドのポート（WSL ループバック）",
++  "49b2a710e1448021": "WSL バックエンドが、ペアリングした環境とは別の環境として応答しています。",
++  "de86db97152d1b81": "変更を確認してから、戻り方向をペアリングし直してください。",
++  "0635181ee734c26a": "WSL からペアリングコードを取得できませんでした。",
++  "164adfa0d0a4d033": "このアプリが WSL のアクセスを管理できることを確認してから、もう一度お試しください。",
++  "e63749f8d385af86": "戻り方向のポートで応答したのはこの WSL バックエンドではありませんでした。",
++  "470bb96812a20cc1": "Windows からブリッジ経由で WSL に到達できませんでした。",
++  "1b82fb6f5c848b7a": "WSL がペアリングを拒否しました。",
++  "77437cb6175d1acc": "Desktop が戻り方向の待ち受けを開始しませんでした。",
++  "439ddcde12a40084": "WSL ランタイムは戻り方向を扱えません。",
++  "cda174c680516f26": "カスタマイズ版アプリを再ビルドしてから、もう一度お試しください。",
++  "89c98954f4d84e2c": "戻り方向に使える Windows ループバックのポートが空いていませんでした。",
++  "9b68be0b7cbc7730": "それらのポートを使っているものを終了するか、T3 Code を再起動してください。",
++  "110bfa83daf48343": "双方向に切り替えています",
++  "293accd84432f5ad": "戻り方向のために Windows ループバックで待ち受けています",
++  "ee0003dc6696ffe6": "WSL からペアリングコードを取得しています",
++  "18ea7522fced04ba": [["url"], " で待ち受け中。WSL からペアリングコードを取得しています"],
++  "a836616f15266d10": "ブリッジ経由で WSL の ID を確認し、ペアリングしています",
++  "2aede86b19c723b9": "双方向にするには、まず WSL から Windows への方向が接続済みである必要があります。",
++  "2d9cb6aa86349ae4": "WSL バックエンドは戻り方向を扱えない T3 Code ランタイムで動作しています。カスタマイズ版アプリを再ビルドしてください。",
++  "e3422d558ed8e760": "Windows バックエンドはホストブリッジのない T3 Code サーバーで動作しています。カスタマイズ版アプリを再ビルドしてください。"
+ }
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 7902c00fc4..d120e1f069 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -22154,5 +22154,82 @@
+   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
+   "6d7f7e9d1c304fbf": "검토 가이드 실패",
+   "3c0251c48f1b09b1": "가이드 열기",
+-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
++  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
++  "db22418fec5a1a4d": ["호스트 브리지, 양방향 · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    ["source"],
++    "와(과) ",
++    ["target"],
++    " 사이의 호스트 브리지, 양방향. ",
++    ["source"],
++    "에서 ",
++    ["target"],
++    "(으)로: ",
++    ["status"],
++    ". ",
++    ["target"],
++    "에서 ",
++    ["source"],
++    "(으)로: ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    ["wsl"],
++    "와(과) ",
++    ["windows"],
++    " 사이의 연결을 양방향 모두 해제할까요? 어느 쪽 에이전트도 상대편에서 작업을 시작할 수 없게 되고 브리지가 꺼집니다. 직접 페어링하기 전에는 다시 페어링되지 않습니다."
++  ],
++  "9c42f1b8a9986e7b": [
++    "이 컴퓨터에서 ",
++    ["windows"],
++    "도 ",
++    ["wsl"],
++    "(으)로 거꾸로 연결할까요? Windows의 에이전트가 선택한 접근 권한 안에서 WSL 작업을 시작할 수 있게 됩니다. WSL은 자체 로그인과 승인을 유지합니다. 이 컴퓨터 밖으로 나가는 것은 없습니다."
++  ],
++  "c8c4f8a0973ef708": [
++    "WSL 백엔드가 역방향을 페어링한 환경과 다른 환경으로 응답합니다. 이전 연결을 지우고 ",
++    ["wsl"],
++    "와(과) 페어링할까요?"
++  ],
++  "a7c973bfd31e4b2a": ["이제 ", ["windows"], "에서 ", ["wsl"], "(으)로 작업을 위임할 수 있습니다"],
++  "da77890073f6f96e": [
++    "한 방향만 사용할까요? ",
++    ["windows"],
++    "에서 ",
++    ["wsl"],
++    "(으)로의 연결이 해제되어 Windows의 에이전트는 더 이상 WSL에서 작업을 시작할 수 없습니다. WSL의 에이전트는 Windows로의 연결을 그대로 유지합니다."
++  ],
++  "66e72a5ee447f539": "역방향을 해제하지 못했습니다",
++  "b145e4498708b402": "역방향 페어링",
++  "378d7fad5b775524": "방향",
++  "c7618246bcae6750": "Windows에서 WSL로: 페어링 중…",
++  "4061d3851881767b": ["Windows에서 WSL로: ", ["status"]],
++  "116b6de4932b55d1": "양방향",
++  "4db4ee0ab53e1997": "WSL에서 Windows로",
++  "2e71bf63cd8659c4": "변경하면 새 수준으로 역방향을 다시 페어링합니다.",
++  "7e4f80e66177a387": "WSL에서 Windows 에이전트의 접근 권한",
++  "19b8be8be415f35e": "역방향",
++  "74091107b68871a4": "역방향 수신 위치(Windows 루프백)",
++  "15b50a78f4a44475": "역방향 WSL 환경",
++  "55eb4d757829bb03": "WSL 백엔드 포트(WSL 루프백)",
++  "49b2a710e1448021": "WSL 백엔드가 페어링한 환경과 다른 환경으로 응답합니다.",
++  "de86db97152d1b81": "변경 사항을 확인한 다음 역방향을 다시 페어링하세요.",
++  "0635181ee734c26a": "WSL에서 페어링 코드를 받지 못했습니다.",
++  "164adfa0d0a4d033": "이 앱이 WSL에서 접근 권한을 관리할 수 있는지 확인한 다음 다시 시도하세요.",
++  "e63749f8d385af86": "역방향 포트에서 이 WSL 백엔드가 아닌 다른 것이 응답했습니다.",
++  "470bb96812a20cc1": "Windows가 브리지를 통해 WSL에 연결하지 못했습니다.",
++  "1b82fb6f5c848b7a": "WSL이 페어링을 거부했습니다.",
++  "77437cb6175d1acc": "Desktop이 역방향 수신을 시작하지 않았습니다.",
++  "439ddcde12a40084": "WSL 런타임이 역방향을 처리할 수 없습니다.",
++  "cda174c680516f26": "사용자 지정 앱을 다시 빌드한 다음 다시 시도하세요.",
++  "89c98954f4d84e2c": "역방향에 쓸 수 있는 Windows 루프백 포트가 없었습니다.",
++  "9b68be0b7cbc7730": "해당 포트를 쓰는 프로그램을 닫거나 T3 Code를 다시 시작하세요.",
++  "110bfa83daf48343": "양방향으로 전환하는 중",
++  "293accd84432f5ad": "역방향을 위해 Windows 루프백에서 수신하는 중",
++  "ee0003dc6696ffe6": "WSL에서 페어링 코드를 받는 중",
++  "18ea7522fced04ba": [["url"], "에서 수신 중. WSL에서 페어링 코드를 받는 중"],
++  "a836616f15266d10": "브리지를 통해 WSL의 ID를 확인하고 페어링하는 중",
++  "2aede86b19c723b9": "양방향을 사용하려면 먼저 WSL에서 Windows로의 방향이 연결되어 있어야 합니다.",
++  "2d9cb6aa86349ae4": "WSL 백엔드가 역방향을 처리할 수 없는 T3 Code 런타임으로 실행 중입니다. 사용자 지정 앱을 다시 빌드하세요.",
++  "e3422d558ed8e760": "Windows 백엔드가 호스트 브리지가 없는 T3 Code 서버로 실행 중입니다. 사용자 지정 앱을 다시 빌드하세요."
+ }
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 5926de63e1..04075e3105 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -24979,5 +24979,84 @@
+   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
+   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
+   "3c0251c48f1b09b1": "Otwórz przewodnik",
+-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
++  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
++  "db22418fec5a1a4d": ["Most hosta, w obie strony · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Most hosta między ",
++    ["source"],
++    " a ",
++    ["target"],
++    ", w obie strony. ",
++    ["source"],
++    " do ",
++    ["target"],
++    ": ",
++    ["status"],
++    ". ",
++    ["target"],
++    " do ",
++    ["source"],
++    ": ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "Cofnąć połączenia między ",
++    ["wsl"],
++    " a ",
++    ["windows"],
++    " w obie strony? Agenci po żadnej stronie nie będą mogli już rozpoczynać pracy po drugiej, a most zostanie wyłączony. Nie zostanie sparowany ponownie, dopóki go nie sparujesz."
++  ],
++  "9c42f1b8a9986e7b": [
++    "Połączyć też ",
++    ["windows"],
++    " z powrotem z ",
++    ["wsl"],
++    " na tym komputerze? Agenci w Windows będą mogli rozpoczynać pracę w WSL w zakresie wybranego dostępu. WSL zachowuje własne logowania i zatwierdzenia. Nic nie opuszcza tego komputera."
++  ],
++  "c8c4f8a0973ef708": [
++    "Backend WSL odpowiada teraz jako inne środowisko niż to, z którym sparowano drogę powrotną. Zapomnieć stare połączenie i sparować z ",
++    ["wsl"],
++    "?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " może teraz przekazywać pracę do ", ["wsl"]],
++  "da77890073f6f96e": [
++    "Używać tylko jednego kierunku? Połączenie z ",
++    ["windows"],
++    " z powrotem do ",
++    ["wsl"],
++    " zostanie cofnięte, więc agenci w Windows nie będą już mogli rozpoczynać pracy w WSL. Agenci w WSL zachowują połączenie z Windows."
++  ],
++  "66e72a5ee447f539": "Nie udało się cofnąć drogi powrotnej",
++  "b145e4498708b402": "Sparuj drogę powrotną",
++  "378d7fad5b775524": "Kierunek",
++  "c7618246bcae6750": "Windows do WSL: parowanie…",
++  "4061d3851881767b": ["Windows do WSL: ", ["status"]],
++  "116b6de4932b55d1": "Oba kierunki",
++  "4db4ee0ab53e1997": "WSL do Windows",
++  "2e71bf63cd8659c4": "Zmiana ponownie paruje drogę powrotną na nowym poziomie.",
++  "7e4f80e66177a387": "Dostęp agentów Windows w WSL",
++  "19b8be8be415f35e": "Droga powrotna",
++  "74091107b68871a4": "Droga powrotna nasłuchuje na (loopback Windows)",
++  "15b50a78f4a44475": "Droga powrotna do środowiska WSL",
++  "55eb4d757829bb03": "Port backendu WSL (loopback WSL)",
++  "49b2a710e1448021": "Backend WSL odpowiada jako inne środowisko niż sparowane.",
++  "de86db97152d1b81": "Sprawdź zmianę, a potem ponownie sparuj drogę powrotną.",
++  "0635181ee734c26a": "WSL nie podał kodu parowania.",
++  "164adfa0d0a4d033": "Sprawdź, czy ta aplikacja może zarządzać dostępem w WSL, a potem spróbuj ponownie.",
++  "e63749f8d385af86": "Na porcie drogi powrotnej odpowiedziało coś innego niż ten backend WSL.",
++  "470bb96812a20cc1": "Windows nie mógł połączyć się z WSL przez most.",
++  "1b82fb6f5c848b7a": "WSL odrzucił parowanie.",
++  "77437cb6175d1acc": "Desktop nie zaczął nasłuchiwać dla drogi powrotnej.",
++  "439ddcde12a40084": "Środowisko uruchomieniowe WSL nie obsługuje drogi powrotnej.",
++  "cda174c680516f26": "Zbuduj ponownie dostosowaną aplikację, a potem spróbuj ponownie.",
++  "89c98954f4d84e2c": "Żaden port loopback Windows nie był wolny dla drogi powrotnej.",
++  "9b68be0b7cbc7730": "Zamknij to, co używa tych portów, albo uruchom ponownie T3 Code.",
++  "110bfa83daf48343": "Wybieranie obu kierunków",
++  "293accd84432f5ad": "Nasłuchiwanie na loopbacku Windows dla drogi powrotnej",
++  "ee0003dc6696ffe6": "Pobieranie kodu parowania z WSL",
++  "18ea7522fced04ba": ["Nasłuchuje na ", ["url"], ". Pobieranie kodu parowania z WSL"],
++  "a836616f15266d10": "Sprawdzanie tożsamości WSL przez most i parowanie",
++  "2aede86b19c723b9": "Oba kierunki wymagają najpierw połączonego kierunku z WSL do Windows.",
++  "2d9cb6aa86349ae4": "Backend WSL działa na środowisku uruchomieniowym T3 Code, które nie obsługuje drogi powrotnej. Zbuduj ponownie dostosowaną aplikację.",
++  "e3422d558ed8e760": "Backend Windows działa na serwerze T3 Code bez mostu hosta. Zbuduj ponownie dostosowaną aplikację."
+ }
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 2fb08d786f..8b47210005 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -23356,5 +23356,84 @@
+   "8a7fde7c3ead39fc": "Guia de revisão pronto",
+   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
+   "3c0251c48f1b09b1": "Abrir guia",
+-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
++  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
++  "db22418fec5a1a4d": ["Ponte de host, nos dois sentidos · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Ponte de host entre ",
++    ["source"],
++    " e ",
++    ["target"],
++    ", nos dois sentidos. ",
++    ["source"],
++    " para ",
++    ["target"],
++    ": ",
++    ["status"],
++    ". ",
++    ["target"],
++    " para ",
++    ["source"],
++    ": ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "Revogar os vínculos entre ",
++    ["wsl"],
++    " e ",
++    ["windows"],
++    " nos dois sentidos? Os agentes de nenhum lado poderão iniciar trabalho no outro, e a ponte é desligada. Ela não é pareada de novo até você parear."
++  ],
++  "9c42f1b8a9986e7b": [
++    "Vincular também ",
++    ["windows"],
++    " de volta ao ",
++    ["wsl"],
++    " neste computador? Os agentes no Windows poderão iniciar trabalho no WSL, até o acesso que você escolheu. O WSL mantém seus próprios logins e aprovações. Nada sai deste computador."
++  ],
++  "c8c4f8a0973ef708": [
++    "O backend do WSL agora responde como um ambiente diferente daquele com que o caminho de volta foi pareado. Esquecer o vínculo antigo e parear com ",
++    ["wsl"],
++    "?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " agora pode delegar trabalho para ", ["wsl"]],
++  "da77890073f6f96e": [
++    "Usar só um sentido? O vínculo de ",
++    ["windows"],
++    " de volta para ",
++    ["wsl"],
++    " é revogado, então os agentes no Windows não poderão mais iniciar trabalho no WSL. Os agentes no WSL mantêm o vínculo com o Windows."
++  ],
++  "66e72a5ee447f539": "Não foi possível revogar o caminho de volta",
++  "b145e4498708b402": "Parear o caminho de volta",
++  "378d7fad5b775524": "Sentido",
++  "c7618246bcae6750": "Windows para WSL: pareando…",
++  "4061d3851881767b": ["Windows para WSL: ", ["status"]],
++  "116b6de4932b55d1": "Os dois sentidos",
++  "4db4ee0ab53e1997": "WSL para Windows",
++  "2e71bf63cd8659c4": "Mudar pareia o caminho de volta de novo no novo nível.",
++  "7e4f80e66177a387": "Acesso dos agentes do Windows no WSL",
++  "19b8be8be415f35e": "Caminho de volta",
++  "74091107b68871a4": "Caminho de volta escutando em (loopback do Windows)",
++  "15b50a78f4a44475": "Caminho de volta para o ambiente WSL",
++  "55eb4d757829bb03": "Porta do backend do WSL (loopback do WSL)",
++  "49b2a710e1448021": "O backend do WSL responde como um ambiente diferente do pareado.",
++  "de86db97152d1b81": "Revise a mudança e pareie o caminho de volta de novo.",
++  "0635181ee734c26a": "O WSL não forneceu um código de pareamento.",
++  "164adfa0d0a4d033": "Verifique se este app pode gerenciar o acesso no WSL e tente de novo.",
++  "e63749f8d385af86": "Outra coisa respondeu na porta do caminho de volta, não este backend do WSL.",
++  "470bb96812a20cc1": "O Windows não conseguiu alcançar o WSL pela ponte.",
++  "1b82fb6f5c848b7a": "O WSL recusou o pareamento.",
++  "77437cb6175d1acc": "O Desktop não começou a escutar para o caminho de volta.",
++  "439ddcde12a40084": "O runtime do WSL não consegue levar o caminho de volta.",
++  "cda174c680516f26": "Recompile o app personalizado e tente de novo.",
++  "89c98954f4d84e2c": "Nenhuma porta de loopback do Windows estava livre para o caminho de volta.",
++  "9b68be0b7cbc7730": "Feche o que usa essas portas ou reinicie o T3 Code.",
++  "110bfa83daf48343": "Escolhendo os dois sentidos",
++  "293accd84432f5ad": "Escutando no loopback do Windows para o caminho de volta",
++  "ee0003dc6696ffe6": "Obtendo um código de pareamento do WSL",
++  "18ea7522fced04ba": ["Escutando em ", ["url"], ". Obtendo um código de pareamento do WSL"],
++  "a836616f15266d10": "Verificando a identidade do WSL pela ponte e pareando",
++  "2aede86b19c723b9": "Os dois sentidos precisam primeiro do sentido do WSL para o Windows conectado.",
++  "2d9cb6aa86349ae4": "O backend do WSL executa um runtime do T3 Code que não consegue levar o caminho de volta. Recompile o app personalizado.",
++  "e3422d558ed8e760": "O backend do Windows executa um servidor do T3 Code sem a ponte de host. Recompile o app personalizado."
+ }
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index d310d5ae53..ff6779fcb6 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -24815,5 +24815,84 @@
+   "8a7fde7c3ead39fc": "Гид по ревью готов",
+   "6d7f7e9d1c304fbf": "Не удалось создать гид по ревью",
+   "3c0251c48f1b09b1": "Открыть гид",
+-  "f105ebba00bd4f07": "Не удалось запустить гид по ревью"
++  "f105ebba00bd4f07": "Не удалось запустить гид по ревью",
++  "db22418fec5a1a4d": ["Мост к хосту, в обе стороны · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Мост к хосту между ",
++    ["source"],
++    " и ",
++    ["target"],
++    ", в обе стороны. ",
++    ["source"],
++    " → ",
++    ["target"],
++    ": ",
++    ["status"],
++    ". ",
++    ["target"],
++    " → ",
++    ["source"],
++    ": ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "Отозвать связи между ",
++    ["wsl"],
++    " и ",
++    ["windows"],
++    " в обе стороны? Агенты ни с одной стороны больше не смогут запускать работу на другой, и мост выключится. Он не будет сопряжён снова, пока вы этого не сделаете."
++  ],
++  "9c42f1b8a9986e7b": [
++    "Связать также ",
++    ["windows"],
++    " обратно с ",
++    ["wsl"],
++    " на этом компьютере? Агенты в Windows смогут запускать работу в WSL в пределах выбранного доступа. WSL сохраняет свои входы и подтверждения. Ничего не покидает этот компьютер."
++  ],
++  "c8c4f8a0973ef708": [
++    "Бэкенд WSL теперь отвечает как другое окружение, не то, с которым был сопряжён обратный путь. Забыть старую связь и выполнить сопряжение с ",
++    ["wsl"],
++    "?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " теперь может передавать работу в ", ["wsl"]],
++  "da77890073f6f96e": [
++    "Оставить только одно направление? Связь из ",
++    ["windows"],
++    " обратно в ",
++    ["wsl"],
++    " будет отозвана, и агенты в Windows больше не смогут запускать работу в WSL. Агенты в WSL сохранят связь с Windows."
++  ],
++  "66e72a5ee447f539": "Не удалось отозвать обратный путь",
++  "b145e4498708b402": "Сопрячь обратный путь",
++  "378d7fad5b775524": "Направление",
++  "c7618246bcae6750": "Windows → WSL: сопряжение…",
++  "4061d3851881767b": ["Windows → WSL: ", ["status"]],
++  "116b6de4932b55d1": "В обе стороны",
++  "4db4ee0ab53e1997": "WSL → Windows",
++  "2e71bf63cd8659c4": "Изменение заново сопрягает обратный путь с новым уровнем.",
++  "7e4f80e66177a387": "Доступ агентов Windows в WSL",
++  "19b8be8be415f35e": "Обратный путь",
++  "74091107b68871a4": "Обратный путь слушает (loopback Windows)",
++  "15b50a78f4a44475": "Обратный путь к окружению WSL",
++  "55eb4d757829bb03": "Порт бэкенда WSL (loopback WSL)",
++  "49b2a710e1448021": "Бэкенд WSL отвечает как другое окружение, не сопряжённое.",
++  "de86db97152d1b81": "Проверьте изменение и снова сопрягите обратный путь.",
++  "0635181ee734c26a": "WSL не выдал код сопряжения.",
++  "164adfa0d0a4d033": "Проверьте, что это приложение может управлять доступом в WSL, и попробуйте снова.",
++  "e63749f8d385af86": "На порту обратного пути ответило что-то другое, а не этот бэкенд WSL.",
++  "470bb96812a20cc1": "Windows не смог достучаться до WSL через мост.",
++  "1b82fb6f5c848b7a": "WSL отклонил сопряжение.",
++  "77437cb6175d1acc": "Desktop не начал слушать для обратного пути.",
++  "439ddcde12a40084": "Среда выполнения WSL не поддерживает обратный путь.",
++  "cda174c680516f26": "Пересоберите настроенное приложение и попробуйте снова.",
++  "89c98954f4d84e2c": "Для обратного пути не нашлось свободного порта loopback Windows.",
++  "9b68be0b7cbc7730": "Закройте то, что занимает эти порты, или перезапустите T3 Code.",
++  "110bfa83daf48343": "Выбор обоих направлений",
++  "293accd84432f5ad": "Ожидание подключений на loopback Windows для обратного пути",
++  "ee0003dc6696ffe6": "Получение кода сопряжения от WSL",
++  "18ea7522fced04ba": ["Слушает ", ["url"], ". Получение кода сопряжения от WSL"],
++  "a836616f15266d10": "Проверка идентичности WSL через мост и сопряжение",
++  "2aede86b19c723b9": "Для обоих направлений сначала нужно подключённое направление из WSL в Windows.",
++  "2d9cb6aa86349ae4": "Бэкенд WSL работает на среде выполнения T3 Code, которая не поддерживает обратный путь. Пересоберите настроенное приложение.",
++  "e3422d558ed8e760": "Бэкенд Windows работает на сервере T3 Code без моста к хосту. Пересоберите настроенное приложение."
+ }
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 38e9a93a1a..c4455d485d 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -23189,5 +23189,84 @@
+   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
+   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
+   "3c0251c48f1b09b1": "Öppna guiden",
+-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
++  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
++  "db22418fec5a1a4d": ["Värdbrygga, åt båda håll · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    "Värdbrygga mellan ",
++    ["source"],
++    " och ",
++    ["target"],
++    ", åt båda håll. ",
++    ["source"],
++    " till ",
++    ["target"],
++    ": ",
++    ["status"],
++    ". ",
++    ["target"],
++    " till ",
++    ["source"],
++    ": ",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "Återkalla länkarna mellan ",
++    ["wsl"],
++    " och ",
++    ["windows"],
++    " åt båda håll? Agenter på ingen sida kan längre starta arbete på den andra, och bryggan stängs av. Den parkopplas inte igen förrän du parkopplar den."
++  ],
++  "9c42f1b8a9986e7b": [
++    "Länka även ",
++    ["windows"],
++    " tillbaka till ",
++    ["wsl"],
++    " på den här datorn? Agenter i Windows kan då starta arbete i WSL, upp till den åtkomst du valde. WSL behåller sina egna inloggningar och godkännanden. Inget lämnar den här datorn."
++  ],
++  "c8c4f8a0973ef708": [
++    "WSL-backenden svarar nu som en annan miljö än den vägen tillbaka parkopplades med. Glöm den gamla länken och parkoppla med ",
++    ["wsl"],
++    "?"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " kan nu delegera arbete till ", ["wsl"]],
++  "da77890073f6f96e": [
++    "Bara en riktning? Länken från ",
++    ["windows"],
++    " tillbaka till ",
++    ["wsl"],
++    " återkallas, så agenter i Windows kan inte längre starta arbete i WSL. Agenter i WSL behåller sin länk till Windows."
++  ],
++  "66e72a5ee447f539": "Kunde inte återkalla vägen tillbaka",
++  "b145e4498708b402": "Parkoppla vägen tillbaka",
++  "378d7fad5b775524": "Riktning",
++  "c7618246bcae6750": "Windows till WSL: parkopplar…",
++  "4061d3851881767b": ["Windows till WSL: ", ["status"]],
++  "116b6de4932b55d1": "Båda riktningarna",
++  "4db4ee0ab53e1997": "WSL till Windows",
++  "2e71bf63cd8659c4": "En ändring parkopplar vägen tillbaka igen på den nya nivån.",
++  "7e4f80e66177a387": "Åtkomst för Windows-agenter i WSL",
++  "19b8be8be415f35e": "Vägen tillbaka",
++  "74091107b68871a4": "Vägen tillbaka lyssnar på (Windows-loopback)",
++  "15b50a78f4a44475": "Vägen tillbaka till WSL-miljön",
++  "55eb4d757829bb03": "WSL-backendens port (WSL-loopback)",
++  "49b2a710e1448021": "WSL-backenden svarar som en annan miljö än den parkopplade.",
++  "de86db97152d1b81": "Granska ändringen och parkoppla sedan vägen tillbaka igen.",
++  "0635181ee734c26a": "WSL gav ingen parkopplingskod.",
++  "164adfa0d0a4d033": "Kontrollera att den här appen får hantera åtkomst i WSL och försök sedan igen.",
++  "e63749f8d385af86": "Något annat svarade på vägen tillbakas port, inte den här WSL-backenden.",
++  "470bb96812a20cc1": "Windows kunde inte nå WSL via bryggan.",
++  "1b82fb6f5c848b7a": "WSL avvisade parkopplingen.",
++  "77437cb6175d1acc": "Desktop började inte lyssna för vägen tillbaka.",
++  "439ddcde12a40084": "WSL-körmiljön kan inte bära vägen tillbaka.",
++  "cda174c680516f26": "Bygg om den anpassade appen och försök sedan igen.",
++  "89c98954f4d84e2c": "Ingen Windows-loopbackport var ledig för vägen tillbaka.",
++  "9b68be0b7cbc7730": "Stäng det som använder de portarna, eller starta om T3 Code.",
++  "110bfa83daf48343": "Väljer båda riktningarna",
++  "293accd84432f5ad": "Lyssnar på Windows-loopback för vägen tillbaka",
++  "ee0003dc6696ffe6": "Hämtar en parkopplingskod från WSL",
++  "18ea7522fced04ba": ["Lyssnar på ", ["url"], ". Hämtar en parkopplingskod från WSL"],
++  "a836616f15266d10": "Kontrollerar WSL:s identitet via bryggan och parkopplar",
++  "2aede86b19c723b9": "Båda riktningarna kräver först att riktningen från WSL till Windows är ansluten.",
++  "2d9cb6aa86349ae4": "WSL-backenden kör en T3 Code-körmiljö som inte kan bära vägen tillbaka. Bygg om den anpassade appen.",
++  "e3422d558ed8e760": "Windows-backenden kör en T3 Code-server utan värdbrygga. Bygg om den anpassade appen."
+ }
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index db1ccf8884..8584f47ad3 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -21766,5 +21766,83 @@
+   "8a7fde7c3ead39fc": "审查导览已就绪",
+   "6d7f7e9d1c304fbf": "审查导览生成失败",
+   "3c0251c48f1b09b1": "打开导览",
+-  "f105ebba00bd4f07": "无法开始生成审查导览"
++  "f105ebba00bd4f07": "无法开始生成审查导览",
++  "db22418fec5a1a4d": ["主机桥，双向 · ", ["status"], " / ", ["back"]],
++  "35639b2962723f57": [
++    ["source"],
++    " 与 ",
++    ["target"],
++    " 之间的主机桥，双向。",
++    ["source"],
++    " 到 ",
++    ["target"],
++    "：",
++    ["status"],
++    "。",
++    ["target"],
++    " 到 ",
++    ["source"],
++    "：",
++    ["back"]
++  ],
++  "81b2e8338bc104f3": [
++    "要撤销 ",
++    ["wsl"],
++    " 与 ",
++    ["windows"],
++    " 之间的双向链接吗？双方的代理都将无法在对方开始工作，主机桥也会关闭。除非你重新配对，否则不会再次配对。"
++  ],
++  "9c42f1b8a9986e7b": [
++    "也要在这台电脑上把 ",
++    ["windows"],
++    " 反向链接到 ",
++    ["wsl"],
++    " 吗？Windows 上的代理将能在你选择的访问权限内于 WSL 开始工作。WSL 保留自己的登录和审批。任何内容都不会离开这台电脑。"
++  ],
++  "c8c4f8a0973ef708": [
++    "WSL 后端现在以不同于反向配对时的环境身份响应。要忘记旧链接并与 ",
++    ["wsl"],
++    " 配对吗？"
++  ],
++  "a7c973bfd31e4b2a": [["windows"], " 现在可以把工作委派给 ", ["wsl"]],
++  "da77890073f6f96e": [
++    "只使用单向吗？从 ",
++    ["windows"],
++    " 反向到 ",
++    ["wsl"],
++    " 的链接将被撤销，Windows 上的代理将无法再在 WSL 开始工作。WSL 中的代理保留到 Windows 的链接。"
++  ],
++  "66e72a5ee447f539": "无法撤销反向链接",
++  "b145e4498708b402": "配对反向",
++  "378d7fad5b775524": "方向",
++  "c7618246bcae6750": "Windows 到 WSL：正在配对…",
++  "4061d3851881767b": ["Windows 到 WSL：", ["status"]],
++  "116b6de4932b55d1": "双向",
++  "4db4ee0ab53e1997": "WSL 到 Windows",
++  "2e71bf63cd8659c4": "更改后会以新的级别重新配对反向。",
++  "7e4f80e66177a387": "Windows 代理在 WSL 中的访问权限",
++  "19b8be8be415f35e": "反向",
++  "74091107b68871a4": "反向监听位置（Windows 回环）",
++  "15b50a78f4a44475": "反向的 WSL 环境",
++  "55eb4d757829bb03": "WSL 后端端口（WSL 回环）",
++  "49b2a710e1448021": "WSL 后端以不同于已配对环境的身份响应。",
++  "de86db97152d1b81": "请检查这项变更，然后重新配对反向。",
++  "0635181ee734c26a": "WSL 没有提供配对码。",
++  "164adfa0d0a4d033": "请确认此应用可以管理 WSL 上的访问权限，然后再试一次。",
++  "e63749f8d385af86": "在反向端口上应答的是其他程序，而不是这个 WSL 后端。",
++  "470bb96812a20cc1": "Windows 无法通过桥连到 WSL。",
++  "1b82fb6f5c848b7a": "WSL 拒绝了配对。",
++  "77437cb6175d1acc": "Desktop 没有开始为反向监听。",
++  "439ddcde12a40084": "WSL 运行时无法承载反向。",
++  "cda174c680516f26": "请重新构建自定义应用，然后再试一次。",
++  "89c98954f4d84e2c": "没有可用于反向的 Windows 回环端口。",
++  "9b68be0b7cbc7730": "请关闭占用这些端口的程序，或重启 T3 Code。",
++  "110bfa83daf48343": "正在切换为双向",
++  "293accd84432f5ad": "正在 Windows 回环上为反向监听",
++  "ee0003dc6696ffe6": "正在从 WSL 获取配对码",
++  "18ea7522fced04ba": ["正在 ", ["url"], " 监听。正在从 WSL 获取配对码"],
++  "a836616f15266d10": "正在通过桥确认 WSL 的身份并配对",
++  "2aede86b19c723b9": "双向需要先连通从 WSL 到 Windows 的方向。",
++  "2d9cb6aa86349ae4": "WSL 后端运行的 T3 Code 运行时无法承载反向。请重新构建自定义应用。",
++  "e3422d558ed8e760": "Windows 后端运行的 T3 Code 服务器没有主机桥。请重新构建自定义应用。"
+ }
+diff --git a/apps/web/src/state/hostBridge.test.ts b/apps/web/src/state/hostBridge.test.ts
+index 679f3ea007..adeac842da 100644
+--- a/apps/web/src/state/hostBridge.test.ts
++++ b/apps/web/src/state/hostBridge.test.ts
+@@ -16,7 +16,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+     Cause.squash(result.cause),
+ }));
+ 
+-const { pairHostBridge, dismissHostBridgePairing } = await import("./hostBridge");
++const { pairHostBridge, pairHostBridgeBack, oneWayHostBridge, dismissHostBridgePairing } =
++  await import("./hostBridge");
+ 
+ const wslId = EnvironmentId.make("env-wsl");
+ const base: DesktopHostBridgeState = {
+@@ -82,7 +83,44 @@ beforeEach(() => {
+   mint.mockReset();
+   runCommand.mockReset();
+   dismissHostBridgePairing();
++  dismissHostBridgePairing("back");
+ });
++
++const windowsId = EnvironmentId.make("env-windows");
++
++/** A Desktop whose way back listens once both directions are chosen, or ends `as` when given. */
++function fakeBothDesktop(as?: Partial<DesktopHostBridgeState["reverse"]>) {
++  let state: DesktopHostBridgeState = listening;
++  const sets: Array<DesktopHostBridgeSetInput> = [];
++  const desktop = {
++    getHostBridgeState: vi.fn(async () => state),
++    setHostBridge: vi.fn(async (input: DesktopHostBridgeSetInput) => {
++      sets.push(input);
++      if (input.direction !== undefined) {
++        state = {
++          ...state,
++          direction: input.direction,
++          reverse: {
++            ...state.reverse,
++            ...(input.direction === "both"
++              ? {
++                  phase: "listening" as const,
++                  url: "http://127.0.0.1:13783",
++                  wslEnvironmentId: "env-wsl",
++                  wslLabel: "Same Name",
++                  ...as,
++                }
++              : { phase: "off" as const, url: null }),
++          },
++        };
++      }
++      if (input.failure !== undefined) state = { ...state, lastError: input.failure };
++      return state;
++    }),
++  };
++  vi.stubGlobal("window", { desktopBridge: desktop });
++  return { desktop, sets };
++}
+ afterEach(() => {
+   vi.unstubAllGlobals();
+   vi.useRealTimers();
+@@ -142,3 +180,62 @@ describe("pairHostBridge", () => {
+     });
+   });
+ });
++
++describe("pairHostBridgeBack", () => {
++  it("chooses both directions, then mints on WSL and links from Windows through the Desktop", async () => {
++    const { sets } = fakeBothDesktop();
++    mint.mockResolvedValue(Result.succeed("CODE-3"));
++    runCommand.mockResolvedValue({ _tag: "Success", value: { label: "Same Name" } });
++    expect(await pairHostBridgeBack({ windowsEnvironmentId: windowsId, access: "auto" })).toBe(
++      true,
++    );
++    expect(sets[0]).toEqual({ enabled: true, direction: "both", failure: null });
++    expect(mint).toHaveBeenCalledWith("env-wsl", "auto");
++    const [, , link] = runCommand.mock.calls[0]!;
++    expect(link).toEqual({
++      environmentId: windowsId,
++      input: {
++        url: "http://127.0.0.1:13783",
++        alternateUrls: ["http://127.0.0.1:13784"],
++        pairingCode: "CODE-3",
++        access: "auto",
++        expectedEnvironmentId: "env-wsl",
++        expectedLabel: "Same Name",
++        sameHostBridge: true,
++      },
++    });
++    expect(sets.at(-1)).toEqual({ enabled: true, reverseEnvironmentId: "env-wsl", failure: null });
++  });
++
++  it("names a WSL runtime that cannot carry the way back, and records it", async () => {
++    const { sets } = fakeBothDesktop({
++      phase: "unsupported",
++      url: null,
++      detail: "helper too old",
++    });
++    expect(await pairHostBridgeBack({ windowsEnvironmentId: windowsId, access: "auto" })).toBe(
++      false,
++    );
++    expect(mint).not.toHaveBeenCalled();
++    expect(sets.at(-1)).toEqual({
++      enabled: true,
++      failure: "way back, starting-helper: helper too old",
++    });
++  });
++});
++
++describe("oneWayHostBridge", () => {
++  it("revokes the way back on Windows and keeps the way there", async () => {
++    const { sets } = fakeBothDesktop();
++    runCommand.mockResolvedValue({ _tag: "Success", value: undefined });
++    expect(
++      await oneWayHostBridge({ windowsEnvironmentId: windowsId, backLinkEnvironmentId: wslId }),
++    ).toBeNull();
++    expect(runCommand.mock.calls[0]![2]).toEqual({
++      environmentId: windowsId,
++      input: { environmentId: wslId },
++    });
++    expect(sets.at(-1)).toMatchObject({ direction: "wsl-to-windows", reverseEnvironmentId: null });
++    expect(sets.at(-1)).not.toHaveProperty("environmentId");
++  });
++});
+diff --git a/apps/web/src/state/hostBridge.ts b/apps/web/src/state/hostBridge.ts
+index 7d753d140d..8abc3e6eff 100644
+--- a/apps/web/src/state/hostBridge.ts
++++ b/apps/web/src/state/hostBridge.ts
+@@ -11,6 +11,7 @@ import * as Result from "effect/Result";
+ import { useSyncExternalStore } from "react";
+ 
+ import {
++  backWaitFailure,
+   helperWaitFailure,
+   linkFailure,
+   type HostBridgeFailure,
+@@ -39,9 +40,11 @@ export function hostBridgeDesktop(): HostBridgeDesktop | null {
+ interface Snapshot {
+   readonly desktop: DesktopHostBridgeState | null;
+   readonly pairing: HostBridgePairing | null;
++  /** Pairing the way back, from Windows to WSL. */
++  readonly back: HostBridgePairing | null;
+ }
+ 
+-let snapshot: Snapshot = { desktop: null, pairing: null };
++let snapshot: Snapshot = { desktop: null, pairing: null, back: null };
+ const listeners = new Set<() => void>();
+ let timer: ReturnType<typeof setInterval> | undefined;
+ 
+@@ -88,97 +91,112 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+ 
+ const now = () => Date.now();
+ 
+-const setStep = (step: HostBridgePairingStep, extra: Partial<HostBridgePairing> = {}) => {
+-  const current = snapshot.pairing;
+-  publish({
+-    pairing: {
+-      status: "running",
+-      step,
+-      startedAt: current?.status === "running" ? current.startedAt : now(),
+-      stepStartedAt: now(),
+-      failure: null,
+-      listeningUrl: current?.status === "running" ? current.listeningUrl : null,
+-      ...extra,
+-    },
++type PairingSlot = "pairing" | "back";
++
++const publishSlot = (slot: PairingSlot, pairing: HostBridgePairing | null) =>
++  publish(slot === "pairing" ? { pairing } : { back: pairing });
++
++const setStep = (
++  slot: PairingSlot,
++  step: HostBridgePairingStep,
++  extra: Partial<HostBridgePairing> = {},
++) => {
++  const current = snapshot[slot];
++  publishSlot(slot, {
++    status: "running",
++    step,
++    startedAt: current?.status === "running" ? current.startedAt : now(),
++    stepStartedAt: now(),
++    failure: null,
++    listeningUrl: current?.status === "running" ? current.listeningUrl : null,
++    ...extra,
+   });
+ };
+ 
+-export interface PairInput {
+-  readonly wslEnvironmentId: EnvironmentId;
+-  readonly access: AuthMcpClientAccess;
+-  /** Forget this earlier bridge link first: the user confirmed a new Windows identity. */
++/** One way through the bridge: where the code is minted, which side links, and what to wait for. */
++interface Leg {
++  readonly slot: PairingSlot;
++  /** Turns the bridge on for this way, and forgets an earlier pairing when replacing one. */
++  readonly enable: DesktopHostBridgeSetInput;
++  /** The environment that links, and so stores the link, and the old link it forgets first. */
++  readonly from: EnvironmentId;
+   readonly replacing?: EnvironmentId;
++  /** Where the Desktop listens and whom it reaches, once ready; else why it never will. */
++  readonly target: (state: DesktopHostBridgeState) => {
++    readonly url: string | null;
++    readonly urls: ReadonlyArray<string>;
++    readonly environmentId: string | null;
++    readonly label: string | null;
++  };
++  readonly stuck: (state: DesktopHostBridgeState) => HostBridgeFailure | null;
++  readonly timedOut: (state: DesktopHostBridgeState | null) => HostBridgeFailure;
++  /** Records the environment paired. */
++  readonly paired: (environmentId: EnvironmentId) => DesktopHostBridgeSetInput;
++  /** How a failure is named in Last error. */
++  readonly prefix: string;
++  readonly access: AuthMcpClientAccess;
+ }
+ 
+-/**
+- * Turns the bridge on and links WSL to this computer's Windows backend through it. The user's
+- * click is the approval; each step shows, and a failure says why and lands in Last error.
+- */
+-export async function pairHostBridge(input: PairInput): Promise<boolean> {
+-  const desktop = hostBridgeDesktop();
+-  if (desktop === null || snapshot.pairing?.status === "running") return false;
++/** Runs one way's pairing, step by step; a failure says why and lands in Last error. */
++async function pairLeg(desktop: HostBridgeDesktop, leg: Leg): Promise<boolean> {
++  if (snapshot.pairing?.status === "running" || snapshot.back?.status === "running") return false;
++  const { slot } = leg;
+   let step: HostBridgePairingStep = "enabling";
+   const fail = async (failure: HostBridgeFailure) => {
+-    publish({
+-      pairing: {
+-        status: "failed",
+-        step,
+-        startedAt: snapshot.pairing?.startedAt ?? now(),
+-        stepStartedAt: snapshot.pairing?.stepStartedAt ?? now(),
+-        failure,
+-        listeningUrl: snapshot.pairing?.listeningUrl ?? null,
+-      },
++    const current = snapshot[slot];
++    publishSlot(slot, {
++      status: "failed",
++      step,
++      startedAt: current?.startedAt ?? now(),
++      stepStartedAt: current?.stepStartedAt ?? now(),
++      failure,
++      listeningUrl: current?.listeningUrl ?? null,
+     });
+     const state = await desktop
+       .setHostBridge({
+         enabled: true,
+-        failure: `${step}: ${failure.detail ?? failure.code}`,
++        failure: `${leg.prefix}${step}: ${failure.detail ?? failure.code}`,
+       })
+       .catch(() => null);
+     if (state !== null) publish({ desktop: state });
+     return false;
+   };
+   try {
+-    setStep("enabling");
+-    if (input.replacing !== undefined) {
++    setStep(slot, "enabling");
++    if (leg.replacing !== undefined) {
+       await runAtomCommand(
+         appAtomRegistry,
+         peerLinkEnvironment.unlink,
+-        { environmentId: input.wslEnvironmentId, input: { environmentId: input.replacing } },
++        { environmentId: leg.from, input: { environmentId: leg.replacing } },
+         { reportFailure: false },
+       );
+     }
+-    publish({
+-      desktop: await desktop.setHostBridge({
+-        enabled: true,
+-        failure: null,
+-        ...(input.replacing === undefined ? {} : { environmentId: null }),
+-      }),
+-    });
++    publish({ desktop: await desktop.setHostBridge({ ...leg.enable, failure: null }) });
+ 
+     step = "starting-helper";
+-    setStep(step);
++    setStep(slot, step);
+     const deadline = now() + HELPER_START_TIMEOUT_MS;
+     let ready: DesktopHostBridgeState | null = null;
+     while (now() < deadline) {
+       const state = await read(desktop);
+-      if (state !== null && state.url !== null && state.windowsEnvironmentId !== null) {
+-        ready = state;
+-        break;
+-      }
+-      if (state?.phase === "unsupported" || state?.phase === "identity-mismatch") {
+-        return await fail(helperWaitFailure(state));
++      if (state !== null) {
++        const target = leg.target(state);
++        if (target.url !== null && target.environmentId !== null) {
++          ready = state;
++          break;
++        }
++        const stuck = leg.stuck(state);
++        if (stuck !== null) return await fail(stuck);
+       }
+       await sleep(FAST_POLL_MS);
+     }
+-    if (ready === null || ready.windowsEnvironmentId === null) {
+-      return await fail(helperWaitFailure(snapshot.desktop));
+-    }
+-    const windowsId = ready.windowsEnvironmentId as EnvironmentId;
++    if (ready === null) return await fail(leg.timedOut(snapshot.desktop));
++    const target = leg.target(ready);
++    const toId = target.environmentId as EnvironmentId;
+ 
+     step = "minting";
+-    setStep(step, { listeningUrl: ready.url });
+-    const code = await mintPairingCodeOn(windowsId, input.access);
++    setStep(slot, step, { listeningUrl: target.url });
++    const code = await mintPairingCodeOn(toId, leg.access);
+     if (Result.isFailure(code)) {
+       return await fail({
+         code: "mint-failed",
+@@ -187,21 +205,21 @@ export async function pairHostBridge(input: PairInput): Promise<boolean> {
+     }
+ 
+     step = "linking";
+-    setStep(step);
+-    const [url, ...alternateUrls] = ready.urls;
++    setStep(slot, step);
++    const [url, ...alternateUrls] = target.urls;
+     if (url === undefined) return await fail({ code: "helper-failed", detail: null });
+     const linked = await runAtomCommand(
+       appAtomRegistry,
+       peerLinkEnvironment.link,
+       {
+-        environmentId: input.wslEnvironmentId,
++        environmentId: leg.from,
+         input: {
+           url,
+           ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
+           pairingCode: code.success,
+-          access: input.access,
+-          expectedEnvironmentId: windowsId,
+-          ...(ready.windowsLabel === null ? {} : { expectedLabel: ready.windowsLabel }),
++          access: leg.access,
++          expectedEnvironmentId: toId,
++          ...(target.label === null ? {} : { expectedLabel: target.label }),
+           sameHostBridge: true,
+         },
+       },
+@@ -212,23 +230,15 @@ export async function pairHostBridge(input: PairInput): Promise<boolean> {
+       return await fail(linkFailure(squashAtomCommandFailure(linked)));
+     }
+ 
+-    publish({
+-      desktop: await desktop.setHostBridge({
+-        enabled: true,
+-        environmentId: windowsId,
+-        failure: null,
+-      }),
+-    });
++    publish({ desktop: await desktop.setHostBridge({ ...leg.paired(toId), failure: null }) });
+     step = "linked";
+-    publish({
+-      pairing: {
+-        status: "done",
+-        step,
+-        startedAt: snapshot.pairing?.startedAt ?? now(),
+-        stepStartedAt: now(),
+-        failure: null,
+-        listeningUrl: ready.url,
+-      },
++    publishSlot(slot, {
++      status: "done",
++      step,
++      startedAt: snapshot[slot]?.startedAt ?? now(),
++      stepStartedAt: now(),
++      failure: null,
++      listeningUrl: target.url,
+     });
+     return true;
+   } catch (cause) {
+@@ -236,9 +246,117 @@ export async function pairHostBridge(input: PairInput): Promise<boolean> {
+   }
+ }
+ 
++export interface PairInput {
++  readonly wslEnvironmentId: EnvironmentId;
++  readonly access: AuthMcpClientAccess;
++  /** Forget this earlier bridge link first: the user confirmed a new Windows identity. */
++  readonly replacing?: EnvironmentId;
++}
++
++/**
++ * Turns the bridge on and links WSL to this computer's Windows backend through it. The user's
++ * click is the approval; each step shows, and a failure says why and lands in Last error.
++ */
++export async function pairHostBridge(input: PairInput): Promise<boolean> {
++  const desktop = hostBridgeDesktop();
++  if (desktop === null) return false;
++  return pairLeg(desktop, {
++    slot: "pairing",
++    enable: {
++      enabled: true,
++      ...(input.replacing === undefined ? {} : { environmentId: null }),
++    },
++    from: input.wslEnvironmentId,
++    ...(input.replacing === undefined ? {} : { replacing: input.replacing }),
++    target: (state) => ({
++      url: state.url,
++      urls: state.urls,
++      environmentId: state.windowsEnvironmentId,
++      label: state.windowsLabel,
++    }),
++    stuck: (state) =>
++      state.phase === "unsupported" || state.phase === "identity-mismatch"
++        ? helperWaitFailure(state)
++        : null,
++    timedOut: helperWaitFailure,
++    paired: (environmentId) => ({ enabled: true, environmentId }),
++    prefix: "",
++    access: input.access,
++  });
++}
++
++export interface PairBackInput {
++  /** The Windows backend, which links back and keeps that link. */
++  readonly windowsEnvironmentId: EnvironmentId;
++  readonly access: AuthMcpClientAccess;
++  /** Forget this earlier way-back link first: the user confirmed a new WSL identity. */
++  readonly replacing?: EnvironmentId;
++}
++
++/**
++ * Chooses both directions and links this computer's Windows backend back to WSL through the
++ * Desktop. Only ever from the user's click; nothing pairs the way back on its own.
++ */
++export async function pairHostBridgeBack(input: PairBackInput): Promise<boolean> {
++  const desktop = hostBridgeDesktop();
++  if (desktop === null) return false;
++  return pairLeg(desktop, {
++    slot: "back",
++    enable: {
++      enabled: true,
++      direction: "both",
++      ...(input.replacing === undefined ? {} : { reverseEnvironmentId: null }),
++    },
++    from: input.windowsEnvironmentId,
++    ...(input.replacing === undefined ? {} : { replacing: input.replacing }),
++    target: (state) => ({
++      url: state.reverse.url,
++      urls: state.reverse.urls,
++      environmentId: state.reverse.wslEnvironmentId,
++      label: state.reverse.wslLabel,
++    }),
++    stuck: (state) =>
++      state.reverse.phase === "unsupported" ||
++      state.reverse.phase === "identity-mismatch" ||
++      state.reverse.phase === "failed"
++        ? backWaitFailure(state)
++        : null,
++    timedOut: backWaitFailure,
++    paired: (environmentId) => ({ enabled: true, reverseEnvironmentId: environmentId }),
++    prefix: "way back, ",
++    access: input.access,
++  });
++}
++
+ /** Clears a finished or failed pairing from view. */
+-export function dismissHostBridgePairing(): void {
+-  if (snapshot.pairing?.status !== "running") publish({ pairing: null });
++export function dismissHostBridgePairing(slot: PairingSlot = "pairing"): void {
++  if (snapshot[slot]?.status !== "running") publishSlot(slot, null);
++}
++
++/**
++ * Back to one direction: ends the way-back link on Windows, so WSL is no longer reachable from
++ * there, and stops listening for it. The way from WSL to Windows stays as it is.
++ */
++export async function oneWayHostBridge(input: {
++  readonly windowsEnvironmentId: EnvironmentId | null;
++  readonly backLinkEnvironmentId: EnvironmentId | null;
++}): Promise<string | null> {
++  if (input.windowsEnvironmentId !== null && input.backLinkEnvironmentId !== null) {
++    const result = await runAtomCommand(
++      appAtomRegistry,
++      peerLinkEnvironment.unlink,
++      {
++        environmentId: input.windowsEnvironmentId,
++        input: { environmentId: input.backLinkEnvironmentId },
++      },
++      { reportFailure: false },
++    );
++    if (result._tag !== "Success") return errorText(squashAtomCommandFailure(result));
++  }
++  const enabled = snapshot.desktop?.enabled ?? false;
++  await setHostBridge({ enabled, direction: "wsl-to-windows", reverseEnvironmentId: null });
++  publish({ back: null });
++  return null;
+ }
+ 
+ export async function setHostBridge(input: DesktopHostBridgeSetInput): Promise<void> {
+@@ -247,11 +365,24 @@ export async function setHostBridge(input: DesktopHostBridgeSetInput): Promise<v
+   publish({ desktop: await desktop.setHostBridge(input) });
+ }
+ 
+-/** Ends the link on both sides and turns the bridge off; nothing pairs it again on its own. */
++/**
++ * Ends the link on both sides and turns the bridge off; nothing pairs it again on its own.
++ * With both directions, the way back is revoked first, and the bridge returns to one direction.
++ */
+ export async function revokeHostBridge(input: {
+   readonly wslEnvironmentId: EnvironmentId;
+   readonly linkedEnvironmentId: EnvironmentId | null;
++  readonly windowsEnvironmentId?: EnvironmentId | null;
++  readonly backLinkEnvironmentId?: EnvironmentId | null;
+ }): Promise<string | null> {
++  // A way-back link kept from before goes too, whatever the direction now.
++  if (snapshot.desktop?.direction === "both" || (input.backLinkEnvironmentId ?? null) !== null) {
++    const failed = await oneWayHostBridge({
++      windowsEnvironmentId: input.windowsEnvironmentId ?? null,
++      backLinkEnvironmentId: input.backLinkEnvironmentId ?? null,
++    });
++    if (failed !== null) return failed;
++  }
+   if (input.linkedEnvironmentId !== null) {
+     const result = await runAtomCommand(
+       appAtomRegistry,
