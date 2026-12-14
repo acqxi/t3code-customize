@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 04:17:40 +0800
-Subject: [PATCH 14/21] WSL host bridge: helper, native link path and Desktop
+Subject: [PATCH 14/19] WSL host bridge: helper, native link path and Desktop
  supervisor
 
 WSL agents can hand work that needs Windows to the Windows backend on the
@@ -24,7 +24,7 @@ bridge's last error, also once the bridge is off.
 ---
  apps/desktop/src/app/DesktopApp.test.ts       |   4 +
  apps/desktop/src/app/DesktopApp.ts            |   3 +
- .../src/hostBridge/DesktopHostBridge.test.ts  | 331 ++++++++++++
+ .../src/hostBridge/DesktopHostBridge.test.ts  | 337 ++++++++++++
  .../src/hostBridge/DesktopHostBridge.ts       | 484 ++++++++++++++++++
  .../src/hostBridge/hostBridgePlan.test.ts     | 207 ++++++++
  apps/desktop/src/hostBridge/hostBridgePlan.ts | 157 ++++++
@@ -33,7 +33,7 @@ bridge's last error, also once the bridge is off.
  apps/desktop/src/ipc/methods/hostBridge.ts    |  25 +
  apps/desktop/src/main.ts                      |   6 +
  apps/desktop/src/preload.ts                   |   2 +
- .../src/settings/DesktopAppSettings.test.ts   |  25 +
+ .../src/settings/DesktopAppSettings.test.ts   |  23 +
  .../src/settings/DesktopAppSettings.ts        |  52 ++
  .../desktop/src/updates/updatesTestHarness.ts |   1 +
  apps/desktop/src/window/DesktopWindow.test.ts |   1 +
@@ -49,7 +49,7 @@ bridge's last error, also once the bridge is off.
  packages/shared/package.json                  |   4 +
  packages/shared/src/hostBridgeMux.test.ts     | 214 ++++++++
  packages/shared/src/hostBridgeMux.ts          | 327 ++++++++++++
- 27 files changed, 2388 insertions(+), 5 deletions(-)
+ 27 files changed, 2392 insertions(+), 5 deletions(-)
  create mode 100644 apps/desktop/src/hostBridge/DesktopHostBridge.test.ts
  create mode 100644 apps/desktop/src/hostBridge/DesktopHostBridge.ts
  create mode 100644 apps/desktop/src/hostBridge/hostBridgePlan.test.ts
@@ -61,10 +61,10 @@ bridge's last error, also once the bridge is off.
  create mode 100644 packages/shared/src/hostBridgeMux.ts
 
 diff --git a/apps/desktop/src/app/DesktopApp.test.ts b/apps/desktop/src/app/DesktopApp.test.ts
-index 360ed62ce3..72605169a0 100644
+index 5027e7a8ef..70c66eb9cc 100644
 --- a/apps/desktop/src/app/DesktopApp.test.ts
 +++ b/apps/desktop/src/app/DesktopApp.test.ts
-@@ -51,6 +51,7 @@ import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+@@ -55,6 +55,7 @@ import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
  import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
  import * as DesktopWindow from "../window/DesktopWindow.ts";
  import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
@@ -72,7 +72,7 @@ index 360ed62ce3..72605169a0 100644
  
  import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
  import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
-@@ -191,6 +192,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
+@@ -197,6 +198,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
          Effect.provideService(DesktopWslBackend.DesktopWslBackend, {
            reconcile: Effect.void,
          } as DesktopWslBackend.DesktopWslBackend["Service"]),
@@ -83,10 +83,10 @@ index 360ed62ce3..72605169a0 100644
            start: stub.activationStarted
              ? Deferred.succeed(stub.activationStarted, undefined)
 diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
-index e5d95fbaee..d65e0ead88 100644
+index 07abbc85b7..f75583ea39 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
-@@ -41,6 +41,7 @@ import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
+@@ -43,6 +43,7 @@ import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
  import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
  import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
  import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
@@ -94,7 +94,7 @@ index e5d95fbaee..d65e0ead88 100644
  import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import { msg } from "gt-i18n";
-@@ -357,6 +358,8 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
+@@ -365,6 +366,8 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
    }
    yield* startAppActivation;
    yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
@@ -105,10 +105,10 @@ index e5d95fbaee..d65e0ead88 100644
  const startup = Effect.gen(function* () {
 diff --git a/apps/desktop/src/hostBridge/DesktopHostBridge.test.ts b/apps/desktop/src/hostBridge/DesktopHostBridge.test.ts
 new file mode 100644
-index 0000000000..114ac81e09
+index 0000000000..87c2c10064
 --- /dev/null
 +++ b/apps/desktop/src/hostBridge/DesktopHostBridge.test.ts
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,337 @@
 +import { assert, describe, it } from "@effect/vitest";
 +import { encodeHello } from "@t3tools/shared/hostBridgeMux";
 +import * as Deferred from "effect/Deferred";
@@ -243,6 +243,12 @@ index 0000000000..114ac81e09
 +                stderr: Stream.make(new TextEncoder().encode("helper log line\n")),
 +                all: Stream.empty,
 +                exitCode: Deferred.await(exit).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
++                exitStatus: Deferred.await(exit).pipe(
++                  Effect.map((code) => ({
++                    _tag: "Exited" as const,
++                    code: ChildProcessSpawner.ExitCode(code),
++                  })),
++                ),
 +                isRunning: Effect.succeed(true),
 +                kill: () => Effect.void,
 +                stdin: Sink.drain,
@@ -1307,10 +1313,10 @@ index 0000000000..94bed81f52
 +  return { action: "start", launch: wsl.launch, key };
 +};
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index 74599bd332..2a4a4d3738 100644
+index c9a1ec2132..39d098fe7a 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -93,6 +93,7 @@ import {
+@@ -100,6 +100,7 @@ import {
    setWslDistro,
    setWslOnly,
  } from "./methods/wsl.ts";
@@ -1318,7 +1324,7 @@ index 74599bd332..2a4a4d3738 100644
  import { restartApp } from "./methods/restart.ts";
  import {
    getCliCommandState,
-@@ -164,6 +165,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -175,6 +176,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(setWslBackendEnabled);
    yield* ipc.handle(setWslDistro);
    yield* ipc.handle(setWslOnly);
@@ -1328,10 +1334,10 @@ index 74599bd332..2a4a4d3738 100644
    yield* ipc.handle(pickFolder);
    yield* ipc.handle(toLocalBackendPath);
 diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
-index 04acf049ac..ece8bc3ffa 100644
+index 8c31105f6f..ea7c68441f 100644
 --- a/apps/desktop/src/ipc/channels.ts
 +++ b/apps/desktop/src/ipc/channels.ts
-@@ -84,6 +84,8 @@ export const GET_WSL_RUNTIME_STATUS_CHANNEL = "desktop:get-wsl-runtime-status";
+@@ -88,6 +88,8 @@ export const GET_WSL_RUNTIME_STATUS_CHANNEL = "desktop:get-wsl-runtime-status";
  export const SET_WSL_BACKEND_ENABLED_CHANNEL = "desktop:set-wsl-backend-enabled";
  export const SET_WSL_DISTRO_CHANNEL = "desktop:set-wsl-distro";
  export const SET_WSL_ONLY_CHANNEL = "desktop:set-wsl-only";
@@ -1372,10 +1378,10 @@ index 0000000000..76a910bcd5
 +  }),
 +});
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index 8c32805a94..256b187f56 100644
+index 3cee374667..6d6c78ce6a 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
-@@ -79,6 +79,7 @@ import * as PreviewManager from "./preview/Manager.ts";
+@@ -81,6 +81,7 @@ import * as PreviewManager from "./preview/Manager.ts";
  import * as PreviewPasskeys from "./preview/Passkeys.ts";
  import * as DesktopWindow from "./window/DesktopWindow.ts";
  import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
@@ -1383,7 +1389,7 @@ index 8c32805a94..256b187f56 100644
  import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
  import * as DesktopWslServerTree from "./wsl/DesktopWslServerTree.ts";
  
-@@ -206,6 +207,10 @@ const layerDesktopWslBackend = DesktopWslBackend.layer.pipe(
+@@ -209,6 +210,10 @@ const layerDesktopWslBackend = DesktopWslBackend.layer.pipe(
    Layer.provideMerge(layerDesktopBackend),
  );
  
@@ -1394,7 +1400,7 @@ index 8c32805a94..256b187f56 100644
  const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
    Layer.provideMerge(layerDesktopBackend),
  );
-@@ -229,6 +234,7 @@ const layerDesktopApplication = Layer.mergeAll(
+@@ -233,6 +238,7 @@ const layerDesktopApplication = Layer.mergeAll(
    // Updates closes the same tunnels the SSH IPC opens before quitAndInstall.
    Layer.provideMerge(layerDesktopSsh),
    Layer.provideMerge(layerDesktopWslBackend),
@@ -1403,10 +1409,10 @@ index 8c32805a94..256b187f56 100644
  );
  
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index a78332e490..50645ebf64 100644
+index 94ce45f1fb..fa32f06623 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
-@@ -244,6 +244,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -265,6 +265,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
      ipcRenderer.invoke(IpcChannels.SET_WSL_BACKEND_ENABLED_CHANNEL, enabled),
    setWslDistro: (distro) => ipcRenderer.invoke(IpcChannels.SET_WSL_DISTRO_CHANNEL, distro),
    setWslOnly: (enabled) => ipcRenderer.invoke(IpcChannels.SET_WSL_ONLY_CHANNEL, enabled),
@@ -1416,19 +1422,10 @@ index a78332e490..50645ebf64 100644
    toLocalBackendPath: (backendId, path) =>
      ipcRenderer.invoke(IpcChannels.TO_LOCAL_BACKEND_PATH_CHANNEL, { backendId, path }),
 diff --git a/apps/desktop/src/settings/DesktopAppSettings.test.ts b/apps/desktop/src/settings/DesktopAppSettings.test.ts
-index 04406f63c6..2cf6bdcaf5 100644
+index 21dfad1ced..4857410179 100644
 --- a/apps/desktop/src/settings/DesktopAppSettings.test.ts
 +++ b/apps/desktop/src/settings/DesktopAppSettings.test.ts
-@@ -235,6 +235,8 @@ describe("DesktopSettings", () => {
-           wslBackendEnabled: false,
-           wslOnly: false,
-           wslDistro: null,
-+          hostBridgeEnabled: false,
-+          hostBridgeEnvironmentId: null,
-         } satisfies DesktopAppSettings.DesktopSettings);
-       }),
-     ),
-@@ -388,6 +390,8 @@ describe("DesktopSettings", () => {
+@@ -263,6 +263,8 @@ describe("DesktopSettings", () => {
            wslBackendEnabled: false,
            wslOnly: false,
            wslDistro: null,
@@ -1437,7 +1434,7 @@ index 04406f63c6..2cf6bdcaf5 100644
          } satisfies DesktopAppSettings.DesktopSettings);
        }),
        { appVersion: "0.0.17-nightly.20260415.1" },
-@@ -417,6 +421,8 @@ describe("DesktopSettings", () => {
+@@ -293,6 +295,8 @@ describe("DesktopSettings", () => {
            wslBackendEnabled: false,
            wslOnly: false,
            wslDistro: null,
@@ -1446,7 +1443,7 @@ index 04406f63c6..2cf6bdcaf5 100644
          } satisfies DesktopAppSettings.DesktopSettings);
        }),
        { appVersion: "0.0.17-nightly.20260415.1" },
-@@ -498,3 +504,22 @@ describe("DesktopSettings", () => {
+@@ -374,3 +378,22 @@ describe("DesktopSettings", () => {
      ),
    );
  });
@@ -1470,10 +1467,10 @@ index 04406f63c6..2cf6bdcaf5 100644
 +  });
 +});
 diff --git a/apps/desktop/src/settings/DesktopAppSettings.ts b/apps/desktop/src/settings/DesktopAppSettings.ts
-index e81da70660..751eb4f5f9 100644
+index 086cdf146a..0816052537 100644
 --- a/apps/desktop/src/settings/DesktopAppSettings.ts
 +++ b/apps/desktop/src/settings/DesktopAppSettings.ts
-@@ -41,6 +41,10 @@ export interface DesktopSettings {
+@@ -48,6 +48,10 @@ export interface DesktopSettings {
    readonly wslDistro: string | null;
    // Requires restart because the pool chooses its primary spec at layer initialization.
    readonly wslOnly: boolean;
@@ -1484,7 +1481,7 @@ index e81da70660..751eb4f5f9 100644
  }
  
  export interface DesktopSettingsChange {
-@@ -81,6 +85,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+@@ -89,6 +93,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
    wslBackendEnabled: false,
    wslDistro: null,
    wslOnly: false,
@@ -1493,7 +1490,7 @@ index e81da70660..751eb4f5f9 100644
  };
  
  const DesktopWindowBoundsDocument = Schema.Struct({
-@@ -109,6 +115,8 @@ const DesktopSettingsDocument = Schema.Struct({
+@@ -118,6 +124,8 @@ const DesktopSettingsDocument = Schema.Struct({
    wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
    wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
    wslOnly: optionalReadableKey(Schema.Boolean),
@@ -1502,7 +1499,7 @@ index e81da70660..751eb4f5f9 100644
  });
  
  type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
-@@ -179,6 +187,9 @@ export class DesktopAppSettings extends Context.Service<
+@@ -191,6 +199,9 @@ export class DesktopAppSettings extends Context.Service<
      readonly setWslOnly: (
        enabled: boolean,
      ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -1512,7 +1509,7 @@ index e81da70660..751eb4f5f9 100644
      readonly applyWslWindowsFallback: Effect.Effect<
        DesktopSettingsChange,
        DesktopSettingsWriteError
-@@ -240,6 +251,8 @@ function normalizeDesktopSettingsDocument(
+@@ -253,6 +264,8 @@ function normalizeDesktopSettingsDocument(
      wslBackendEnabled,
      wslDistro: normalizeWslDistro(parsed.wslDistro),
      wslOnly: parsed.wslOnly === true,
@@ -1521,7 +1518,7 @@ index e81da70660..751eb4f5f9 100644
    };
  }
  
-@@ -286,6 +299,12 @@ function toDesktopSettingsDocument(
+@@ -300,6 +313,12 @@ function toDesktopSettingsDocument(
    if (settings.wslOnly !== defaults.wslOnly) {
      document.wslOnly = settings.wslOnly;
    }
@@ -1534,7 +1531,7 @@ index e81da70660..751eb4f5f9 100644
  
    return document;
  }
-@@ -367,6 +386,31 @@ function setWslDistro(settings: DesktopSettings, distro: string | null): Desktop
+@@ -381,6 +400,31 @@ function setWslDistro(settings: DesktopSettings, distro: string | null): Desktop
        };
  }
  
@@ -1566,10 +1563,10 @@ index e81da70660..751eb4f5f9 100644
  function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSettings {
    return settings.wslOnly === enabled
      ? settings
-@@ -592,6 +636,11 @@ export const make = Effect.gen(function* () {
- 
-       return yield* persist((settings) => setWslOnly(settings, enabled));
-     }),
+@@ -609,6 +653,11 @@ export const make = Effect.gen(function* () {
+     setCustomFrontend: Effect.fn("desktop.settings.setCustomFrontend")((customFrontend) =>
+       persist((settings) => ({ ...settings, customFrontend })),
+     ),
 +    setHostBridge: Effect.fn("desktop.settings.setHostBridge")(function* (input) {
 +      yield* Effect.annotateCurrentSpan({ enabled: input.enabled });
 +
@@ -1578,10 +1575,10 @@ index e81da70660..751eb4f5f9 100644
      setLocalEnvironmentEnabled: Effect.fn("desktop.settings.setLocalEnvironmentEnabled")(
        function* (enabled) {
          yield* Effect.annotateCurrentSpan({ enabled });
-@@ -657,6 +706,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
-         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
-           return update((settings) => setWslOnly(settings, enabled));
-         }),
+@@ -677,6 +726,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
+         setCustomFrontend: Effect.fn("DesktopAppSettings.setCustomFrontend")((customFrontend) =>
+           update((settings) => ({ ...settings, customFrontend })),
+         ),
 +        setHostBridge: Effect.fn("DesktopAppSettings.setHostBridge")(function (input) {
 +          return update((settings) => setHostBridge(settings, input));
 +        }),
@@ -1589,11 +1586,11 @@ index e81da70660..751eb4f5f9 100644
            function (enabled) {
              return update((settings) => setLocalEnvironmentEnabled(settings, enabled));
 diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
-index 9b8f78e190..aa9774770e 100644
+index ea83f4832d..311e6f0215 100644
 --- a/apps/desktop/src/updates/updatesTestHarness.ts
 +++ b/apps/desktop/src/updates/updatesTestHarness.ts
-@@ -238,6 +238,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
-           setWslDistro: () => Effect.die("unexpected WSL distro change"),
+@@ -248,6 +248,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+           setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
            setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
            setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
 +          setHostBridge: () => Effect.die("unexpected host bridge change"),
@@ -1601,22 +1598,22 @@ index 9b8f78e190..aa9774770e 100644
            applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
          } satisfies DesktopAppSettings.DesktopAppSettings["Service"])
 diff --git a/apps/desktop/src/window/DesktopWindow.test.ts b/apps/desktop/src/window/DesktopWindow.test.ts
-index d9d9d23646..4cd691fa48 100644
+index 9f708ae481..0c5afb788a 100644
 --- a/apps/desktop/src/window/DesktopWindow.test.ts
 +++ b/apps/desktop/src/window/DesktopWindow.test.ts
-@@ -294,6 +294,7 @@ function layerTest(input: {
-     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
+@@ -290,6 +290,7 @@ function layerTest(input: {
      setWslDistro: () => Effect.die("unexpected WSL distro change"),
      setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
+     setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
 +    setHostBridge: () => Effect.die("unexpected host bridge change"),
      setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
      applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
      applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
 diff --git a/apps/server/src/bin.ts b/apps/server/src/bin.ts
-index 4bbc5801d2..64e146cc29 100644
+index 0716683918..299c47d613 100644
 --- a/apps/server/src/bin.ts
 +++ b/apps/server/src/bin.ts
-@@ -53,6 +53,10 @@ if (
+@@ -75,6 +75,10 @@ if (
    const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
    if (launcher !== undefined && launcherOptions !== undefined) {
      await launcher.runServiceLauncherCli(launcherOptions);
@@ -1625,16 +1622,16 @@ index 4bbc5801d2..64e146cc29 100644
 +    const { runHostBridgeHelper } = await import("./hostBridge/hostBridgeHelper.ts");
 +    await runHostBridgeHelper(process.argv.slice(3));
    } else if (process.argv[2] === "__process-launcher") {
-     // Single executables host the launcher here; other builds start process-launcher.mjs directly.
-     const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
+     // Single executables host the launcher here; other builds run it with `node -e`.
+     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
 diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
-index a340037016..2d20a1fa3c 100644
+index 05c2440e0b..8dcf1cc802 100644
 --- a/apps/server/src/environment/ServerEnvironment.ts
 +++ b/apps/server/src/environment/ServerEnvironment.ts
-@@ -301,6 +301,7 @@ export const make = Effect.gen(function* () {
-       linkThreadStream: true,
-       linkClientPairing: true,
+@@ -314,6 +314,7 @@ export const make = Effect.gen(function* () {
        linkPairingForLink: true,
+       threadImport: true,
+       runScopedThreadWait: true,
 +      hostBridgeLinks: true,
        mcpApprovalCodes: true,
        peerLinkPairingCodes: true,
@@ -1939,13 +1936,14 @@ index 0000000000..f558abe181
 +  return { port: bound.port, stop };
 +};
 diff --git a/apps/server/src/peer/PeerLinks.test.ts b/apps/server/src/peer/PeerLinks.test.ts
-index 3861fbb97b..16da569c4d 100644
+index 2705a4714c..345cc02a3f 100644
 --- a/apps/server/src/peer/PeerLinks.test.ts
 +++ b/apps/server/src/peer/PeerLinks.test.ts
-@@ -817,6 +817,116 @@ it.effect(
+@@ -637,3 +637,113 @@ it.effect(
+       }),
      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
  );
- 
++
 +it.effect(
 +  "the local host bridge links only at this machine's loopback, and only to the environment named",
 +  () =>
@@ -2055,15 +2053,11 @@ index 3861fbb97b..16da569c4d 100644
 +    }),
 +  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 +);
-+
- it.effect("linking a picked machine that answers nowhere names it and links nothing", () =>
-   Effect.scoped(
-     Effect.gen(function* () {
 diff --git a/apps/server/src/peer/PeerLinks.ts b/apps/server/src/peer/PeerLinks.ts
-index 859266c469..4faf1d3514 100644
+index 82099807c7..43112447a9 100644
 --- a/apps/server/src/peer/PeerLinks.ts
 +++ b/apps/server/src/peer/PeerLinks.ts
-@@ -500,6 +500,60 @@ const make = Effect.gen(function* () {
+@@ -520,6 +520,60 @@ const make = Effect.gen(function* () {
      return { primary: first.origin, peer: first.descriptor, origins };
    });
  
@@ -2124,7 +2118,7 @@ index 859266c469..4faf1d3514 100644
    /** The peer at `url`, with every address checked for credentials first. */
    const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (urls: ReadonlyArray<string>) {
      const origins = yield* Effect.forEach(urls, peerOrigin);
-@@ -517,14 +571,26 @@ const make = Effect.gen(function* () {
+@@ -537,14 +591,26 @@ const make = Effect.gen(function* () {
      const urls = [input.url, ...(input.alternateUrls ?? [])];
      // The user picked a machine: link through the addresses that answer as
      // it, so one that now answers as another never receives the pairing code.
@@ -2157,10 +2151,10 @@ index 859266c469..4faf1d3514 100644
      const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
      const current =
 diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
-index b07eeb04f5..c23105a99d 100644
+index f77598efa4..302ae4be76 100644
 --- a/packages/contracts/src/environment.ts
 +++ b/packages/contracts/src/environment.ts
-@@ -201,6 +201,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+@@ -225,6 +225,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */
    mcpApprovalCodes: Schema.optionalKey(Schema.Boolean),
    peerLinkPairingCodes: Schema.optionalKey(Schema.Boolean),
@@ -2170,10 +2164,10 @@ index b07eeb04f5..c23105a99d 100644
    mcpHostedApproval: Schema.optionalKey(Schema.Boolean),
    /** Server answers server.prepareTriage. */
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 03a0541d4d..fb31b76815 100644
+index 4d86e8b16f..f69220af2c 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -614,6 +614,61 @@ export const DesktopWslRuntimeStatusSchema = Schema.Struct({
+@@ -621,6 +621,61 @@ export const DesktopWslRuntimeStatusSchema = Schema.Struct({
  });
  export type DesktopWslRuntimeStatus = typeof DesktopWslRuntimeStatusSchema.Type;
  
@@ -2235,7 +2229,7 @@ index 03a0541d4d..fb31b76815 100644
  export type DesktopPreviewNavStatus =
    | { kind: "Idle" }
    | { kind: "Loading"; url: string; title: string }
-@@ -1225,6 +1280,10 @@ export interface DesktopBridge {
+@@ -1254,6 +1309,10 @@ export interface DesktopBridge {
    setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
    setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;
    getWslRuntimeStatus?: () => Promise<DesktopWslRuntimeStatus>;
@@ -2247,7 +2241,7 @@ index 03a0541d4d..fb31b76815 100644
    /** Maps a Windows path to the one a local backend (`primary` or `wsl:…`) sees; null when it cannot. */
    toLocalBackendPath: (backendId: string, windowsPath: string) => Promise<string | null>;
 diff --git a/packages/contracts/src/peerLink.ts b/packages/contracts/src/peerLink.ts
-index 3ff0fe9322..a664981213 100644
+index b751c1819c..a9af6d4aa3 100644
 --- a/packages/contracts/src/peerLink.ts
 +++ b/packages/contracts/src/peerLink.ts
 @@ -57,6 +57,12 @@ export const PeerLinkCreateInput = Schema.Struct({
@@ -2264,10 +2258,10 @@ index 3ff0fe9322..a664981213 100644
  export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
  
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index 123da46863..9b3ca126ad 100644
+index 426c7cf071..6e82d77ee2 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -31,6 +31,10 @@
+@@ -44,6 +44,10 @@
        "types": "./src/socketFrameParts.ts",
        "import": "./src/socketFrameParts.ts"
      },

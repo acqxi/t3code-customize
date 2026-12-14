@@ -18,6 +18,7 @@ Unofficial. Not affiliated with T3 Tools. For T3 Code (Nightly, Beta or Release)
 - **Antigravity limits** under **Usage → Limits** again (Gemini, and Claude & GPT shared; 5-hour and weekly). T3 Code 0.1.13 stopped reading them from Google's internal APIs (0.1.12 still did) and 0.1.14 reads them itself, so its set leaves this out. This reads them with `agy -p "/usage" --output-format json`, the way Google supports, which spends no tokens. They are the limits of the account signed in to the `agy` CLI (`~/.gemini/antigravity-cli`), which may differ from the account signed in to T3; run `agy` once in a terminal to sign in. Read at most every five minutes.
 - **Credits** next to the limits, in Thread details, **Usage → Limits** and the composer's limits banner: the Codex credit balance ("58,547 credits"), Claude extra usage spent this month against its cap ("$12.34 / $50.00 this month"), and the Antigravity AI credit balance. Antigravity's comes from `agy -p "/credits" --output-format json`, which Google documents as a read-only command that spends no quota; a result that shows a spent turn stops these reads until T3 restarts. Not on 0.1.12.
 - **One Antigravity account across machines**: the same Google account signed in to Antigravity on two machines shares one row in **Usage → Limits** and Thread details, as Codex and Claude accounts already do. The account is named by a hash of the email agy keeps in its sign-in file; only the email is read, never the token.
+- **Ctrl+Enter means one thing, and shortcuts can be found by keys**: on Windows and Linux an idle Ctrl+Enter just sends; send-and-go-to-next-thread moves to Ctrl+Alt+Shift+Enter, and sending the first queued message takes Ctrl+Enter only in the composer, so side-thread rows and comment boxes keep their own. Older keybinding files whose newer defaults were put first are put back in order once; rules you changed are left alone, and the official build still reads the file. **Settings → Keybindings** gets **Record keys**: press a combination to list everything bound to it, with when each one wins, including the shortcuts built into the app; overlaps that only happen in some contexts are marked too. 0.1.13 and 0.1.14 have none of the Ctrl+Enter defaults, so their set brings only the order repair and the lookup; not on 0.1.12.
 - **Sub threads** in Thread details: the threads this thread's agent started and you can talk to, on this machine and on connected ones such as Windows over the host bridge. Only those that have asked for your approval or an answer, now or before, are listed, with the ones waiting for you first; the rest only carried on with their task and fold away under **Never asked you**. They used to mix with agents under **Lineage**, and idle ones were often missing. Hide the section in the Thread details menu and they go back there.
 - **Commands on approval cards**: an Antigravity approval shows the command it asks to run instead of only "Ran command". If an agent sends no command, the card says so. What needs approval does not change.
 - **Customized build controls**: window titles and **Settings > About** say "(Customized)"; **Settings > About > Restart** reloads the window, restarts T3 Code or hard-restarts it when a backend hangs; the WSL backend shows each step while its runtime installs and starts.
@@ -41,14 +42,14 @@ a version such as `1.0.1-alpha.1` is still being tried out.
 
 Each supported T3 Code version has its own set in `patches/<T3 Code version>/`; the tool
 reads your installed T3 Code's upstream commit and picks the matching one. The newest three
-stable releases are kept up to date; 0.1.12 stays until a release tag holds its set.
+stable releases are kept up to date. An older release, such as 0.1.12, gets its set from the newest release tag that still has it (`release-1.2.0` for 0.1.12).
 
 | T3 Code | Patch set | Differences |
 | --- | --- | --- |
+| 0.1.16 | `patches/0.1.16` | Leaves out 0020 and 0021, as 0.1.14 does. This release shows Antigravity's command on approval cards itself, so 0016 adds only the note for a command the agent did not send. Its new **Show usage consumed** setting also turns the composer and Thread details rows from 0008 to used. |
 | 0.1.15 | `patches/0.1.15` | Leaves out 0020 and 0021, as 0.1.14 does. |
 | 0.1.14 | `patches/0.1.14` | Leaves out 0020 and 0021: this release ships both (pingdotgg/t3code#47750, #47811), as `upstream.txt` in the set lists. |
 | 0.1.13 | `patches/0.1.13` | |
-| 0.1.12 | `patches/0.1.12` | Leaves out 0022 (Credits), listed in `unsupported.txt`. Antigravity commands on approval cards are shown trimmed, as that release does. |
 
 A release without its own set is built from the closest older set. If those patches
 no longer apply, see [When a nightly breaks the patches](#when-a-nightly-breaks-the-patches);
@@ -164,7 +165,7 @@ T3 Code can show several (its Environments map lists them, for example two PCs t
 have their own WSL distro), and each has its own T3 Code version, checkout and build.
 
 Look at the T3 Code version in **Settings > About** and at the patch sets under
-[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.12** to **0.1.15**).
+[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13** to **0.1.16**).
 
 | Installed T3 Code | Case |
 | --- | --- |
@@ -383,6 +384,7 @@ build on earlier ones.
 | 0021 | Codex threads start, resume and fork at the selected reasoning effort; Codex ignores a turn's effort above the one its thread loaded with. 0.1.14 ships the fix and leaves it out | server |
 | 0022 | Credits next to the limits: the Codex credit balance, Claude extra usage spent against its monthly cap and the Antigravity AI credit balance (`agy -p "/credits"`, accepted only when it spent no turn); not in 0.1.12 | web, server, contracts, provider-core, shared |
 | 0023 | One Antigravity account across machines: the limits carry a hash of the signed-in email from agy's sign-in file | server |
+| 0024 | Keybindings: an idle Ctrl+Enter only sends on Windows and Linux, migrated keybinding files keep the defaults' order, conditional overlaps are flagged, and Settings → Keybindings finds shortcuts by recording keys, built-in ones included; Ctrl+Enter defaults only on 0.1.15, not in 0.1.12 | web, server, shared |
 
 Metric definitions are in [docs/performance-metrics.md](docs/performance-metrics.md), the
 host bridge design in [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).

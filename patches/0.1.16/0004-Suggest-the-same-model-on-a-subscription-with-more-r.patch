@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Sun, 11 Oct 2026 02:06:07 +0200
-Subject: [PATCH 04/21] Suggest the same model on a subscription with more room
+Subject: [PATCH 04/19] Suggest the same model on a subscription with more room
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -24,10 +24,10 @@ explains why and when a started thread cannot switch.
  create mode 100644 apps/web/src/components/chat/SubscriptionSwitch.logic.ts
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index ce19be42e9..0884d63683 100644
+index f7d2c73010..fa13c35157 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -259,6 +259,8 @@ import {
+@@ -297,6 +297,8 @@ import {
    type DraftThreadEnvMode,
    composerTargetKey,
    useComposerDraftStore,
@@ -36,7 +36,7 @@ index ce19be42e9..0884d63683 100644
    DraftId,
  } from "../composerDraftStore";
  import { type TerminalContextDraft } from "../lib/terminalContext";
-@@ -1600,6 +1602,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1811,6 +1813,18 @@ export default function ChatView(props: ChatViewProps) {
      activeProviderThread,
    );
    const activeUsageLimits = activeProviderStatus?.usageLimits;
@@ -55,7 +55,7 @@ index ce19be42e9..0884d63683 100644
    const activeProviderName =
      activeProviderStatus?.displayName?.trim() || activeProviderStatus?.instanceId || "";
    const composerStats = (() => {
-@@ -4166,6 +4180,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4647,6 +4661,13 @@ export default function ChatView(props: ChatViewProps) {
                                    : compactDisabledReason
                            }
                            isCompacting={isCompacting}
@@ -70,7 +70,7 @@ index ce19be42e9..0884d63683 100644
                        )}
                        <div
 diff --git a/apps/web/src/components/chat/ComposerStats.tsx b/apps/web/src/components/chat/ComposerStats.tsx
-index acd6dd6b27..b81c19079d 100644
+index 52b5b9427e..f543d2741d 100644
 --- a/apps/web/src/components/chat/ComposerStats.tsx
 +++ b/apps/web/src/components/chat/ComposerStats.tsx
 @@ -1,6 +1,8 @@
@@ -82,7 +82,7 @@ index acd6dd6b27..b81c19079d 100644
    ServerProviderUsageLimits,
    ServerProviderUsageWindow,
  } from "@t3tools/contracts";
-@@ -27,6 +29,7 @@ import {
+@@ -28,6 +30,7 @@ import {
    deriveTurnElapsedMs,
    selectComposerLimitWindows,
  } from "./ComposerStats.logic";
@@ -90,7 +90,7 @@ index acd6dd6b27..b81c19079d 100644
  
  function ElapsedTime({ turn }: { turn: OrchestrationV2ProviderTurn }) {
    const textRef = useRef<HTMLSpanElement>(null);
-@@ -276,6 +279,68 @@ function UsageLimitsSummary({
+@@ -277,6 +280,68 @@ function UsageLimitsSummary({
    );
  }
  
@@ -159,7 +159,7 @@ index acd6dd6b27..b81c19079d 100644
  export function ComposerStats({
    context,
    turn,
-@@ -287,6 +352,7 @@ export function ComposerStats({
+@@ -288,6 +353,7 @@ export function ComposerStats({
    compactDisabled,
    compactDisabledReason,
    isCompacting,
@@ -167,15 +167,15 @@ index acd6dd6b27..b81c19079d 100644
  }: {
    context: ContextWindowSnapshot | null;
    turn: OrchestrationV2ProviderTurn | null;
-@@ -298,6 +364,7 @@ export function ComposerStats({
+@@ -299,6 +365,7 @@ export function ComposerStats({
    compactDisabled: boolean;
    compactDisabledReason: string | null;
    isCompacting: boolean;
 +  subscriptionSwitch?: SubscriptionSwitchInput | null;
  }) {
+   const formattingLocale = useFormattingLocale();
    const compaction = deriveContextCompaction(context, contextDriver, configuredClaudeThreshold);
-   const responseRate = deriveResponseRate(turn);
-@@ -318,6 +385,7 @@ export function ComposerStats({
+@@ -320,6 +387,7 @@ export function ComposerStats({
      responseRate === null &&
      compactions.length === 0 &&
      selectComposerLimitWindows(usageLimits?.limits).length === 0 &&
@@ -183,7 +183,7 @@ index acd6dd6b27..b81c19079d 100644
      compactDisabled
    )
      return null;
-@@ -578,6 +646,7 @@ export function ComposerStats({
+@@ -582,6 +650,7 @@ export function ComposerStats({
        {usageLimits && (
          <UsageLimitsSummary limits={usageLimits.limits} providerName={usageLimits.providerName} />
        )}

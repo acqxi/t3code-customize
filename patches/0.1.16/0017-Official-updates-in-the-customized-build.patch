@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Tue, 1 Dec 2026 23:17:26 +0800
-Subject: [PATCH 17/21] Official updates in the customized build
+Subject: [PATCH 17/19] Official updates in the customized build
 
 A customized build uses the official updater unchanged: it offers,
 downloads and installs T3 Code updates, and the install dialogs, the
@@ -38,12 +38,13 @@ t3code-customize. Provider updates are not touched.
  apps/web/src/i18n/translations/fr.json        |   2 +
  apps/web/src/i18n/translations/ja.json        |   2 +
  apps/web/src/i18n/translations/ko.json        |   2 +
+ apps/web/src/i18n/translations/pl.json        |   2 +
  apps/web/src/i18n/translations/pt-BR.json     |   2 +
  apps/web/src/i18n/translations/ru.json        |   2 +
  apps/web/src/i18n/translations/sv.json        |   2 +
  apps/web/src/i18n/translations/zh.json        |   2 +
  packages/contracts/src/ipc.ts                 |   7 +
- 23 files changed, 418 insertions(+), 5 deletions(-)
+ 24 files changed, 420 insertions(+), 5 deletions(-)
  create mode 100644 apps/desktop/src/updates/DesktopUpdateHandoff.test.ts
  create mode 100644 apps/desktop/src/updates/DesktopUpdateHandoff.ts
 
@@ -62,10 +63,10 @@ index ef2909045b..ff27527ca1 100644
    mockUpdateServerPort: Config.Port("T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(
      Config.withDefault(3000),
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index 256b187f56..efa258bdc4 100644
+index 6d6c78ce6a..679a5cf2e0 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
-@@ -67,6 +67,7 @@ import * as DesktopState from "./app/DesktopState.ts";
+@@ -69,6 +69,7 @@ import * as DesktopState from "./app/DesktopState.ts";
  import * as DesktopLegacyLocalStorage from "./app/DesktopLegacyLocalStorage.ts";
  import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
  import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
@@ -73,7 +74,7 @@ index 256b187f56..efa258bdc4 100644
  import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
  import * as DesktopUpdates from "./updates/DesktopUpdates.ts";
  import * as BrowserImport from "./preview/BrowserImport/BrowserImport.ts";
-@@ -227,6 +228,7 @@ const layerDesktopApplication = Layer.mergeAll(
+@@ -231,6 +232,7 @@ const layerDesktopApplication = Layer.mergeAll(
    Layer.provideMerge(
      DesktopUpdates.layer.pipe(
        Layer.provide(DesktopUpdatePolicy.layer),
@@ -293,12 +294,12 @@ index 0000000000..50716b0a26
 +
 +export const layer = Layer.effect(DesktopUpdateHandoff, make);
 diff --git a/apps/desktop/src/updates/DesktopUpdates.test.ts b/apps/desktop/src/updates/DesktopUpdates.test.ts
-index c1115f314e..4711147105 100644
+index b063933156..cedab7c330 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.test.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.test.ts
-@@ -870,6 +870,80 @@ describe("DesktopUpdates", () => {
-     }),
-   );
+@@ -529,6 +529,80 @@ describe("DesktopUpdates", () => {
+     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+   });
  
 +  it.effect("lets the installer open T3 Code without a handoff, as upstream does", () => {
 +    const harness = makeHarness();
@@ -378,10 +379,10 @@ index c1115f314e..4711147105 100644
      const harness = makeHarness({
        quitAndInstall: Effect.fail(
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index 32e64502d9..306b7be2f6 100644
+index d7202a50c9..67565a7fdd 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
-@@ -38,6 +38,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+@@ -40,6 +40,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
  import * as IpcChannels from "../ipc/channels.ts";
  import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
  import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
@@ -389,7 +390,7 @@ index 32e64502d9..306b7be2f6 100644
  import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
  import {
    normalizeDesktopUpdateReleaseNotes,
-@@ -393,6 +394,7 @@ export const make = Effect.gen(function* () {
+@@ -407,6 +408,7 @@ export const make = Effect.gen(function* () {
    const fileSystem = yield* FileSystem.FileSystem;
    const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
    const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
@@ -397,7 +398,7 @@ index 32e64502d9..306b7be2f6 100644
    // Any user can set the mock flag, so it never replaces an administrator's update source.
    const mockUpdates = config.mockUpdates && policy.message === null;
  
-@@ -835,6 +837,7 @@ export const make = Effect.gen(function* () {
+@@ -902,6 +904,7 @@ export const make = Effect.gen(function* () {
      Ref.get(notAppliedVersionRef).pipe(
        Effect.map((notAppliedVersion) => ({
          ...createBaseUpdateState(channel, disabledReason, environment),
@@ -405,7 +406,7 @@ index 32e64502d9..306b7be2f6 100644
          // Callers fall back to the channel's reason only when nothing else turns updates off.
          ...(Option.isSome(disabledReason) &&
          disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
-@@ -855,6 +858,7 @@ export const make = Effect.gen(function* () {
+@@ -922,6 +925,7 @@ export const make = Effect.gen(function* () {
        removeUpdateRestartMarker,
        removeUpdateInProgressMarker,
        removeInstallRecord,
@@ -413,7 +414,7 @@ index 32e64502d9..306b7be2f6 100644
      ],
      { discard: true },
    );
-@@ -873,6 +877,7 @@ export const make = Effect.gen(function* () {
+@@ -940,6 +944,7 @@ export const make = Effect.gen(function* () {
      yield* removeUpdateRestartMarker;
      yield* removeUpdateInProgressMarker;
      yield* removeInstallRecord;
@@ -421,7 +422,7 @@ index 32e64502d9..306b7be2f6 100644
      yield* Effect.gen(function* () {
        const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
        const instances = (yield* pool.list).filter((instance) =>
-@@ -957,9 +962,11 @@ export const make = Effect.gen(function* () {
+@@ -1024,9 +1029,11 @@ export const make = Effect.gen(function* () {
              ],
              { concurrency: "unbounded" },
            );
@@ -435,10 +436,10 @@ index 32e64502d9..306b7be2f6 100644
            return { accepted: true, completed: false, failed: false };
          }).pipe(
 diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
-index aa9774770e..0d832bbd90 100644
+index 311e6f0215..d86553b3c3 100644
 --- a/apps/desktop/src/updates/updatesTestHarness.ts
 +++ b/apps/desktop/src/updates/updatesTestHarness.ts
-@@ -15,6 +15,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+@@ -16,6 +16,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
  import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
  import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
  import * as DesktopState from "../app/DesktopState.ts";
@@ -446,7 +447,7 @@ index aa9774770e..0d832bbd90 100644
  import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
  import * as DesktopUpdates from "./DesktopUpdates.ts";
  
-@@ -31,6 +32,8 @@ export interface UpdatesHarnessOptions {
+@@ -32,6 +33,8 @@ export interface UpdatesHarnessOptions {
    readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
    readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
    readonly stopBackend?: Effect.Effect<void>;
@@ -455,7 +456,7 @@ index aa9774770e..0d832bbd90 100644
    readonly startBackend?: Effect.Effect<void>;
    readonly backendDesiredRunning?: boolean;
    readonly backendInstances?: ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>;
-@@ -57,6 +60,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -58,6 +61,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
    const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
    const sentStates: DesktopUpdateState[] = [];
    const installSteps: string[] = [];
@@ -464,7 +465,7 @@ index aa9774770e..0d832bbd90 100644
  
    const addListener = (eventName: string, listener: (...args: readonly unknown[]) => void) => {
      const eventListeners = listeners.get(eventName) ?? new Set();
-@@ -101,9 +106,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -102,9 +107,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
      downloadUpdate: Effect.sync(() => {
        downloadCount += 1;
      }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
@@ -476,7 +477,7 @@ index aa9774770e..0d832bbd90 100644
          installSteps.push("quitAndInstall");
        }).pipe(Effect.andThen(options.quitAndInstall ?? Effect.void)),
      on: (eventName, listener) =>
-@@ -296,6 +302,20 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -306,6 +312,20 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
    const layer = DesktopUpdates.layer.pipe(
      Layer.provide(layerFileSystem),
      Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
@@ -495,9 +496,9 @@ index aa9774770e..0d832bbd90 100644
 +      }),
 +    ),
      Layer.provideMerge(layerUpdater),
+     Layer.provideMerge(layerPowerMonitor),
      Layer.provideMerge(layerWindow),
-     Layer.provideMerge(layerBackend),
-@@ -319,6 +339,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -330,6 +350,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
      checkCount: () => checkCount,
      quitAndInstalls: () => quitAndInstallCount,
      installSteps,
@@ -509,22 +510,23 @@ index aa9774770e..0d832bbd90 100644
      updateInProgressMarker: () =>
        [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],
 diff --git a/apps/web/src/components/desktopUpdate.logic.test.ts b/apps/web/src/components/desktopUpdate.logic.test.ts
-index 601527e51a..2da253778f 100644
+index d30378a600..8251d7914f 100644
 --- a/apps/web/src/components/desktopUpdate.logic.test.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.test.ts
-@@ -3,6 +3,8 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
+@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
+ import type { DesktopUpdateState } from "@t3tools/contracts";
  
  import {
-   canCheckForUpdate,
 +  getCustomizedUpdateNotice,
 +  getDesktopUpdateInstallConfirmationMessage,
    getDesktopUpdateButtonTooltip,
-   getDesktopUpdateReleaseHistoryUrl,
    getDesktopUpdateActionError,
-@@ -151,6 +153,42 @@ describe("desktop update button state", () => {
+   installDesktopUpdate,
+@@ -90,3 +92,39 @@ describe("desktop update button state", () => {
+     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
    });
  });
- 
++
 +describe("customized build updates", () => {
 +  const available: DesktopUpdateState = {
 +    ...baseState,
@@ -560,12 +562,8 @@ index 601527e51a..2da253778f 100644
 +    expect(getCustomizedUpdateNotice(null)).toBeNull();
 +  });
 +});
-+
- describe("desktop update UI helpers", () => {
-   it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
-     "falls back to upstream for an invalid configured repository: %s",
 diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index 4922ee3b52..d55a4a1237 100644
+index ad7a5432b4..54edda1513 100644
 --- a/apps/web/src/components/desktopUpdate.logic.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.ts
 @@ -73,6 +73,28 @@ export function resolveDesktopUpdateButtonAction(
@@ -597,7 +595,7 @@ index 4922ee3b52..d55a4a1237 100644
  export function shouldShowArm64IntelBuildWarning(state: DesktopUpdateState | null): boolean {
    return state?.hostArch === "arm64" && state.appArch === "x64";
  }
-@@ -196,11 +218,14 @@ export function getDesktopUpdateButtonTooltip(
+@@ -205,11 +227,14 @@ export function getDesktopUpdateCardTitle(
  }
  
  export function getDesktopUpdateInstallConfirmationMessage(
@@ -612,9 +610,9 @@ index 4922ee3b52..d55a4a1237 100644
 -  return version
 +  const question = version
      ? resolve(
-         msg(
-           "Install update {version} and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-@@ -212,6 +237,8 @@ export function getDesktopUpdateInstallConfirmationMessage(
+         msg`Install update ${{ version }} and restart T3 Code?
+ 
+@@ -220,6 +245,8 @@ Any running tasks will be interrupted. Make sure you're ready before continuing.
            "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
          ),
        );
@@ -624,10 +622,10 @@ index 4922ee3b52..d55a4a1237 100644
  
  export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index cbe78f96a5..cecd2d705e 100644
+index fd6f3cc633..775475d90d 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -43,6 +43,7 @@ import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+@@ -45,6 +45,7 @@ import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
  import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
  import {
    canCheckForUpdate,
@@ -635,19 +633,19 @@ index cbe78f96a5..cecd2d705e 100644
    getDesktopUpdateActionError,
    getDesktopUpdateButtonTooltip,
    getDesktopUpdateDisabledReason,
-@@ -336,7 +337,9 @@ function AboutVersionSection() {
-     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt("Check for Updates");
+@@ -352,7 +353,9 @@ function AboutVersionSection() {
+     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
    const description =
      action === "download" || action === "install"
--      ? gt("Update available.")
-+      ? [gt("Update available."), getCustomizedUpdateNotice(updateState, messages)]
+-      ? gt`Update available.`
++      ? [gt`Update available.`, getCustomizedUpdateNotice(updateState, messages)]
 +          .filter((part) => part !== null)
 +          .join(" ")
-       : (getDesktopUpdateDisabledReason(updateState, updatesDenial, messages) ??
-         gt("Current version of the application."));
+       : (disabledReason ?? gt`Current version of the application.`);
  
+   return (
 diff --git a/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx b/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx
-index fd844977b8..6c49c09a4a 100644
+index 7ed72cfa3f..2221093bb5 100644
 --- a/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx
 +++ b/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx
 @@ -14,6 +14,7 @@ import { isLocalEnvironmentDisabled } from "~/localEnvironment";
@@ -658,7 +656,7 @@ index fd844977b8..6c49c09a4a 100644
  import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
  import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
  import {
-@@ -130,6 +131,8 @@ function SwitchPlan({
+@@ -125,6 +126,8 @@ function SwitchPlan({
      m,
    );
  
@@ -667,16 +665,16 @@ index fd844977b8..6c49c09a4a 100644
    const run = async () => {
      const bridge = window.desktopBridge;
      if (!bridge) return;
-@@ -213,6 +216,7 @@ function SwitchPlan({
+@@ -203,6 +206,7 @@ function SwitchPlan({
          ...(crossesLocal && updatesOff
-           ? [gt("This app's updates are off here, so reinstall it yourself to switch.")]
+           ? [gt`This app's updates are off here, so reinstall it yourself to switch.`]
            : []),
 +        ...(switchesLocal && customizedNotice !== null ? [customizedNotice] : []),
          ...(switchesLocal && isMacPlatform(navigator.platform)
-           ? [gt("If T3 Code does not reopen after it restarts, open it again.")]
+           ? [gt`If T3 Code does not reopen after it restarts, open it again.`]
            : []),
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index 396db469d3..36ddba1636 100644
+index bf95ddc248..e38c6687cc 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 @@ -17,6 +17,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -686,18 +684,18 @@ index 396db469d3..36ddba1636 100644
 +  getCustomizedUpdateNotice,
    getDesktopUpdateActionError,
    getDesktopUpdateButtonTooltip,
-   getDesktopUpdateDownloadedVersion,
-@@ -421,6 +422,9 @@ function SidebarUpdateControl() {
-       status={iconStatus}
-     />
-   );
+   getDesktopUpdateDisabledReason,
+@@ -425,6 +426,9 @@ function SidebarUpdateControl() {
+     );
+   };
+ 
 +  // Only this app's own update replaces the customized build; provider updates do not.
 +  const customizedNotice =
 +    localUpdateVersion === null ? null : getCustomizedUpdateNotice(state, messages);
    const confirmDialog = (
      <UpdateEverythingDialog
        open={isConfirmingEverything}
-@@ -430,6 +434,7 @@ function SidebarUpdateControl() {
+@@ -435,6 +439,7 @@ function SidebarUpdateControl() {
        rows={everything.rows}
        restarts={everything.restarts}
        checking={providerCheck === "dialog"}
@@ -706,137 +704,150 @@ index 396db469d3..36ddba1636 100644
      />
    );
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index ef6762dbe4..2b35ac8ef4 100644
+index cba720508f..ad2bbf4c36 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -4436,6 +4436,8 @@
-   "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
-   "05d9e1b5134052c8": "Zum Ende scrollen",
-   "bd38472c5f411187": "Der Agent hat den Befehl nicht gesendet. Lehne ab und frage, was er ausführen möchte.",
-+  "01f7783b2627aceb": "Dieser Build ist angepasst. Nach dem offiziellen Update wird die Anpassung in einem Konsolenfenster für die neue Version neu gebaut, was einige Minuten dauert, danach öffnet sich T3 Code. Schlägt das fehl, öffnet sich das originale T3 Code; führe t3code-customize aus, um es erneut zu versuchen.",
-+  "0b1d4882bad25071": "Dieser Build ist angepasst. Nach dem offiziellen Update öffnet sich das originale T3 Code. Um die Anpassung wiederherzustellen, führe t3code-customize in einem Terminal aus und folge den letzten Zeilen der Ausgabe.",
-   "ea106dd9877652ac": "Befehlsgenehmigung",
-   "5f71f03e4a9b734f": "Befehl",
-   "882dff85e7998aa7": "Genehmigung der Dateiänderung",
+@@ -8556,6 +8556,8 @@
+   "da60b023e109ece8": ["Bildanhang, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Bildanhang, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Nicht verfügbarer Kontext, ", ["label"]],
++  "67f54a06136328c2": "Dieser Build ist angepasst. Nach dem offiziellen Update wird die Anpassung in einem Konsolenfenster für die neue Version neu gebaut, was einige Minuten dauert, danach öffnet sich T3 Code. Schlägt das fehl, öffnet sich das originale T3 Code; führe t3code-customize aus, um es erneut zu versuchen.",
++  "3e32d98432ab9842": "Dieser Build ist angepasst. Nach dem offiziellen Update öffnet sich das originale T3 Code. Um die Anpassung wiederherzustellen, führe t3code-customize in einem Terminal aus und folge den letzten Zeilen der Ausgabe.",
+   "37f1cbba3275d771": "Diese Installation verwendet die richtige Architektur.",
+   "0a9ab095e055f9f1": "Dieser Mac hat Apple Silicon, aber T3 Code läuft noch als Intel-Build unter Rosetta. Lade das verfügbare Update herunter, um zum nativen Apple-Silicon-Build zu wechseln.",
+   "f7fa423b8e364a86": "Dieser Mac hat Apple Silicon, aber T3 Code läuft noch als Intel-Build unter Rosetta. Starte neu, um den heruntergeladenen Apple-Silicon-Build zu installieren.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 0b503e4794..6209a9c648 100644
+index cceda85412..f85a8f00be 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -4435,6 +4435,8 @@
-   "f7e17fa98210e03d": "Drop files to attach",
-   "05d9e1b5134052c8": "Scroll to end",
-   "bd38472c5f411187": "The agent did not send the command. Deny it and ask what it wants to run.",
-+  "01f7783b2627aceb": "This build is customized. After the official update, the customization is rebuilt for the new version in a console window, which takes a few minutes, and then T3 Code opens. If that fails, stock T3 Code opens; run t3code-customize to try again.",
-+  "0b1d4882bad25071": "This build is customized. After the official update, stock T3 Code opens. To bring the customization back, run t3code-customize in a terminal and follow its last lines.",
-   "ea106dd9877652ac": "Command approval",
-   "5f71f03e4a9b734f": "Command",
-   "882dff85e7998aa7": "File change approval",
+@@ -8367,6 +8367,8 @@
+   "da60b023e109ece8": ["Image attachment, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Image attachment, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Unavailable context, ", ["label"]],
++  "67f54a06136328c2": "This build is customized. After the official update, the customization is rebuilt for the new version in a console window, which takes a few minutes, and then T3 Code opens. If that fails, stock T3 Code opens; run t3code-customize to try again.",
++  "3e32d98432ab9842": "This build is customized. After the official update, stock T3 Code opens. To bring the customization back, run t3code-customize in a terminal and follow its last lines.",
+   "37f1cbba3275d771": "This install is using the correct architecture.",
+   "0a9ab095e055f9f1": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+   "f7fa423b8e364a86": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 36a3d521ea..b06e3bcdac 100644
+index 06f338cdb0..60dc08b92f 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -4433,6 +4433,8 @@
-   "f7e17fa98210e03d": "Suelta archivos para adjuntarlos",
-   "05d9e1b5134052c8": "Desplazarse al final",
-   "bd38472c5f411187": "El agente no envió el comando. Deniégalo y pregúntale qué quiere ejecutar.",
-+  "01f7783b2627aceb": "Esta versión está personalizada. Tras la actualización oficial, la personalización se vuelve a compilar para la nueva versión en una ventana de consola, lo que tarda unos minutos, y después se abre T3 Code. Si falla, se abre T3 Code original; ejecuta t3code-customize para volver a intentarlo.",
-+  "0b1d4882bad25071": "Esta versión está personalizada. Tras la actualización oficial, se abre T3 Code original. Para recuperar la personalización, ejecuta t3code-customize en un terminal y sigue sus últimas líneas.",
-   "ea106dd9877652ac": "Aprobación de comando",
-   "5f71f03e4a9b734f": "Comando",
-   "882dff85e7998aa7": "Aprobación de cambio de archivo",
+@@ -8509,6 +8509,8 @@
+   "da60b023e109ece8": ["Imagen adjunta, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Imagen adjunta, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Contexto no disponible, ", ["label"]],
++  "67f54a06136328c2": "Esta versión está personalizada. Tras la actualización oficial, la personalización se vuelve a compilar para la nueva versión en una ventana de consola, lo que tarda unos minutos, y después se abre T3 Code. Si falla, se abre T3 Code original; ejecuta t3code-customize para volver a intentarlo.",
++  "3e32d98432ab9842": "Esta versión está personalizada. Tras la actualización oficial, se abre T3 Code original. Para recuperar la personalización, ejecuta t3code-customize en un terminal y sigue sus últimas líneas.",
+   "37f1cbba3275d771": "Esta instalación usa la arquitectura correcta.",
+   "0a9ab095e055f9f1": "Este Mac tiene Apple Silicon, pero T3 Code sigue ejecutando la versión para Intel con Rosetta. Descarga la actualización disponible para cambiar a la versión nativa para Apple Silicon.",
+   "f7fa423b8e364a86": "Este Mac tiene Apple Silicon, pero T3 Code sigue ejecutando la versión para Intel con Rosetta. Reinicia para instalar la versión para Apple Silicon descargada.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index eb48a65f3e..fefeea944c 100644
+index 219f09ebc3..c93240be96 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -4434,6 +4434,8 @@
-   "f7e17fa98210e03d": "Déposez des fichiers pour les joindre",
-   "05d9e1b5134052c8": "Faire défiler jusqu’à la fin",
-   "bd38472c5f411187": "L’agent n’a pas envoyé la commande. Refusez et demandez-lui ce qu’il veut exécuter.",
-+  "01f7783b2627aceb": "Cette version est personnalisée. Après la mise à jour officielle, la personnalisation est recompilée pour la nouvelle version dans une fenêtre de console, ce qui prend quelques minutes, puis T3 Code s’ouvre. En cas d’échec, T3 Code d’origine s’ouvre ; exécutez t3code-customize pour réessayer.",
-+  "0b1d4882bad25071": "Cette version est personnalisée. Après la mise à jour officielle, T3 Code d’origine s’ouvre. Pour retrouver la personnalisation, exécutez t3code-customize dans un terminal et suivez ses dernières lignes.",
-   "ea106dd9877652ac": "Approbation de commande",
-   "5f71f03e4a9b734f": "Commande",
-   "882dff85e7998aa7": "Approbation de modification de fichier",
+@@ -8556,6 +8556,8 @@
+   "da60b023e109ece8": ["Image jointe, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Image jointe, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Contexte indisponible, ", ["label"]],
++  "67f54a06136328c2": "Cette version est personnalisée. Après la mise à jour officielle, la personnalisation est recompilée pour la nouvelle version dans une fenêtre de console, ce qui prend quelques minutes, puis T3 Code s’ouvre. En cas d’échec, T3 Code d’origine s’ouvre ; exécutez t3code-customize pour réessayer.",
++  "3e32d98432ab9842": "Cette version est personnalisée. Après la mise à jour officielle, T3 Code d’origine s’ouvre. Pour retrouver la personnalisation, exécutez t3code-customize dans un terminal et suivez ses dernières lignes.",
+   "37f1cbba3275d771": "Cette installation utilise la bonne architecture.",
+   "0a9ab095e055f9f1": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Téléchargez la mise à jour disponible pour passer à la version native Apple Silicon.",
+   "f7fa423b8e364a86": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 672f4cb78c..fe81430a45 100644
+index 570154aeee..faeb9af126 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -4423,6 +4423,8 @@
-   "f7e17fa98210e03d": "ファイルをドロップして添付",
-   "05d9e1b5134052c8": "末尾までスクロール",
-   "bd38472c5f411187": "エージェントがコマンドを送信していません。拒否して、何を実行したいのか確認してください。",
-+  "01f7783b2627aceb": "このビルドはカスタマイズされています。公式アップデートの後、コンソールウィンドウで新しいバージョン向けにカスタマイズを再ビルドし（数分かかります）、その後 T3 Code が開きます。失敗した場合は標準の T3 Code が開きます。t3code-customize を実行して再試行してください。",
-+  "0b1d4882bad25071": "このビルドはカスタマイズされています。公式アップデートの後は標準の T3 Code が開きます。カスタマイズを戻すには、ターミナルで t3code-customize を実行し、最後に表示される案内に従ってください。",
-   "ea106dd9877652ac": "コマンドの承認",
-   "5f71f03e4a9b734f": "コマンド",
-   "882dff85e7998aa7": "ファイル変更の承認",
+@@ -8033,6 +8033,8 @@
+   "da60b023e109ece8": ["画像の添付ファイル、", ["name"], "、", ["size"], "、", ["status"]],
+   "d8b012879dd4aea8": ["画像の添付ファイル、", ["name"], "、", ["size"]],
+   "c8cd74c7315ff2e9": ["利用できないコンテキスト、", ["label"]],
++  "67f54a06136328c2": "このビルドはカスタマイズされています。公式アップデートの後、コンソールウィンドウで新しいバージョン向けにカスタマイズを再ビルドし（数分かかります）、その後 T3 Code が開きます。失敗した場合は標準の T3 Code が開きます。t3code-customize を実行して再試行してください。",
++  "3e32d98432ab9842": "このビルドはカスタマイズされています。公式アップデートの後は標準の T3 Code が開きます。カスタマイズを戻すには、ターミナルで t3code-customize を実行し、最後に表示される案内に従ってください。",
+   "37f1cbba3275d771": "このインストールは正しいアーキテクチャを使用しています。",
+   "0a9ab095e055f9f1": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ネイティブの Apple Silicon ビルドに切り替えるには、利用可能な更新をダウンロードしてください。",
+   "f7fa423b8e364a86": "この Mac は Apple Silicon ですが、T3 Code はまだ Rosetta で Intel ビルドを実行しています。ダウンロードした Apple Silicon ビルドをインストールするには再起動してください。",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 2cdd99a4b0..0543906e63 100644
+index 5f63d6f018..3a0d51d162 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -4420,6 +4420,8 @@
-   "f7e17fa98210e03d": "첨부하려면 파일을 놓으세요",
-   "05d9e1b5134052c8": "끝으로 스크롤",
-   "bd38472c5f411187": "에이전트가 명령을 보내지 않았습니다. 거부하고 무엇을 실행하려는지 물어보세요.",
-+  "01f7783b2627aceb": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 콘솔 창에서 새 버전에 맞게 사용자 지정을 다시 빌드하며(몇 분 소요) 그다음 T3 Code가 열립니다. 실패하면 기본 T3 Code가 열리며, t3code-customize를 실행해 다시 시도하세요.",
-+  "0b1d4882bad25071": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 기본 T3 Code가 열립니다. 사용자 지정을 되돌리려면 터미널에서 t3code-customize를 실행하고 마지막에 표시되는 안내를 따르세요.",
-   "ea106dd9877652ac": "명령 승인",
-   "5f71f03e4a9b734f": "명령",
-   "882dff85e7998aa7": "파일 변경 승인",
+@@ -7943,6 +7943,8 @@
+   "da60b023e109ece8": ["이미지 첨부 파일, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["이미지 첨부 파일, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["사용할 수 없는 컨텍스트, ", ["label"]],
++  "67f54a06136328c2": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 콘솔 창에서 새 버전에 맞게 사용자 지정을 다시 빌드하며(몇 분 소요) 그다음 T3 Code가 열립니다. 실패하면 기본 T3 Code가 열리며, t3code-customize를 실행해 다시 시도하세요.",
++  "3e32d98432ab9842": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 기본 T3 Code가 열립니다. 사용자 지정을 되돌리려면 터미널에서 t3code-customize를 실행하고 마지막에 표시되는 안내를 따르세요.",
+   "37f1cbba3275d771": "이 설치는 올바른 아키텍처를 사용하고 있습니다.",
+   "0a9ab095e055f9f1": "이 Mac은 Apple Silicon을 사용하지만 T3 Code는 아직 Rosetta에서 Intel 빌드로 실행 중입니다. 사용 가능한 업데이트를 다운로드하여 네이티브 Apple Silicon 빌드로 전환하세요.",
+   "f7fa423b8e364a86": "이 Mac은 Apple Silicon을 사용하지만 T3 Code는 아직 Rosetta에서 Intel 빌드로 실행 중입니다. 다운로드한 Apple Silicon 빌드를 설치하려면 다시 시작하세요.",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 09802e9704..7c04641a18 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -9412,6 +9412,8 @@
+   "da60b023e109ece8": ["Załącznik obrazu, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
++  "67f54a06136328c2": "Ta kompilacja jest dostosowana. Po oficjalnej aktualizacji dostosowanie zostanie zbudowane ponownie dla nowej wersji w oknie konsoli, co zajmuje kilka minut, a potem otworzy się T3 Code. Jeśli to się nie uda, otworzy się standardowy T3 Code; uruchom t3code-customize, aby spróbować ponownie.",
++  "3e32d98432ab9842": "Ta kompilacja jest dostosowana. Po oficjalnej aktualizacji otworzy się standardowy T3 Code. Aby przywrócić dostosowanie, uruchom t3code-customize w terminalu i postępuj zgodnie z jego ostatnimi wierszami.",
+   "37f1cbba3275d771": "Ta instalacja używa poprawnej architektury.",
+   "0a9ab095e055f9f1": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
+   "f7fa423b8e364a86": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index a696e2afb1..4287db91d4 100644
+index 3a3105b010..3b888dd4d1 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -4433,6 +4433,8 @@
-   "f7e17fa98210e03d": "Solte os arquivos para anexar",
-   "05d9e1b5134052c8": "Rolar até o fim",
-   "bd38472c5f411187": "O agente não enviou o comando. Negue e pergunte o que ele quer executar.",
-+  "01f7783b2627aceb": "Esta versão é personalizada. Após a atualização oficial, a personalização é recompilada para a nova versão em uma janela de console, o que leva alguns minutos, e então o T3 Code abre. Se falhar, o T3 Code original abre; execute t3code-customize para tentar novamente.",
-+  "0b1d4882bad25071": "Esta versão é personalizada. Após a atualização oficial, o T3 Code original abre. Para recuperar a personalização, execute t3code-customize em um terminal e siga as últimas linhas.",
-   "ea106dd9877652ac": "Aprovação de comando",
-   "5f71f03e4a9b734f": "Comando",
-   "882dff85e7998aa7": "Aprovação de alteração de arquivo",
+@@ -8541,6 +8541,8 @@
+   "da60b023e109ece8": ["Imagem anexada, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
++  "67f54a06136328c2": "Esta versão é personalizada. Após a atualização oficial, a personalização é recompilada para a nova versão em uma janela de console, o que leva alguns minutos, e então o T3 Code abre. Se falhar, o T3 Code original abre; execute t3code-customize para tentar novamente.",
++  "3e32d98432ab9842": "Esta versão é personalizada. Após a atualização oficial, o T3 Code original abre. Para recuperar a personalização, execute t3code-customize em um terminal e siga as últimas linhas.",
+   "37f1cbba3275d771": "Esta instalação usa a arquitetura correta.",
+   "0a9ab095e055f9f1": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Baixe a atualização disponível para mudar para a versão nativa para Apple Silicon.",
+   "f7fa423b8e364a86": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Reinicie para instalar a versão para Apple Silicon baixada.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index bed25d98e9..77133ba40a 100644
+index ce609b40db..af10826ba2 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -4433,6 +4433,8 @@
-   "f7e17fa98210e03d": "Перетащите файлы, чтобы прикрепить",
-   "05d9e1b5134052c8": "Прокрутить в конец",
-   "bd38472c5f411187": "Агент не передал команду. Отклоните запрос и спросите, что он хочет выполнить.",
-+  "01f7783b2627aceb": "Эта сборка изменена. После официального обновления изменения пересобираются для новой версии в окне консоли, это занимает несколько минут, затем открывается T3 Code. Если это не удастся, откроется исходный T3 Code; запустите t3code-customize, чтобы повторить попытку.",
-+  "0b1d4882bad25071": "Эта сборка изменена. После официального обновления откроется исходный T3 Code. Чтобы вернуть изменения, запустите t3code-customize в терминале и следуйте последним строкам вывода.",
-   "ea106dd9877652ac": "Подтверждение команды",
-   "5f71f03e4a9b734f": "Команда",
-   "882dff85e7998aa7": "Подтверждение изменения файла",
+@@ -9344,6 +9344,8 @@
+   "da60b023e109ece8": ["Изображение, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Изображение, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Недоступный контекст, ", ["label"]],
++  "67f54a06136328c2": "Эта сборка изменена. После официального обновления изменения пересобираются для новой версии в окне консоли, это занимает несколько минут, затем открывается T3 Code. Если это не удастся, откроется исходный T3 Code; запустите t3code-customize, чтобы повторить попытку.",
++  "3e32d98432ab9842": "Эта сборка изменена. После официального обновления откроется исходный T3 Code. Чтобы вернуть изменения, запустите t3code-customize в терминале и следуйте последним строкам вывода.",
+   "37f1cbba3275d771": "Эта установка использует правильную архитектуру.",
+   "0a9ab095e055f9f1": "На этом Mac процессор Apple Silicon, но T3 Code всё ещё работает в сборке для Intel через Rosetta. Скачайте доступное обновление, чтобы перейти на нативную сборку для Apple Silicon.",
+   "f7fa423b8e364a86": "На этом Mac процессор Apple Silicon, но T3 Code всё ещё работает в сборке для Intel через Rosetta. Перезапустите приложение, чтобы установить скачанную сборку для Apple Silicon.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 1350a2b94e..e3db42c1ad 100644
+index 965fa0dc08..56accc79f5 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -4434,6 +4434,8 @@
-   "f7e17fa98210e03d": "Släpp filer för att bifoga",
-   "05d9e1b5134052c8": "Rulla till slutet",
-   "bd38472c5f411187": "Agenten skickade inte kommandot. Neka och fråga vad den vill köra.",
-+  "01f7783b2627aceb": "Den här versionen är anpassad. Efter den officiella uppdateringen byggs anpassningen om för den nya versionen i ett konsolfönster, vilket tar några minuter, och sedan öppnas T3 Code. Om det misslyckas öppnas T3 Code i original; kör t3code-customize för att försöka igen.",
-+  "0b1d4882bad25071": "Den här versionen är anpassad. Efter den officiella uppdateringen öppnas T3 Code i original. Kör t3code-customize i en terminal och följ de sista raderna för att få tillbaka anpassningen.",
-   "ea106dd9877652ac": "Godkännande av kommando",
-   "5f71f03e4a9b734f": "Kommando",
-   "882dff85e7998aa7": "Godkännande av filändring",
+@@ -8447,6 +8447,8 @@
+   "da60b023e109ece8": ["Bildbilaga, ", ["name"], ", ", ["size"], ", ", ["status"]],
+   "d8b012879dd4aea8": ["Bildbilaga, ", ["name"], ", ", ["size"]],
+   "c8cd74c7315ff2e9": ["Otillgänglig kontext, ", ["label"]],
++  "67f54a06136328c2": "Den här versionen är anpassad. Efter den officiella uppdateringen byggs anpassningen om för den nya versionen i ett konsolfönster, vilket tar några minuter, och sedan öppnas T3 Code. Om det misslyckas öppnas T3 Code i original; kör t3code-customize för att försöka igen.",
++  "3e32d98432ab9842": "Den här versionen är anpassad. Efter den officiella uppdateringen öppnas T3 Code i original. Kör t3code-customize i en terminal och följ de sista raderna för att få tillbaka anpassningen.",
+   "37f1cbba3275d771": "Den här installationen använder rätt arkitektur.",
+   "0a9ab095e055f9f1": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Ladda ned den tillgängliga uppdateringen för att byta till den inbyggda Apple Silicon-versionen.",
+   "f7fa423b8e364a86": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Starta om för att installera den nedladdade Apple Silicon-versionen.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 73b8fccf35..3f23eff585 100644
+index a9c1309b33..c82d7bc9fe 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -4439,6 +4439,8 @@
-   "f7e17fa98210e03d": "松开即可添加附件",
-   "05d9e1b5134052c8": "滚动到底部",
-   "bd38472c5f411187": "代理没有提供命令内容。请拒绝，并询问它想运行什么。",
-+  "01f7783b2627aceb": "这是自定义版本。官方更新安装后，会在控制台窗口中为新版本重新构建自定义内容（需要几分钟），然后打开 T3 Code。如果失败，会打开原版 T3 Code；运行 t3code-customize 可重试。",
-+  "0b1d4882bad25071": "这是自定义版本。官方更新安装后会打开原版 T3 Code。要恢复自定义内容，请在终端运行 t3code-customize，并按最后几行提示操作。",
-   "ea106dd9877652ac": "命令审批",
-   "5f71f03e4a9b734f": "命令",
-   "882dff85e7998aa7": "文件修改审批",
+@@ -7769,6 +7769,8 @@
+   "da60b023e109ece8": ["图片附件，", ["name"], "，", ["size"], "，", ["status"]],
+   "d8b012879dd4aea8": ["图片附件，", ["name"], "，", ["size"]],
+   "c8cd74c7315ff2e9": ["不可用的上下文：", ["label"]],
++  "67f54a06136328c2": "这是自定义版本。官方更新安装后，会在控制台窗口中为新版本重新构建自定义内容（需要几分钟），然后打开 T3 Code。如果失败，会打开原版 T3 Code；运行 t3code-customize 可重试。",
++  "3e32d98432ab9842": "这是自定义版本。官方更新安装后会打开原版 T3 Code。要恢复自定义内容，请在终端运行 t3code-customize，并按最后几行提示操作。",
+   "37f1cbba3275d771": "当前安装使用了正确的架构。",
+   "0a9ab095e055f9f1": "这台 Mac 使用 Apple Silicon，但 T3 Code 仍以 Rosetta 运行 Intel 版本。下载可用更新即可切换到原生的 Apple Silicon 版本。",
+   "f7fa423b8e364a86": "这台 Mac 使用 Apple Silicon，但 T3 Code 仍以 Rosetta 运行 Intel 版本。重启即可安装已下载的 Apple Silicon 版本。",
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index fb31b76815..d9879b2f0b 100644
+index f69220af2c..5861b35a03 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -299,8 +299,14 @@ export interface DesktopUpdateState {

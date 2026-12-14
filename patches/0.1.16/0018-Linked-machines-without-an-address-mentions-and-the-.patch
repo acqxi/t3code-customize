@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Wed, 2 Dec 2026 02:32:17 +0800
-Subject: [PATCH 18/21] Linked machines without an address: mentions and the
+Subject: [PATCH 18/19] Linked machines without an address: mentions and the
  link card
 
 A message that mentions a machine shows two ids: the machine's
@@ -14,20 +14,20 @@ offer the existing link. A linked machine is no longer asked for an
 address, and the text tells agents which id to use and to look at the
 linked machines first. Access and approval are unchanged.
 ---
- apps/server/src/peer/PeerLinkRequests.test.ts    |  8 ++++++++
- apps/server/src/peer/PeerLinkRequests.ts         |  7 ++++++-
- apps/web/src/components/chat/LinkRequestCard.tsx |  3 ++-
- packages/client-runtime/src/linkRequest.test.ts  | 16 ++++++++++++++++
- packages/client-runtime/src/linkRequest.ts       |  7 +++++--
- packages/shared/package.json                     |  4 ++++
- .../shared/src/composerContextReferences.test.ts |  1 +
- packages/shared/src/composerContextReferences.ts |  2 +-
- packages/shared/src/environmentMention.ts        | 12 ++++++++++++
- 9 files changed, 55 insertions(+), 5 deletions(-)
+ apps/server/src/peer/PeerLinkRequests.test.ts   |  8 ++++++++
+ apps/server/src/peer/PeerLinkRequests.ts        |  7 ++++++-
+ .../web/src/components/chat/LinkRequestCard.tsx |  3 ++-
+ packages/client-runtime/src/linkRequest.test.ts | 17 +++++++++++++++++
+ packages/client-runtime/src/linkRequest.ts      |  7 +++++--
+ packages/shared/package.json                    |  4 ++++
+ .../src/composerContextReferences.test.ts       |  3 ++-
+ .../shared/src/composerContextReferences.ts     |  2 +-
+ packages/shared/src/environmentMention.ts       | 12 ++++++++++++
+ 9 files changed, 57 insertions(+), 6 deletions(-)
  create mode 100644 packages/shared/src/environmentMention.ts
 
 diff --git a/apps/server/src/peer/PeerLinkRequests.test.ts b/apps/server/src/peer/PeerLinkRequests.test.ts
-index 2eec22a90b..4423c33b68 100644
+index 3f42e6d599..8d17069f9f 100644
 --- a/apps/server/src/peer/PeerLinkRequests.test.ts
 +++ b/apps/server/src/peer/PeerLinkRequests.test.ts
 @@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -38,7 +38,7 @@ index 2eec22a90b..4423c33b68 100644
    EventId,
    MessageId,
    NodeId,
-@@ -1052,6 +1053,13 @@ it.live("naming a machine that is already linked returns the link at once, with
+@@ -887,6 +888,13 @@ it.live("naming a machine that is already linked returns the link at once, with
        });
        expect(yield* cardOf(a)).toBeUndefined();
  
@@ -53,7 +53,7 @@ index 2eec22a90b..4423c33b68 100644
        const both = yield* a.call({ environmentId: box.environmentId, url: b.url });
        expect(errorOf(both)).toMatchObject({ code: "invalid_request" });
 diff --git a/apps/server/src/peer/PeerLinkRequests.ts b/apps/server/src/peer/PeerLinkRequests.ts
-index a33bb47d7e..93324b43d5 100644
+index 3dcbb1d2e9..82df8edcf5 100644
 --- a/apps/server/src/peer/PeerLinkRequests.ts
 +++ b/apps/server/src/peer/PeerLinkRequests.ts
 @@ -22,6 +22,7 @@ import {
@@ -78,12 +78,12 @@ index a33bb47d7e..93324b43d5 100644
        const threadScope = yield* McpInvocationContext.requireThreadScope(
          scope,
 diff --git a/apps/web/src/components/chat/LinkRequestCard.tsx b/apps/web/src/components/chat/LinkRequestCard.tsx
-index 81c25774a9..e5267fbbac 100644
+index af38c43a2b..1c7bfbd743 100644
 --- a/apps/web/src/components/chat/LinkRequestCard.tsx
 +++ b/apps/web/src/components/chat/LinkRequestCard.tsx
-@@ -231,8 +231,9 @@ function LinkRequestDialog(props: {
-     mayMint &&
-     !mintFailed.has(targetId);
+@@ -260,8 +260,9 @@ function LinkRequestDialog(props: {
+   const canMint = pairing.kind === "mint";
+   const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
    // An address the agent gave is already filled in; only one the user must type is asked for.
 -  const asksAddress = needsAddress && item.url === undefined;
 +  // A linked machine needs none, such as this computer's Windows, reached over the host bridge.
@@ -93,10 +93,18 @@ index 81c25774a9..e5267fbbac 100644
    const steps: ReadonlyArray<LinkStep> =
      pickMachine || asksAddress ? ["machine", "access"] : ["access"];
 diff --git a/packages/client-runtime/src/linkRequest.test.ts b/packages/client-runtime/src/linkRequest.test.ts
-index 70d33176a6..45d1f03408 100644
+index cb077eb9a0..d939ed64a4 100644
 --- a/packages/client-runtime/src/linkRequest.test.ts
 +++ b/packages/client-runtime/src/linkRequest.test.ts
-@@ -473,6 +473,22 @@ describe("linkRequestTarget", () => {
+@@ -13,6 +13,7 @@ import {
+   linkPairing,
+   linkRequestAnswerInput,
+   linkRequestFailureMessage,
++  linkRequestInitialMachine,
+   linkRequestTarget,
+   linkRequestTargetName,
+   staleLinkChoices,
+@@ -401,6 +402,22 @@ describe("linkRequestTarget", () => {
      expect(linkRequestTarget({}, [box], ANOTHER_ADDRESS)).toEqual({ kind: "address" });
      expect(linkRequestTarget({}, [box], null)).toEqual({ kind: "none" });
    });
@@ -120,7 +128,7 @@ index 70d33176a6..45d1f03408 100644
  
  describe("linkRequestFailureMessage", () => {
 diff --git a/packages/client-runtime/src/linkRequest.ts b/packages/client-runtime/src/linkRequest.ts
-index 6da1c29d1b..d8541148ad 100644
+index db90859bfa..f3fb93370f 100644
 --- a/packages/client-runtime/src/linkRequest.ts
 +++ b/packages/client-runtime/src/linkRequest.ts
 @@ -10,6 +10,7 @@ import {
@@ -131,7 +139,7 @@ index 6da1c29d1b..d8541148ad 100644
  import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
  import * as Option from "effect/Option";
  
-@@ -213,7 +214,7 @@ export function linkRequestInitialMachine(
+@@ -225,7 +226,7 @@ export function linkRequestInitialMachine(
    item: Pick<LinkRequestItem, "environmentId" | "hint">,
    machines: ReadonlyArray<LinkableMachine>,
  ): EnvironmentId | null {
@@ -140,7 +148,7 @@ index 6da1c29d1b..d8541148ad 100644
    if (item.hint === undefined) return null;
    const [best] = rankMachinesByHint(machines, item.hint);
    return best !== undefined && hintRank(best.label, item.hint) < NO_MATCH
-@@ -259,7 +260,9 @@ export function linkRequestTarget(
+@@ -271,7 +272,9 @@ export function linkRequestTarget(
        : machines.filter((machine) => machine.urls.some((url) => originOf(url) === asked));
    const chosen =
      item.url === undefined
@@ -152,12 +160,12 @@ index 6da1c29d1b..d8541148ad 100644
          ? reached.environmentId
          : ANOTHER_ADDRESS;
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index 9b3ca126ad..1a37d1c4c5 100644
+index 6e82d77ee2..6a1b32701f 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -331,6 +331,10 @@
-       "types": "./src/threadLinks.ts",
-       "import": "./src/threadLinks.ts"
+@@ -372,6 +372,10 @@
+       "types": "./src/workflowRunLinks.ts",
+       "import": "./src/workflowRunLinks.ts"
      },
 +    "./environmentMention": {
 +      "types": "./src/environmentMention.ts",
@@ -167,27 +175,29 @@ index 9b3ca126ad..1a37d1c4c5 100644
        "types": "./src/composerContextReferences.ts",
        "import": "./src/composerContextReferences.ts"
 diff --git a/packages/shared/src/composerContextReferences.test.ts b/packages/shared/src/composerContextReferences.test.ts
-index 9b0b71c06a..ffa40118a8 100644
+index 51efc098c1..33d8ed773e 100644
 --- a/packages/shared/src/composerContextReferences.test.ts
 +++ b/packages/shared/src/composerContextReferences.test.ts
-@@ -433,6 +433,7 @@ describe("provider projection", () => {
+@@ -354,7 +354,8 @@ describe("provider projection", () => {
      expect(projected).toContain("label: vps");
      expect(projected).toContain("environmentId: environment-vps");
-     expect(projected).toContain("t3_environment_link with this environmentId");
+     expect(projected).toContain("pass this environmentId to t3_thread_handoff");
+-    expect(projected).toContain("link it if needed with t3_environment_link");
++    expect(projected).toContain("t3_environment_link with this environmentId");
 +    expect(projected).toContain("Use the environmentId above, not the ref.");
      expect(projected).not.toMatch(/https?:/);
    });
  
 diff --git a/packages/shared/src/composerContextReferences.ts b/packages/shared/src/composerContextReferences.ts
-index a6c2fc914b..c799386c18 100644
+index 609f993669..33ce0bf078 100644
 --- a/packages/shared/src/composerContextReferences.ts
 +++ b/packages/shared/src/composerContextReferences.ts
-@@ -372,7 +372,7 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
+@@ -451,7 +451,7 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
        return [
          `label: ${record.label}`,
          `environmentId: ${record.environmentId}`,
--        "The user means this machine. Not linked here yet: call t3_environment_link with this environmentId. Linked: pass it as environmentId, or target.environmentId for delegate_task.",
-+        "The user means this machine. Use the environmentId above, not the ref. First see t3_environment_links. Linked: pass it as environmentId, or target.environmentId for delegate_task. Not linked: call t3_environment_link with this environmentId.",
+-        "To move this thread, pass this environmentId to t3_thread_handoff. For other work, link it if needed with t3_environment_link. Pass environmentId, or target.environmentId for delegate_task.",
++        "The user means this machine. Use the environmentId above, not the ref. To move this thread, pass this environmentId to t3_thread_handoff. For other work, first see t3_environment_links. Linked: pass it as environmentId, or target.environmentId for delegate_task. Not linked: call t3_environment_link with this environmentId.",
        ].join("\n");
    }
  }

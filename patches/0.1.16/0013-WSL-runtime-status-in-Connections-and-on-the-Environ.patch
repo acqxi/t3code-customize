@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 01:27:43 +0800
-Subject: [PATCH 13/21] WSL runtime status in Connections and on the
+Subject: [PATCH 13/19] WSL runtime status in Connections and on the
  Environments map
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -37,13 +37,14 @@ to Restart in wsl-only mode.
  apps/web/src/i18n/translations/fr.json        |   9 ++
  apps/web/src/i18n/translations/ja.json        |   9 ++
  apps/web/src/i18n/translations/ko.json        |   9 ++
+ apps/web/src/i18n/translations/pl.json        |   9 ++
  apps/web/src/i18n/translations/pt-BR.json     |   9 ++
  apps/web/src/i18n/translations/ru.json        |   9 ++
  apps/web/src/i18n/translations/sv.json        |   9 ++
  apps/web/src/i18n/translations/zh.json        |   9 ++
  apps/web/src/state/desktopWslRuntimeStatus.ts |  67 ++++++++
  packages/contracts/src/ipc.ts                 |  30 ++++
- 25 files changed, 767 insertions(+), 16 deletions(-)
+ 26 files changed, 776 insertions(+), 16 deletions(-)
  create mode 100644 apps/desktop/src/wsl/DesktopWslRuntimeStatus.test.ts
  create mode 100644 apps/desktop/src/wsl/DesktopWslRuntimeStatus.ts
  create mode 100644 apps/web/src/components/settings/WslRuntimeStatus.tsx
@@ -52,7 +53,7 @@ to Restart in wsl-only mode.
  create mode 100644 apps/web/src/state/desktopWslRuntimeStatus.ts
 
 diff --git a/apps/desktop/src/backend/DesktopBackendConfiguration.ts b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
-index 941b9fd60f..ae3971f3fb 100644
+index 7d77c8f535..5a59f5e263 100644
 --- a/apps/desktop/src/backend/DesktopBackendConfiguration.ts
 +++ b/apps/desktop/src/backend/DesktopBackendConfiguration.ts
 @@ -32,6 +32,7 @@ import * as DesktopServerExposure from "./DesktopServerExposure.ts";
@@ -79,7 +80,7 @@ index 941b9fd60f..ae3971f3fb 100644
    const nodePtyResult = yield* wslEnv.ensureNodePty(
      runningDistro,
      mounted.linuxAppRoot,
-@@ -658,6 +661,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+@@ -659,6 +662,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
      );
    }
  
@@ -87,7 +88,7 @@ index 941b9fd60f..ae3971f3fb 100644
    const preflight = yield* runWslPreflight({
      distro: input.distro,
      runtimeArchive:
-@@ -670,6 +674,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
+@@ -671,6 +675,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
            },
      allowBuild: !environment.isPackaged,
    });
@@ -101,10 +102,10 @@ index 941b9fd60f..ae3971f3fb 100644
    // Pin the preflight distro so a default change cannot race backend startup.
    const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index f524a906ff..74599bd332 100644
+index 82de1d2b57..c9a1ec2132 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -86,7 +86,13 @@ import {
+@@ -93,7 +93,13 @@ import {
    completeLegacyLocalStorage,
    takeLegacyLocalStorage,
  } from "./methods/legacyLocalStorage.ts";
@@ -119,7 +120,7 @@ index f524a906ff..74599bd332 100644
  import { restartApp } from "./methods/restart.ts";
  import {
    getCliCommandState,
-@@ -154,6 +160,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -165,6 +171,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(getAdvertisedEndpoints);
  
    yield* ipc.handle(getWslState);
@@ -128,10 +129,10 @@ index f524a906ff..74599bd332 100644
    yield* ipc.handle(setWslDistro);
    yield* ipc.handle(setWslOnly);
 diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
-index 85c2f3e111..04acf049ac 100644
+index e5d80be9ce..8c31105f6f 100644
 --- a/apps/desktop/src/ipc/channels.ts
 +++ b/apps/desktop/src/ipc/channels.ts
-@@ -80,6 +80,7 @@ export const SET_SERVER_EXPOSURE_MODE_CHANNEL = "desktop:set-server-exposure-mod
+@@ -84,6 +84,7 @@ export const SET_SERVER_EXPOSURE_MODE_CHANNEL = "desktop:set-server-exposure-mod
  export const SET_TAILSCALE_SERVE_ENABLED_CHANNEL = "desktop:set-tailscale-serve-enabled";
  export const GET_ADVERTISED_ENDPOINTS_CHANNEL = "desktop:get-advertised-endpoints";
  export const GET_WSL_STATE_CHANNEL = "desktop:get-wsl-state";
@@ -218,10 +219,10 @@ index dac7550871..8e2ca6d88d 100644
 +  }),
 +});
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index bdce6c2080..a78332e490 100644
+index 0cad7364a0..94ce45f1fb 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
-@@ -239,6 +239,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -260,6 +260,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
      ipcRenderer.invoke(IpcChannels.SET_TAILSCALE_SERVE_ENABLED_CHANNEL, input),
    getAdvertisedEndpoints: () => ipcRenderer.invoke(IpcChannels.GET_ADVERTISED_ENDPOINTS_CHANNEL),
    getWslState: () => ipcRenderer.invoke(IpcChannels.GET_WSL_STATE_CHANNEL),
@@ -409,19 +410,19 @@ index 0000000000..92aa9ca8e2
 +  return { ...base, phase: start.phase, phaseStartedAt: start.phaseStartedAt };
 +}
 diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
-index 523e25e754..074fbd618a 100644
+index 23ae1d22de..c6e897c124 100644
 --- a/apps/web/src/components/settings/ConnectionsSettings.tsx
 +++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
 @@ -6,7 +6,7 @@ import { useSearch } from "@tanstack/react-router";
- import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+ import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
  import { useAtom, useAtomValue } from "@effect/atom-react";
- import { type ReactNode, useState } from "react";
--import { T, useGT, useMessages, Var } from "gt-react";
-+import { T, useGT, useMessages } from "gt-react";
+ import { Fragment, type ReactNode, useState } from "react";
+-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
++import { T, useGT, useMessages, plural, part } from "gt-react";
  import {
    AuthAccessReadScope,
    AuthAccessWriteScope,
-@@ -109,6 +109,7 @@ import {
+@@ -113,6 +113,7 @@ import {
    refreshDesktopNetworkAccessState,
  } from "~/state/desktopNetworkAccess";
  import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
@@ -429,7 +430,7 @@ index 523e25e754..074fbd618a 100644
  import { useDesktopUpdateState } from "~/state/desktopUpdate";
  import {
    type EnvironmentPresentation,
-@@ -1078,12 +1079,8 @@ function ConnectionsSettingsContent({
+@@ -1087,12 +1088,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
            status={
              desktopWslError ? (
                <span className="block text-destructive">{desktopWslError}</span>
@@ -445,10 +446,10 @@ index 523e25e754..074fbd618a 100644
            }
            control={
 diff --git a/apps/web/src/components/settings/EnvironmentsMap.tsx b/apps/web/src/components/settings/EnvironmentsMap.tsx
-index 5d4b2f9675..c105ef0810 100644
+index 6eac361c9f..ffb71a5f7c 100644
 --- a/apps/web/src/components/settings/EnvironmentsMap.tsx
 +++ b/apps/web/src/components/settings/EnvironmentsMap.tsx
-@@ -135,6 +135,9 @@ import {
+@@ -134,6 +134,9 @@ import {
  import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
  import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
  import { savedBackendStatus } from "./SavedEnvironmentRows";
@@ -456,9 +457,9 @@ index 5d4b2f9675..c105ef0810 100644
 +import { isWslRuntimeBackend } from "./wslRuntimeStatus.logic";
 +import { desktopLocalBackendId } from "../../connection/desktopLocal";
  import { SettingsSearchTarget } from "./settingsLayout";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  
- type GT = ReturnType<typeof useGT>;
-@@ -1362,6 +1365,7 @@ const FleetScene = memo(function FleetScene({
+@@ -1381,6 +1384,7 @@ const FleetScene = memo(function FleetScene({
    const gt = useGT();
    const m = useMessages();
    const [hover, setHover] = useState<FleetFocus | null>(null);
@@ -466,7 +467,7 @@ index 5d4b2f9675..c105ef0810 100644
    const [roving, setRoving] = useState(FLEET_CLIENT_NODE_ID);
    const [linkDrag, setLinkDrag] = useState<LinkDrag | null>(null);
    const handleDrag = useRef<{
-@@ -2139,13 +2143,23 @@ const FleetScene = memo(function FleetScene({
+@@ -2152,13 +2156,23 @@ const FleetScene = memo(function FleetScene({
          }
          const environment = environmentById.get(node.id);
          const routes = routeEdges.filter((edge) => edge.to === node.id);
@@ -498,10 +499,10 @@ index 5d4b2f9675..c105ef0810 100644
          const spoken =
            node.phase === "connected"
 diff --git a/apps/web/src/components/settings/EnvironmentsMapDetails.tsx b/apps/web/src/components/settings/EnvironmentsMapDetails.tsx
-index 38c6d8d5eb..a2e65658d1 100644
+index 49e2edfd4c..bdee66e722 100644
 --- a/apps/web/src/components/settings/EnvironmentsMapDetails.tsx
 +++ b/apps/web/src/components/settings/EnvironmentsMapDetails.tsx
-@@ -38,6 +38,9 @@ import {
+@@ -41,6 +41,9 @@ import {
  } from "./environmentsMap.logic";
  import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
  import { savedBackendStatus } from "./SavedEnvironmentRows";
@@ -511,7 +512,7 @@ index 38c6d8d5eb..a2e65658d1 100644
  
  type GT = ReturnType<typeof useGT>;
  
-@@ -135,6 +138,18 @@ export interface FleetDetailsProps {
+@@ -143,6 +146,18 @@ export interface FleetDetailsProps {
  const SECTION = "px-3 py-3 sm:px-4";
  
  /** What is selected on the map, with the controls the list keeps on each row. */
@@ -530,7 +531,7 @@ index 38c6d8d5eb..a2e65658d1 100644
  export function FleetDetails(props: FleetDetailsProps) {
    const { graph, stacks, selection, onSelect, connectProblem } = props;
    const gt = useGT();
-@@ -733,6 +748,7 @@ function NodeDetails({
+@@ -803,6 +818,7 @@ function NodeDetails({
            />
          ) : null)}
        <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
@@ -540,7 +541,7 @@ index 38c6d8d5eb..a2e65658d1 100644
          <LinkList
 diff --git a/apps/web/src/components/settings/WslRuntimeStatus.tsx b/apps/web/src/components/settings/WslRuntimeStatus.tsx
 new file mode 100644
-index 0000000000..0c62471597
+index 0000000000..c50aa1c648
 --- /dev/null
 +++ b/apps/web/src/components/settings/WslRuntimeStatus.tsx
 @@ -0,0 +1,147 @@
@@ -570,18 +571,18 @@ index 0000000000..0c62471597
 +        return null;
 +      case "ready":
 +        return [
-+          gt("Running", { $context: "WSL backend status" }),
-+          ...(display.runtime ? [gt("runtime {runtime}", { runtime: display.runtime })] : []),
++          gt({ context: "WSL backend status" })`Running`,
++          ...(display.runtime ? [gt`runtime ${{ runtime: display.runtime }}`] : []),
 +          ...(display.version ? [`v${display.version}`] : []),
 +        ].join(" · ");
 +      case "failed":
-+        return gt("WSL backend couldn't start");
++        return gt`WSL backend couldn't start`;
 +      case "progress": {
 +        const phase = {
-+          probing: gt("Checking the WSL runtime"),
-+          installing: gt("Installing runtime"),
-+          starting: gt("Starting server"),
-+          waiting_ready: gt("Waiting for server to be ready"),
++          probing: gt`Checking the WSL runtime`,
++          installing: gt`Installing runtime`,
++          starting: gt`Starting server`,
++          waiting_ready: gt`Waiting for server to be ready`,
 +        }[display.phase];
 +        return `${phase} · ${display.elapsed}`;
 +      }
@@ -647,11 +648,11 @@ index 0000000000..0c62471597
 +                });
 +            }}
 +          >
-+            {gt("Retry", { $context: "retry starting the WSL backend" })}
++            {gt({ context: "retry starting the WSL backend" })`Retry`}
 +          </Button>
 +        ) : (
 +          <span className="block text-muted-foreground">
-+            {gt("Fix the cause, then use Restart in Settings > About to try again.")}
++            {gt`Fix the cause, then use Restart in Settings > About to try again.`}
 +          </span>
 +        )}
 +      </span>
@@ -852,205 +853,302 @@ index 0000000000..5a33a68a50
 +  return backendId !== null && status?.instanceId === backendId;
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 62047fd26a..edf36e5a0d 100644
+index 845e605435..eeab73d3ef 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -6610,6 +6610,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11824,6 +11824,13 @@
+   "a2a2f8a1295648e2": "Unbekannt",
+   "5fb57d41f6b19fc6": "Aktion konnte nicht gelöscht werden",
+   "05b14f6bb2f60a86": "Für diesen Pull Request ist kein aktives Projekt verfügbar.",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "Wiederholen",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "cdb30c93e57d9abc": "Der Entwurf hat sich während der Vorbereitung dieser Nachricht geändert. Prüfe ihn und speichere erneut.",
+   "dd96264098d16c6e": "Die bearbeitete Nachricht in der Warteschlange konnte nicht gespeichert werden.",
+   "f26f56b87cc55f5d": "Die Nachricht ist nicht mehr in der Warteschlange",
+@@ -21149,6 +21156,8 @@
+   "d013fecdabd3c75f": "Neue Worktrees standardmäßig vom Remote starten",
+   "f679a90b37c71003": "Erstellung",
+   "c7dc5fc7033b8b8f": "Branches",
++  "d2d9696e5be9a1eb": "Läuft",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " und ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 5c6afb512d..3eaf60e6c1 100644
+index 60ff140ee0..1b2e7bd3f8 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -6614,6 +6614,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11668,6 +11668,13 @@
+     "for more tunnels"
+   ],
+   "c62b030942233a2e": "Could not load T3 Chat link",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "Retry",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "2b1386a3500f4e07": "This T3 Connect server does not support T3 Chat linking.",
+   "ac298836b1483a1a": [
+     "Confirm on",
+@@ -20822,6 +20829,8 @@
+   "d013fecdabd3c75f": "Start new worktrees from remote by default",
+   "f679a90b37c71003": "Creation",
+   "c7dc5fc7033b8b8f": "Branches",
++  "d2d9696e5be9a1eb": "Running",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " and ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 263b3dc9af..4226c1bba6 100644
+index cf515f84a0..482cc59150 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -6607,6 +6607,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11798,6 +11798,13 @@
+     "."
+   ],
+   "3bd17825c03a079e": "Quitar de este dispositivo",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "Reintentar",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "16a86ee8ddca9ea4": [
+     "Vincula una cuenta de pago de T3 Chat para tener más túneles de T3 Connect: hasta ",
+     ["pro"],
+@@ -21061,6 +21068,8 @@
+   "d013fecdabd3c75f": "Crear los worktrees nuevos desde el remoto por defecto",
+   "f679a90b37c71003": "Creación",
+   "c7dc5fc7033b8b8f": "Ramas",
++  "d2d9696e5be9a1eb": "En ejecución",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " y ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index c30be9b689..4b16fdd750 100644
+index 13308d9095..2e8f568316 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -6610,6 +6610,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11844,6 +11844,13 @@
+   "ee856ecaee625d1e": [["label"], " : activé"],
+   "beda20172c27fcda": [["label"], " : désactivé"],
+   "d00ce5f6ca7e5cb0": "Notifications push",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "Réessayer",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "6c0a71b163b635a6": "Activités en direct",
+   "acde508d4b005bc8": "Chargement des clients mobiles",
+   "5f22769ea6e0ca23": "Clients mobiles",
+@@ -21187,6 +21194,8 @@
+   "d013fecdabd3c75f": "Faire partir les nouveaux worktrees du distant par défaut",
+   "f679a90b37c71003": "Création",
+   "c7dc5fc7033b8b8f": "Branches",
++  "d2d9696e5be9a1eb": "En cours",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " et ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 052ba679de..6f27a11edf 100644
+index b82ffd9aed..70e07bfc0a 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -6578,6 +6578,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11279,6 +11279,13 @@
+     " を使用してください。"
+   ],
+   "3bd17825c03a079e": "このデバイスから削除",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "再試行",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "16a86ee8ddca9ea4": [
+     "有料の T3 Chat アカウントをリンクすると、T3 Connect トンネルを増やせます (Pro で最大 ",
+     ["pro"],
+@@ -20173,6 +20180,8 @@
+   "d013fecdabd3c75f": "デフォルトで新しいワークツリーをリモートから開始",
+   "f679a90b37c71003": "作成",
+   "c7dc5fc7033b8b8f": "ブランチ",
++  "d2d9696e5be9a1eb": "実行中",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " と ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 763cf5c797..1ca842dcb5 100644
+index 03ea7df4a1..a516ecf73f 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -6576,6 +6576,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11192,6 +11192,13 @@
+     "에서 확인한 다음 새로 고침을 선택하세요."
+   ],
+   "cf09d31e268af127": "T3 Connect 다시 시도",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "다시 시도",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "6fa695d3a822bb9e": "T3 Connect에 로그인",
+   "e6c774f715d65012": "연결 날짜를 알 수 없음",
+   "94faa9bf76c95da8": [["date"], "에 연결됨"],
+@@ -20037,6 +20044,8 @@
+   "d013fecdabd3c75f": "기본적으로 새 워크트리를 원격에서 시작",
+   "f679a90b37c71003": "생성",
+   "c7dc5fc7033b8b8f": "브랜치",
++  "d2d9696e5be9a1eb": "실행 중",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " 및 ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 2ed20aa54e..189070b627 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -12612,6 +12612,13 @@
+   "766a05f89d701f65": "Przywróć ten prompt w środowisku, które może odczytać te wątki.",
+   "0fd73b26bb7d56d5": "Przywróć ten prompt, gdy jego obrazy zostaną zapisane.",
+   "ba7c2c6a906261d5": "Przywrócony prompt może ponownie pojawić się w schowku",
++  "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
++  "3f143506963bee88": "Sprawdzanie środowiska uruchomieniowego WSL",
++  "7fa55165d2b3b484": "Instalowanie środowiska uruchomieniowego",
++  "67dd00617e2ed71b": "Uruchamianie serwera",
++  "dc3d370ec95ded0b": "Czekanie, aż serwer będzie gotowy",
++  "340243655b820e8c": "Ponów",
++  "08cee07459792aa5": "Usuń przyczynę, a potem użyj Uruchom ponownie w Ustawienia > Informacje, aby spróbować jeszcze raz.",
+   "8cab6f88570418eb": "Pamięć przeglądarki odrzuciła aktualizację, więc ten wpis może nadal tam być po odświeżeniu.",
+   "441e8d3f2548ab3f": [
+     ["names"],
+@@ -22577,6 +22584,8 @@
+   "d013fecdabd3c75f": "Domyślnie zaczynaj nowe worktree od zdalnego repo",
+   "f679a90b37c71003": "Tworzenie",
+   "c7dc5fc7033b8b8f": "Gałęzie",
++  "d2d9696e5be9a1eb": "Działa",
++  "cd55cb74931370e2": ["środowisko uruchomieniowe ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " i ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 0abddc8a73..52ca6c86cd 100644
+index 008ee54823..a23d7e7f21 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -6610,6 +6610,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11793,6 +11793,13 @@
+   "ff97ee611373f57a": "conclusões",
+   "637fd187f565bc6f": "falhas",
+   "2c0e14bf17abcc78": "As notificações push estão desativadas neste dispositivo.",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "Tentar novamente",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "d9d8a9c7240fe119": ["Alertas ativados para ", ["alerts"], "."],
+   "78ebe2cc42dcb3fa": "As notificações push estão ativadas, mas nenhum tipo de alerta está selecionado.",
+   "3577f8e035557271": "Horário da atualização indisponível",
+@@ -21093,6 +21100,8 @@
+   "d013fecdabd3c75f": "Iniciar novos worktrees do remoto por padrão",
+   "f679a90b37c71003": "Criação",
+   "c7dc5fc7033b8b8f": "Branches",
++  "d2d9696e5be9a1eb": "Executando",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " e ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index bb004d08a6..33d955017b 100644
+index 43a46fe22b..aa437368d0 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -6610,6 +6610,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -12540,6 +12540,13 @@
+     ": спрятанные файлы хранятся 24 часа, срок этой загрузки истёк. Прикрепите файл снова."
+   ],
+   "742ce4cd7cd769fd": "Некоторые вложения не восстановлены",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "Повторить",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "6ca648b265e746d8": "Запись тайника может вернуться",
+   "989a6088ad746efc": "Хранилище браузера отклонило удаление, поэтому промпт может снова появиться после перезагрузки.",
+   "b345a9b725d6628f": "Спрячьте снова, когда чип загрузится.",
+@@ -22406,6 +22413,8 @@
+   "d013fecdabd3c75f": "По умолчанию начинать новые рабочие деревья с удалённой ветки",
+   "f679a90b37c71003": "Создание",
+   "c7dc5fc7033b8b8f": "Ветки",
++  "d2d9696e5be9a1eb": "Выполняется",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " и ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 03ea3bf116..1e898e66b3 100644
+index 9105f08a41..81996a425c 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -6613,6 +6613,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -11709,6 +11709,13 @@
+   "ff97ee611373f57a": "slutföranden",
+   "637fd187f565bc6f": "fel",
+   "2c0e14bf17abcc78": "Push-aviseringar är inaktiverade på den här enheten.",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "Försök igen",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "d9d8a9c7240fe119": ["Aviseringar aktiverade för ", ["alerts"], "."],
+   "78ebe2cc42dcb3fa": "Push-aviseringar är aktiverade, men inga aviseringstyper är valda.",
+   "3577f8e035557271": "Uppdateringstiden är inte tillgänglig",
+@@ -20966,6 +20973,8 @@
+   "d013fecdabd3c75f": "Starta nya worktrees från fjärrgrenen som standard",
+   "f679a90b37c71003": "Skapande",
+   "c7dc5fc7033b8b8f": "Grenar",
++  "d2d9696e5be9a1eb": "Körs",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " och ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 71ebf73fd3..e6b85b0933 100644
+index 3f6d18af06..56a2235510 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -6617,6 +6617,15 @@
-   "4247054d89acc43b": "Restart",
-   "3abaaf4c41b27a3e": "For a backend that stopped responding: kill every backend after 3 seconds, then start the app again.",
-   "5155d8a1517ce2a6": "Hard restart",
-+  "df9e1c9b0a417643": "Running",
-+  "e0008f279478b943": "runtime {runtime}",
-+  "b5435aa5b470bafd": "WSL backend couldn't start",
-+  "37f67c932a71d65b": "Checking the WSL runtime",
-+  "162f05d14b4f2430": "Installing runtime",
-+  "9cac8a8e72ee1257": "Starting server",
-+  "d9e6d3b990911174": "Waiting for server to be ready",
-+  "ec73af48187fd315": "Retry",
-+  "676c1199c166e513": "Fix the cause, then use Restart in Settings > About to try again.",
-   "ca907740e0ed3853": "Reload window",
-   "b649eeb600c069ef": "restart refresh reload interface renderer window frozen",
-   "d25c50db08889926": "Restart T3 Code",
+@@ -10997,6 +10997,13 @@
+   "3f8d665962f5a2a4": "未添加",
+   "129078f5268de503": "中继在线",
+   "05ef30f104d234b1": "中继离线",
++  "1d2cdba7f33a334f": "WSL backend couldn't start",
++  "3f143506963bee88": "Checking the WSL runtime",
++  "7fa55165d2b3b484": "Installing runtime",
++  "67dd00617e2ed71b": "Starting server",
++  "dc3d370ec95ded0b": "Waiting for server to be ready",
++  "340243655b820e8c": "重试",
++  "08cee07459792aa5": "Fix the cause, then use Restart in Settings > About to try again.",
+   "d0ffdce542456c62": "正在检查中继状态…",
+   "0ed43d49be8a8631": "中继状态不可用",
+   "2972f2817ea47c52": "正在连接…",
+@@ -19705,6 +19712,8 @@
+   "d013fecdabd3c75f": "默认从远程分支创建新工作树",
+   "f679a90b37c71003": "创建",
+   "c7dc5fc7033b8b8f": "分支",
++  "d2d9696e5be9a1eb": "运行中",
++  "cd55cb74931370e2": ["runtime ", ["runtime"]],
+   "91cc78b8513ee55c": [["domains"], " 和 ", ["last"]],
+   "ef7f1a8e77e6e07d": [
+     [
 diff --git a/apps/web/src/state/desktopWslRuntimeStatus.ts b/apps/web/src/state/desktopWslRuntimeStatus.ts
 new file mode 100644
 index 0000000000..6ee542c597
@@ -1125,10 +1223,10 @@ index 0000000000..6ee542c597
 +  poll();
 +}
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index b5536f481b..03a0541d4d 100644
+index 6b796f5cee..4d86e8b16f 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -585,6 +585,35 @@ export const DesktopWslStateSchema = Schema.Struct({
+@@ -592,6 +592,35 @@ export const DesktopWslStateSchema = Schema.Struct({
    preflightError: Schema.NullOr(Schema.String),
  });
  
@@ -1164,7 +1262,7 @@ index b5536f481b..03a0541d4d 100644
  export type DesktopPreviewNavStatus =
    | { kind: "Idle" }
    | { kind: "Loading"; url: string; title: string }
-@@ -1195,6 +1224,7 @@ export interface DesktopBridge {
+@@ -1224,6 +1253,7 @@ export interface DesktopBridge {
    setWslBackendEnabled: (enabled: boolean) => Promise<DesktopWslState>;
    setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
    setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 01:35:59 +0800
-Subject: [PATCH 06/21] Performance metrics: composer, per-reply history
+Subject: [PATCH 06/19] Performance metrics: composer, per-reply history
 
 Stats for nerds turn performance in the web UI, coded against the
 OrchestrationV2TurnPerformance contract.
@@ -35,35 +35,36 @@ OrchestrationV2TurnPerformance contract.
 - Both follow the composer and per-reply settings and the hidden metric
   list (all shown by default). New catalog keys in every web locale.
 ---
- apps/web/src/components/ChatView.tsx          | 275 +++---
+ apps/web/src/components/ChatView.tsx          | 291 +++---
  .../web/src/components/chat/ComposerStats.tsx |  63 +-
- .../components/chat/TimelineAssistantRows.tsx |  99 +-
+ .../components/chat/TimelineAssistantRows.tsx |  95 +-
  .../chat/TurnPerformance.catalog.ts           | 120 +++
  .../chat/TurnPerformance.logic.test.ts        | 806 ++++++++++++++++
  .../components/chat/TurnPerformance.logic.ts  | 872 ++++++++++++++++++
- .../src/components/chat/TurnPerformance.tsx   | 602 ++++++++++++
+ .../src/components/chat/TurnPerformance.tsx   | 600 ++++++++++++
  apps/web/src/i18n/translations/de.json        |  72 ++
  apps/web/src/i18n/translations/en.json        |  72 ++
  apps/web/src/i18n/translations/es.json        |  72 ++
  apps/web/src/i18n/translations/fr.json        |  72 ++
  apps/web/src/i18n/translations/ja.json        |  72 ++
  apps/web/src/i18n/translations/ko.json        |  72 ++
+ apps/web/src/i18n/translations/pl.json        |  72 ++
  apps/web/src/i18n/translations/pt-BR.json     |  72 ++
  apps/web/src/i18n/translations/ru.json        |  72 ++
  apps/web/src/i18n/translations/sv.json        |  72 ++
  apps/web/src/i18n/translations/zh.json        |  72 ++
  apps/web/src/state/entities.ts                |   5 +
- 18 files changed, 3394 insertions(+), 168 deletions(-)
+ 19 files changed, 3473 insertions(+), 171 deletions(-)
  create mode 100644 apps/web/src/components/chat/TurnPerformance.catalog.ts
  create mode 100644 apps/web/src/components/chat/TurnPerformance.logic.test.ts
  create mode 100644 apps/web/src/components/chat/TurnPerformance.logic.ts
  create mode 100644 apps/web/src/components/chat/TurnPerformance.tsx
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 0884d63683..30d5fa25c6 100644
+index fa13c35157..1d73896df1 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -359,6 +359,17 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
+@@ -406,6 +406,17 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
  import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
  import { ComposerStats } from "./chat/ComposerStats";
  import { selectComposerStatsTurns, selectRecordedCompactions } from "./chat/ComposerStats.logic";
@@ -81,7 +82,7 @@ index 0884d63683..30d5fa25c6 100644
  import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
  import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
  import { ComposerSurface } from "./chat/ComposerSurface";
-@@ -1658,6 +1669,41 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1869,6 +1880,41 @@ export default function ChatView(props: ChatViewProps) {
        ),
      };
    })();
@@ -120,10 +121,10 @@ index 0884d63683..30d5fa25c6 100644
 +      : null;
 +    return { composer, timeline, hiddenMetrics };
 +  })();
-   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
-   const activeWorkStartedAt =
-     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
-@@ -3719,114 +3765,116 @@ export default function ChatView(props: ChatViewProps) {
+   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
+     serverProjection,
+     serverThreadShell,
+@@ -4177,122 +4223,124 @@ export default function ChatView(props: ChatViewProps) {
                className="relative flex min-h-0 flex-1 flex-col bg-background"
              >
                <WorkspaceMutationIdContext value={workspaceMutationId}>
@@ -142,6 +143,10 @@ index 0884d63683..30d5fa25c6 100644
 -                  citationRequest={citationRequest}
 -                  citationHistory={citationHistory}
 -                  onCiteAssistantText={citeAssistantTextStable}
+-                  getShortcutContext={getShortcutContextStable}
+-                  {...(sideChat.available && sideChatDisabledReason === null
+-                    ? { onAskAssistantTextInSideChat: askInSideChatStable }
+-                    : {})}
 -                  onReplyToResponse={replyToResponseStable}
 -                  {...(activeProject && !runsOutsideHostCheckout
 -                    ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
@@ -172,6 +177,10 @@ index 0884d63683..30d5fa25c6 100644
 +                    citationRequest={citationRequest}
 +                    citationHistory={citationHistory}
 +                    onCiteAssistantText={citeAssistantTextStable}
++                    getShortcutContext={getShortcutContextStable}
++                    {...(sideChat.available && sideChatDisabledReason === null
++                      ? { onAskAssistantTextInSideChat: askInSideChatStable }
++                      : {})}
 +                    onReplyToResponse={replyToResponseStable}
 +                    {...(activeProject && !runsOutsideHostCheckout
 +                      ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
@@ -221,10 +230,14 @@ index 0884d63683..30d5fa25c6 100644
 -                  {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
 -                  isPreparingWorktree={isPreparingWorktree}
 -                  footer={timelineFooter}
+-                  footerStatus={
+-                    shownThreadSyncPhase === null ? null : (
+-                      <ThreadSyncStatus phase={shownThreadSyncPhase} />
+-                    )
+-                  }
 -                  listRef={legendListRef}
 -                  runs={serverProjection?.runs ?? []}
 -                  latestRun={activeActivityRun}
--                  usageLimitRunId={usageLimitRunId}
 -                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
 -                  detailBehindShell={isDetailBehindShell(
 -                    activeLatestRun,
@@ -290,10 +303,14 @@ index 0884d63683..30d5fa25c6 100644
 +                    {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
 +                    isPreparingWorktree={isPreparingWorktree}
 +                    footer={timelineFooter}
++                    footerStatus={
++                      shownThreadSyncPhase === null ? null : (
++                        <ThreadSyncStatus phase={shownThreadSyncPhase} />
++                      )
++                    }
 +                    listRef={legendListRef}
 +                    runs={serverProjection?.runs ?? []}
 +                    latestRun={activeActivityRun}
-+                    usageLimitRunId={usageLimitRunId}
 +                    announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
 +                    detailBehindShell={isDetailBehindShell(
 +                      activeLatestRun,
@@ -347,7 +364,7 @@ index 0884d63683..30d5fa25c6 100644
                </WorkspaceMutationIdContext>
  
                {showScrollToBottom && !isThreadFindActive && (
-@@ -4187,6 +4235,19 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4668,6 +4716,19 @@ export default function ChatView(props: ChatViewProps) {
                              getDisabledReason: getModelDisabledReason,
                              onSwitch: onProviderModelSelectStable,
                            }}
@@ -368,10 +385,10 @@ index 0884d63683..30d5fa25c6 100644
                        )}
                        <div
 diff --git a/apps/web/src/components/chat/ComposerStats.tsx b/apps/web/src/components/chat/ComposerStats.tsx
-index b81c19079d..4273e4ef05 100644
+index f543d2741d..ea772c5c79 100644
 --- a/apps/web/src/components/chat/ComposerStats.tsx
 +++ b/apps/web/src/components/chat/ComposerStats.tsx
-@@ -240,7 +240,7 @@ function UsageLimitsSummary({
+@@ -241,7 +241,7 @@ function UsageLimitsSummary({
            <button
              type="button"
              aria-label="Usage limit details"
@@ -380,7 +397,7 @@ index b81c19079d..4273e4ef05 100644
            />
          }
        >
-@@ -319,13 +319,13 @@ function SubscriptionSwitchChip({
+@@ -320,13 +320,13 @@ function SubscriptionSwitchChip({
              onClick={() => {
                if (disabledReason === null) onSwitch(suggestion.instanceId, suggestion.model);
              }}
@@ -396,7 +413,7 @@ index b81c19079d..4273e4ef05 100644
            {suggestion.modelName} on {suggestion.providerName}
          </span>
          <span aria-hidden="true">→</span>
-@@ -353,6 +353,8 @@ export function ComposerStats({
+@@ -354,6 +354,8 @@ export function ComposerStats({
    compactDisabledReason,
    isCompacting,
    subscriptionSwitch = null,
@@ -405,7 +422,7 @@ index b81c19079d..4273e4ef05 100644
  }: {
    context: ContextWindowSnapshot | null;
    turn: OrchestrationV2ProviderTurn | null;
-@@ -365,6 +367,10 @@ export function ComposerStats({
+@@ -366,6 +368,10 @@ export function ComposerStats({
    compactDisabledReason: string | null;
    isCompacting: boolean;
    subscriptionSwitch?: SubscriptionSwitchInput | null;
@@ -414,9 +431,9 @@ index b81c19079d..4273e4ef05 100644
 +  /** Turn performance, placed on the right next to context. */
 +  performance?: ReactNode;
  }) {
+   const formattingLocale = useFormattingLocale();
    const compaction = deriveContextCompaction(context, contextDriver, configuredClaudeThreshold);
-   const responseRate = deriveResponseRate(turn);
-@@ -386,6 +392,7 @@ export function ComposerStats({
+@@ -388,6 +394,7 @@ export function ComposerStats({
      compactions.length === 0 &&
      selectComposerLimitWindows(usageLimits?.limits).length === 0 &&
      subscriptionSwitch === null &&
@@ -424,7 +441,7 @@ index b81c19079d..4273e4ef05 100644
      compactDisabled
    )
      return null;
-@@ -399,7 +406,7 @@ export function ComposerStats({
+@@ -401,7 +408,7 @@ export function ComposerStats({
        : `${estimated ? "≈" : ""}${responseRate.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
    // T3 already shows turn time inline in the timeline, so the line shows tok/s and
    // keeps elapsed time in the details popover.
@@ -433,7 +450,7 @@ index b81c19079d..4273e4ef05 100644
      stats.push({
        key: "turn",
        node: (
-@@ -468,7 +475,7 @@ export function ComposerStats({
+@@ -470,7 +477,7 @@ export function ComposerStats({
        ),
      });
    }
@@ -442,7 +459,7 @@ index b81c19079d..4273e4ef05 100644
      stats.push({
        key: "cache",
        node: (
-@@ -637,29 +644,43 @@ export function ComposerStats({
+@@ -641,29 +648,43 @@ export function ComposerStats({
      });
    }
  
@@ -503,10 +520,10 @@ index b81c19079d..4273e4ef05 100644
      </div>
    );
 diff --git a/apps/web/src/components/chat/TimelineAssistantRows.tsx b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-index 9692bbedad..4ad3a250a7 100644
+index 210c56e4dc..ad2b7a6bf4 100644
 --- a/apps/web/src/components/chat/TimelineAssistantRows.tsx
 +++ b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-@@ -3,7 +3,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
+@@ -10,7 +10,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
  import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
  import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
  import { T, useGT, useMessages } from "gt-react";
@@ -515,15 +532,15 @@ index 9692bbedad..4ad3a250a7 100644
  import { type ChatMessage } from "../../types";
  import ChatMarkdown from "../ChatMarkdown";
  import { GitForkIcon, ReplyIcon } from "lucide-react";
-@@ -24,6 +24,7 @@ import { readThreadTurnItems } from "../../state/entities";
- import { useV2ItemSupport } from "../../state/v2ItemSupport";
+@@ -31,6 +31,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
  import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
  import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 +import { ReplyTurnPerformance } from "./TurnPerformance";
  
  export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
    const ctx = use(TimelineRowCtx);
-@@ -81,6 +82,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
+@@ -105,6 +106,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
              message={row.message}
              showCopyButton={row.showAssistantCopyButton}
              copyStreaming={row.assistantCopyStreaming}
@@ -536,7 +553,7 @@ index 9692bbedad..4ad3a250a7 100644
            />
          ) : null}
        </div>
-@@ -187,6 +194,12 @@ export function AssistantMetaTimelineRow({
+@@ -212,6 +219,12 @@ export function AssistantMetaTimelineRow({
          showCopyButton={row.showAssistantCopyButton}
          copyStreaming={row.assistantCopyStreaming}
          alwaysVisible
@@ -549,7 +566,7 @@ index 9692bbedad..4ad3a250a7 100644
        />
      </div>
    );
-@@ -199,6 +212,7 @@ function AssistantMessageMeta({
+@@ -224,6 +237,7 @@ function AssistantMessageMeta({
    showCopyButton,
    copyStreaming,
    alwaysVisible = false,
@@ -557,7 +574,7 @@ index 9692bbedad..4ad3a250a7 100644
  }: {
    className?: string;
    projectedItem?: Extract<TimelineRow, { kind: "message" }>["projectedItem"];
-@@ -206,50 +220,55 @@ function AssistantMessageMeta({
+@@ -231,45 +245,56 @@ function AssistantMessageMeta({
    showCopyButton: boolean;
    copyStreaming: boolean;
    alwaysVisible?: boolean;
@@ -591,21 +608,16 @@ index 9692bbedad..4ad3a250a7 100644
 -      {!message.streaming && projectedItem ? (
 -        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
 -      ) : null}
+-      {!copyStreaming && message.text?.trim() && (
+-        <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
+-      )}
 -      {!message.streaming && (
--        <Tooltip>
--          <TooltipTrigger render={<p className="text-muted-foreground text-xs tabular-nums" />}>
--            {formatDayAwareTimestamp(
--              message.updatedAt,
--              ctx.timestampFormat,
--              undefined,
--              undefined,
--              m,
--            )}
--          </TooltipTrigger>
--          <TooltipPopup>
--            {formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
--          </TooltipPopup>
--        </Tooltip>
+-        <SharedTooltipTrigger
+-          render={<p className="text-muted-foreground text-xs tabular-nums" />}
+-          label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
+-        >
+-          {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
+-        </SharedTooltipTrigger>
 -      )}
 +    <div className={cn("flex min-w-0 items-center gap-3", className)}>
 +      {/* Only the actions fade in on hover; they keep their space, so nothing shifts. */}
@@ -631,21 +643,22 @@ index 9692bbedad..4ad3a250a7 100644
 +        {!message.streaming && projectedItem ? (
 +          <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
 +        ) : null}
++        {!copyStreaming && message.text?.trim() && (
++          <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
++        )}
 +        {!message.streaming && (
-+          <Tooltip>
-+            <TooltipTrigger render={<p className="text-muted-foreground text-xs tabular-nums" />}>
-+              {formatDayAwareTimestamp(
-+                message.updatedAt,
-+                ctx.timestampFormat,
-+                undefined,
-+                undefined,
-+                m,
-+              )}
-+            </TooltipTrigger>
-+            <TooltipPopup>
-+              {formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
-+            </TooltipPopup>
-+          </Tooltip>
++          <SharedTooltipTrigger
++            render={<p className="text-muted-foreground text-xs tabular-nums" />}
++            label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
++          >
++            {formatDayAwareTimestamp(
++              message.updatedAt,
++              ctx.timestampFormat,
++              undefined,
++              undefined,
++              m,
++            )}
++          </SharedTooltipTrigger>
 +        )}
 +      </div>
 +      {trailing}
@@ -654,11 +667,11 @@ index 9692bbedad..4ad3a250a7 100644
  }
 diff --git a/apps/web/src/components/chat/TurnPerformance.catalog.ts b/apps/web/src/components/chat/TurnPerformance.catalog.ts
 new file mode 100644
-index 0000000000..eee613334e
+index 0000000000..7bea5c01af
 --- /dev/null
 +++ b/apps/web/src/components/chat/TurnPerformance.catalog.ts
 @@ -0,0 +1,120 @@
-+import { msg } from "gt-react";
++import { msg, type Msg } from "gt-react";
 +
 +import type { TurnPerformanceMetricId } from "./TurnPerformance.logic";
 +
@@ -667,110 +680,110 @@ index 0000000000..eee613334e
 +  TurnPerformanceMetricId,
 +  {
 +    /** Grid cell label, learned over time; the full label is in the cell's tooltip. */
-+    readonly abbr: string;
++    readonly abbr: string | Msg;
 +    readonly label: string;
 +    readonly short: string;
 +    readonly description: string;
 +  }
 +> = {
 +  ttft: {
-+    abbr: msg("TTFT", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`TTFT`,
 +    label: msg("Time to first token"),
 +    short: msg("TTFT"),
 +    description: msg("Request sent to the first generated token, including reasoning."),
 +  },
 +  ttfa: {
-+    abbr: msg("TTFA", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`TTFA`,
 +    label: msg("Time to first answer"),
 +    short: msg("TTFA"),
 +    description: msg("Request sent to the first visible answer text."),
 +  },
 +  liveTps: {
-+    abbr: msg("Live", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Live`,
 +    label: msg("Live tokens/s"),
 +    short: msg("live"),
 +    description: msg("Estimated rate over the last 2 seconds while a turn runs."),
 +  },
 +  avgTps: {
-+    abbr: msg("Avg", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Avg`,
 +    label: msg("Average tokens/s"),
 +    short: msg("avg"),
 +    description: msg("Generation tokens over active generation time, never over turn duration."),
 +  },
 +  peakTps: {
-+    abbr: msg("Peak", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Peak`,
 +    label: msg("Peak tokens/s"),
 +    short: msg("peak"),
 +    description: msg("Highest estimated rate over a 2 second window."),
 +  },
 +  inputTokens: {
-+    abbr: msg("In", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`In`,
 +    label: msg("Input tokens"),
 +    short: msg("in"),
 +    description: msg("Provider-reported input, including cache reads and writes."),
 +  },
 +  outputTokens: {
-+    abbr: msg("Out", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Out`,
 +    label: msg("Output tokens"),
 +    short: msg("out"),
 +    description: msg("Provider-reported output, including reasoning."),
 +  },
 +  reasoningTokens: {
-+    abbr: msg("Rsn", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Rsn`,
 +    label: msg("Reasoning tokens"),
 +    short: msg("reasoning"),
 +    description: msg("Provider-reported reasoning tokens, when reported separately."),
 +  },
 +  cachedTokens: {
-+    abbr: msg("Cache", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Cache`,
 +    label: msg("Cached tokens"),
 +    short: msg("cached in"),
 +    description: msg("Input served from the prompt cache."),
 +  },
 +  cacheHitRate: {
-+    abbr: msg("Hit%", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Hit%`,
 +    label: msg("Cache hit rate"),
 +    short: msg("cached"),
 +    description: msg("Cached input divided by total input."),
 +  },
 +  context: {
-+    abbr: msg("Ctx", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Ctx`,
 +    label: msg("Context usage"),
 +    short: msg("context"),
 +    description: msg("Context occupancy and window size."),
 +  },
 +  toolTime: {
-+    abbr: msg("Tools", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Tools`,
 +    label: msg("Tool time"),
 +    short: msg("tools"),
 +    description: msg("Wall-clock time waiting on tools, with overlaps merged."),
 +  },
 +  turnTime: {
-+    abbr: msg("Turn", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Turn`,
 +    label: msg("Turn time"),
 +    short: msg("turn"),
 +    description: msg("Request sent to the end of the turn."),
 +  },
 +  provider: {
-+    abbr: msg("Prov", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Prov`,
 +    label: msg("Provider"),
 +    short: msg("provider"),
 +    description: msg("Provider that ran the turn."),
 +  },
 +  model: {
-+    abbr: msg("Model", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Model`,
 +    label: msg("Model"),
 +    short: msg("model"),
 +    description: msg("Requested model, and the reported one when it differs."),
 +  },
 +  reasoningEffort: {
-+    abbr: msg("Effort", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Effort`,
 +    label: msg("Reasoning effort"),
 +    short: msg("effort"),
 +    description: msg("Reasoning effort requested for the turn."),
 +  },
 +  speedMode: {
-+    abbr: msg("Speed", { $context: "short label of a turn performance metric" }),
++    abbr: msg({ context: "short label of a turn performance metric" })`Speed`,
 +    label: msg("Speed mode"),
 +    short: msg("speed"),
 +    description: msg("Claude fast mode or Codex service tier."),
@@ -780,7 +793,7 @@ index 0000000000..eee613334e
 +export const LEGACY_RESPONSE_RATE_LABEL = msg("Response rate");
 diff --git a/apps/web/src/components/chat/TurnPerformance.logic.test.ts b/apps/web/src/components/chat/TurnPerformance.logic.test.ts
 new file mode 100644
-index 0000000000..839f462aa7
+index 0000000000..0b9fb0ffe1
 --- /dev/null
 +++ b/apps/web/src/components/chat/TurnPerformance.logic.test.ts
 @@ -0,0 +1,806 @@
@@ -796,7 +809,7 @@ index 0000000000..839f462aa7
 +import * as DateTime from "effect/DateTime";
 +import { describe, expect, it } from "vite-plus/test";
 +
-+import { decodeMsg } from "gt-react";
++import { mFallback } from "gt-react";
 +
 +import { TURN_PERFORMANCE_METRIC_LABELS } from "./TurnPerformance.catalog";
 +import {
@@ -1514,7 +1527,7 @@ index 0000000000..839f462aa7
 +describe("compact detail grid", () => {
 +  it("gives every metric a short, unique label next to its full one", () => {
 +    const abbreviations = TURN_PERFORMANCE_METRIC_IDS.map((id) =>
-+      decodeMsg(TURN_PERFORMANCE_METRIC_LABELS[id].abbr),
++      mFallback(TURN_PERFORMANCE_METRIC_LABELS[id].abbr),
 +    );
 +    for (const abbr of abbreviations) {
 +      expect(abbr.length).toBeGreaterThan(0);
@@ -2470,13 +2483,13 @@ index 0000000000..b1910eeae7
 +}
 diff --git a/apps/web/src/components/chat/TurnPerformance.tsx b/apps/web/src/components/chat/TurnPerformance.tsx
 new file mode 100644
-index 0000000000..3bbae55220
+index 0000000000..4c297f4e64
 --- /dev/null
 +++ b/apps/web/src/components/chat/TurnPerformance.tsx
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,600 @@
 +import type { ProviderTurnId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 +import { ProviderDriverKind } from "@t3tools/contracts";
-+import { msg, useGT, useMessages } from "gt-react";
++import { msg, part, plural, useGT, useMessages } from "gt-react";
 +import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 +
 +import { readThreadStreamedTurnItems } from "../../state/entities";
@@ -2613,7 +2626,7 @@ index 0000000000..3bbae55220
 +}
 +
 +const PRECISION_TEXT = {
-+  exact: msg("Exact", { $context: "a measured value, not an estimate" }),
++  exact: msg({ context: "a measured value, not an estimate" })`Exact`,
 +  estimated: msg("Estimate"),
 +  unavailable: msg("Not reported by this provider"),
 +} as const;
@@ -2633,7 +2646,7 @@ index 0000000000..3bbae55220
 +  const label = labelOf(metric, "label");
 +  const abbr =
 +    metric.variant === "legacyResponseRate"
-+      ? gt("Rate", { $context: "short label of the legacy response rate" })
++      ? gt({ context: "short label of the legacy response rate" })`Rate`
 +      : m(TURN_PERFORMANCE_METRIC_LABELS[metric.id].abbr);
 +  const unavailable = metric.precision === "unavailable";
 +  return (
@@ -2647,7 +2660,7 @@ index 0000000000..3bbae55220
 +            type="button"
 +            data-metric={metric.id}
 +            data-precision={metric.precision}
-+            aria-label={gt("{label}: {value}", { label, value: metric.display })}
++            aria-label={gt`${{ label }}: ${{ value: metric.display }}`}
 +            className={
 +              badge
 +                ? "max-w-40 truncate rounded-sm border border-border/70 px-1.5 text-2xs leading-4 text-foreground/80 -outline-offset-2"
@@ -2682,7 +2695,7 @@ index 0000000000..3bbae55220
 +          <span className="text-muted-foreground">{metric.reason}</span>
 +          {metric.partial && !unavailable ? (
 +            <span className="text-muted-foreground">
-+              {gt("Partial: measured from incomplete data.")}
++              {gt`Partial: measured from incomplete data.`}
 +            </span>
 +          ) : null}
 +        </div>
@@ -2808,9 +2821,7 @@ index 0000000000..3bbae55220
 +      <h3 className="font-medium">{title}</h3>
 +      <TurnPerformanceGrid source={source} metrics={metrics} live={live} />
 +      <p className="text-2xs text-muted-foreground">
-+        {gt(
-+          "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+        )}
++        {gt`≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.`}
 +      </p>
 +    </div>
 +  );
@@ -3077,841 +3088,1001 @@ index 0000000000..3bbae55220
 +  );
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index fc42d8dc9f..d5063d9130 100644
+index b5f4e856f5..6ce74102b3 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -6499,6 +6499,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "11657a3265f539e2": "Im Finder anzeigen",
-   "a41d6c3a9ed7fde7": "Im Explorer anzeigen",
-   "fefd41dda4eb7cf7": "In Dateien anzeigen",
+@@ -11218,6 +11218,62 @@
+   "b29e1856c4aab31f": "Dieser Rechner",
+   "275a97b4af3c6482": "Befehl für ein Terminal kopieren",
+   "e7588632064e0364": "Kopiert",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "Spitze",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "In",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "Werkzeuge",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "Runde",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "Modell",
+   "b5d49146d29126c6": [
+     "oder führe aus:",
+     {
+@@ -17915,6 +17971,22 @@
+   "200ff55eaf23c2f1": [["provider"], " ist nicht verfügbar."],
+   "97c143e17621f8a1": "Standardmodell nicht gespeichert",
+   "c64ab020a8d1c210": "Modell",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "Aufwand",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "Geschwindigkeit",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "Modell für neue Threads in diesem Projekt.",
+   "d7aedaf2fd73c419": "Standardmodell für neue Threads, automatisch ausgewählt. Projekte können es überschreiben.",
+   "da6b32170d640ab8": "Standardmodell für neue Threads. Projekte können es überschreiben.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index d50b7e98c1..12df6210e6 100644
+index 94f4db7dce..16de195219 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -6503,6 +6503,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "11657a3265f539e2": "Reveal in Finder",
-   "a41d6c3a9ed7fde7": "Reveal in File Explorer",
-   "fefd41dda4eb7cf7": "Reveal in Files",
+@@ -10922,6 +10922,62 @@
+   "b29e1856c4aab31f": "This machine",
+   "275a97b4af3c6482": "Copy command, for a terminal",
+   "e7588632064e0364": "Copied",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "Peak",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "In",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "Tools",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "Turn",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "Model",
+   "b5d49146d29126c6": [
+     "or run",
+     {
+@@ -17621,6 +17677,22 @@
+   "200ff55eaf23c2f1": [["provider"], " is unavailable."],
+   "97c143e17621f8a1": "Default model not saved",
+   "c64ab020a8d1c210": "Model",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "Effort",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "Speed",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "Model for new threads in this project.",
+   "d7aedaf2fd73c419": "Default model for new threads, selected automatically. Projects can override it.",
+   "da6b32170d640ab8": "Default model for new threads. Projects can override it.",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 0af2d0995b..129dbe0a0b 100644
+index a027c6c8ee..77dbf5aa1f 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -6496,6 +6496,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "f2e0c3c599b75efd": "Reconectando la vista previa…",
-   "7c9698b0f83b15af": "Abrir en el panel derecho",
-   "2f293c801d4dea02": "Cerrar la vista previa flotante",
+@@ -11083,6 +11083,62 @@
+   "b29e1856c4aab31f": "Esta máquina",
+   "275a97b4af3c6482": "Copiar comando, para una terminal",
+   "e7588632064e0364": "Copiado",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "Pico",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "En",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "Herramientas",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "Turno",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "Modelo",
+   "b5d49146d29126c6": [
+     "o ejecuta",
+     {
+@@ -17832,6 +17888,22 @@
+   "200ff55eaf23c2f1": [["provider"], " no está disponible."],
+   "97c143e17621f8a1": "No se guardó el modelo predeterminado",
+   "c64ab020a8d1c210": "Modelo",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "Esfuerzo",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "Velocidad",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "Modelo para los nuevos hilos de este proyecto.",
+   "d7aedaf2fd73c419": "Modelo predeterminado para los nuevos hilos, seleccionado automáticamente. Los proyectos pueden anularlo.",
+   "da6b32170d640ab8": "Modelo predeterminado para los nuevos hilos. Los proyectos pueden anularlo.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index ac58150efe..e93e966a2d 100644
+index ff912922be..965c270f0d 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -6499,6 +6499,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "2f293c801d4dea02": "Fermer l’aperçu flottant",
-   "32fe2ebd935fa02d": "Erreur réseau",
-   "11657a3265f539e2": "Afficher dans le Finder",
+@@ -11160,6 +11160,62 @@
+   "b29e1856c4aab31f": "Cette machine",
+   "275a97b4af3c6482": "Copier la commande, pour un terminal",
+   "e7588632064e0364": "Copié",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "Pic",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "Dans",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "Outils",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "Tour",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "Modèle",
+   "b5d49146d29126c6": [
+     "ou exécutez",
+     {
+@@ -17922,6 +17978,22 @@
+   "200ff55eaf23c2f1": [["provider"], " n’est pas disponible."],
+   "97c143e17621f8a1": "Modèle par défaut non enregistré",
+   "c64ab020a8d1c210": "Modèle",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "Effort",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "Vitesse",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "Modèle des nouveaux fils de ce projet.",
+   "d7aedaf2fd73c419": "Modèle par défaut des nouveaux fils, sélectionné automatiquement. Les projets peuvent le remplacer.",
+   "da6b32170d640ab8": "Modèle par défaut des nouveaux fils. Les projets peuvent le remplacer.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 736fc18746..c4b16bfa26 100644
+index a09753fc02..cfb05855ff 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -6467,6 +6467,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "a8d6c75f6bd33579": "プレビューを右パネルで開く",
-   "f2e0c3c599b75efd": "プレビューに再接続しています…",
-   "7c9698b0f83b15af": "右パネルで開く",
+@@ -10590,6 +10590,62 @@
+   "b29e1856c4aab31f": "このマシン",
+   "275a97b4af3c6482": "ターミナル用のコマンドをコピー",
+   "e7588632064e0364": "コピーしました",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "ピーク",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "期間指定",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "工具",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "ターン",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "モデル",
+   "b5d49146d29126c6": [
+     "または次を実行: ",
+     {
+@@ -16986,6 +17042,22 @@
+   "200ff55eaf23c2f1": [["provider"], " は利用できません。"],
+   "97c143e17621f8a1": "デフォルトのモデルを保存できませんでした",
+   "c64ab020a8d1c210": "モデル",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "推論レベル",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "速度",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "このプロジェクトの新しいスレッドで使うモデルです。",
+   "d7aedaf2fd73c419": "新しいスレッドのデフォルトモデルで、自動的に選択されます。プロジェクトごとに上書きできます。",
+   "da6b32170d640ab8": "新しいスレッドのデフォルトモデルです。プロジェクトごとに上書きできます。",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 015fb4a015..e3df43b274 100644
+index d3cd0bcb41..96ae830600 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -6465,6 +6465,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "fcfd893c0fc78855": "녹화 미리 보기",
-   "a8d6c75f6bd33579": "오른쪽 패널에서 미리 보기 열기",
-   "f2e0c3c599b75efd": "미리 보기 다시 연결 중…",
+@@ -10448,6 +10448,62 @@
+   "b29e1856c4aab31f": "이 머신",
+   "275a97b4af3c6482": "터미널용 명령 복사",
+   "e7588632064e0364": "복사됨",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "최대",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "일정 시간 후",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "도구",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "턴",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "모델",
+   "b5d49146d29126c6": [
+     "또는 실행: ",
+     {
+@@ -16880,6 +16936,22 @@
+   "200ff55eaf23c2f1": [["provider"], "을(를) 사용할 수 없습니다."],
+   "97c143e17621f8a1": "기본 모델이 저장되지 않았습니다",
+   "c64ab020a8d1c210": "모델",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "추론 수준",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "속도",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "이 프로젝트의 새 스레드에 사용할 모델입니다.",
+   "d7aedaf2fd73c419": "자동으로 선택되는 새 스레드의 기본 모델입니다. 프로젝트별로 재정의할 수 있습니다.",
+   "da6b32170d640ab8": "새 스레드의 기본 모델입니다. 프로젝트별로 재정의할 수 있습니다.",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index b490d39018..c83a9b3e8b 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -12084,6 +12084,62 @@
+   "b29e1856c4aab31f": "Ten komputer",
+   "275a97b4af3c6482": "Skopiuj polecenie, do terminala",
+   "e7588632064e0364": "Skopiowano",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Czas do pierwszego tokenu",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Od wysłania żądania do pierwszego wygenerowanego tokenu, łącznie z rozumowaniem.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Czas do pierwszej odpowiedzi",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Od wysłania żądania do pierwszego widocznego tekstu odpowiedzi.",
++  "223d764b86973804": "Na żywo",
++  "59316dc7cfd7d1ef": "Tokeny/s na żywo",
++  "9686eb9012f8c019": "na żywo",
++  "785383254814d47e": "Szacowane tempo z ostatnich 2 sekund, gdy tura trwa.",
++  "fd88d2f5f9f8749e": "Śr.",
++  "53f914132574f593": "Średnie tokeny/s",
++  "60f38646a1cc5954": "śr.",
++  "2fb5b68cf18dd246": "Tokeny generowania w stosunku do czasu aktywnego generowania, nigdy do czasu trwania tury.",
++  "f77cc8d2e510ed53": "Szczyt",
++  "294a6be2d95e1487": "Szczytowe tokeny/s",
++  "1509c567849ddb19": "szczyt",
++  "1376cfb09c759d13": "Najwyższe szacowane tempo w oknie 2 sekund.",
++  "866495540ce4bf3f": "Wej.",
++  "6640837f7c33647f": "Tokeny wejściowe",
++  "6d36abfb72bd25ea": "wej.",
++  "e248a4220f709d64": "Wejście zgłoszone przez dostawcę, łącznie z odczytami i zapisami pamięci podręcznej.",
++  "eec79d0ea7485127": "Wyj.",
++  "e1cac7d66b715d7d": "Tokeny wyjściowe",
++  "f4bb5538ef9a0aba": "wyj.",
++  "b867176be8b86cb4": "Wyjście zgłoszone przez dostawcę, łącznie z rozumowaniem.",
++  "ca44245f9b768596": "Rozum.",
++  "3d7e01fcec917d57": "Tokeny rozumowania",
++  "d56342904964a906": "rozumowanie",
++  "936e66af0ec0086f": "Tokeny rozumowania zgłoszone przez dostawcę, gdy podaje je osobno.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Tokeny z pamięci podręcznej",
++  "896185f5afc019a9": "wej. z cache",
++  "abdf91dc15cd898f": "Wejście obsłużone z pamięci podręcznej promptu.",
++  "3194309997e1f878": "Traf.%",
++  "1adfdd96198cbffa": "Współczynnik trafień cache",
++  "7c249173aae010c6": "z cache",
++  "b5f40f4376090e97": "Wejście z pamięci podręcznej podzielone przez całe wejście.",
++  "4e0301b5a4051956": "Kont.",
++  "3bc1d1c7deb5125b": "Użycie kontekstu",
++  "d91189571c1a1f1a": "kontekst",
++  "bda2845d40fe00db": "Zajętość kontekstu i rozmiar okna.",
++  "e99adc98e48caa87": "Narz.",
++  "b8f5c5f68c373fe3": "Czas narzędzi",
++  "0e4ba0621231f265": "narzędzia",
++  "d19dee5dfb78e55a": "Rzeczywisty czas oczekiwania na narzędzia, z połączonymi nakładającymi się okresami.",
++  "5ec983534d89dbe8": "Tura",
++  "ac3d3b65984163db": "Czas tury",
++  "414c36f86ea6043b": "tura",
++  "f39bf4fba7935ca9": "Od wysłania żądania do końca tury.",
++  "0682e1ac165b6cdb": "Dost.",
++  "3a54ee92b2f3ffa9": "dostawca",
++  "8ae1147f9f007c51": "Dostawca, który wykonał turę.",
++  "e8509fc00fc8da65": "Model",
+   "b5d49146d29126c6": [
+     "albo uruchom",
+     {
+@@ -19267,6 +19323,22 @@
+   "200ff55eaf23c2f1": [["provider"], " jest niedostępny."],
+   "97c143e17621f8a1": "Nie zapisano domyślnego modelu",
+   "c64ab020a8d1c210": "Model",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Żądany model oraz zgłoszony, jeśli się różni.",
++  "4b44297d08a0a4ff": "Wysiłek",
++  "671eeca01f82e9d4": "wysiłek",
++  "a1c5eacd12d8c377": "Wysiłek rozumowania żądany dla tury.",
++  "90891dd747abbea8": "Szybkość",
++  "3c31c03d2151d003": "Tryb szybkości",
++  "e77393379cd75374": "szybkość",
++  "57e6415cf678ca42": "Tryb szybki Claude lub poziom usługi Codex.",
++  "74cacd88d63b7db6": "Tempo odpowiedzi",
++  "09872047072c142c": "Dokładnie",
++  "623090ac3362ffcf": "Szacunek",
++  "6482590ebfb44519": "Ten dostawca tego nie zgłasza",
++  "269e92723e157dc1": "Tempo",
++  "06d5d0188b8bb86f": "Częściowe: zmierzone z niepełnych danych.",
++  "4489aebaf629d8fb": "≈ oznacza szacunek; przygaszona wartość nie jest zgłaszana. Najedź, kliknij lub dotknij wartości, aby zobaczyć jej pełną nazwę i sposób pomiaru.",
+   "3ff3dc70aa94787d": "Model nowych wątków w tym projekcie.",
+   "d7aedaf2fd73c419": "Domyślny model nowych wątków, wybierany automatycznie. Projekty mogą go nadpisać.",
+   "da6b32170d640ab8": "Domyślny model nowych wątków. Projekty mogą go nadpisać.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 2fc2b798b9..01465d1851 100644
+index e2488bfa31..b9cef8c4e0 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -6499,6 +6499,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "32fe2ebd935fa02d": "Erro de rede",
-   "11657a3265f539e2": "Mostrar no Finder",
-   "a41d6c3a9ed7fde7": "Mostrar no Explorador de Arquivos",
+@@ -11123,6 +11123,62 @@
+   "b29e1856c4aab31f": "Esta máquina",
+   "275a97b4af3c6482": "Copiar comando para um terminal",
+   "e7588632064e0364": "Copiado",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "Pico",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "Em",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "Ferramentas",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "Turno",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "Modelo",
+   "b5d49146d29126c6": [
+     "ou execute",
+     {
+@@ -17869,6 +17925,22 @@
+   "200ff55eaf23c2f1": [["provider"], " está indisponível."],
+   "97c143e17621f8a1": "Modelo padrão não salvo",
+   "c64ab020a8d1c210": "Modelo",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "Esforço",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "Velocidade",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "Modelo para novas threads neste projeto.",
+   "d7aedaf2fd73c419": "Modelo padrão para novas threads, selecionado automaticamente. Os projetos podem substituí-lo.",
+   "da6b32170d640ab8": "Modelo padrão para novas threads. Os projetos podem substituí-lo.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index e076879b17..e14b030e14 100644
+index 758d609464..a4740e8c80 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -6499,6 +6499,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "32fe2ebd935fa02d": "Ошибка сети",
-   "11657a3265f539e2": "Показать в Finder",
-   "a41d6c3a9ed7fde7": "Показать в Проводнике",
+@@ -12006,6 +12006,62 @@
+   "b29e1856c4aab31f": "Эта машина",
+   "275a97b4af3c6482": "Копировать команду для терминала",
+   "e7588632064e0364": "Скопировано",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "Пик",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "Через",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "Инструменты",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "Ход",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "Модель",
+   "b5d49146d29126c6": [
+     "или выполните",
+     {
+@@ -19066,6 +19122,22 @@
+   "200ff55eaf23c2f1": [["provider"], " недоступен."],
+   "97c143e17621f8a1": "Модель по умолчанию не сохранена",
+   "c64ab020a8d1c210": "Модель",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "Усилие",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "Скорость",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "Модель для новых тредов в этом проекте.",
+   "d7aedaf2fd73c419": "Модель по умолчанию для новых тредов, выбирается автоматически. Проекты могут её переопределить.",
+   "da6b32170d640ab8": "Модель по умолчанию для новых тредов. Проекты могут её переопределить.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index f1744a7c49..0607b273ed 100644
+index 7d4446b433..b14a95e8fb 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -6502,6 +6502,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "11657a3265f539e2": "Visa i Finder",
-   "a41d6c3a9ed7fde7": "Visa i Utforskaren",
-   "fefd41dda4eb7cf7": "Visa i Filer",
+@@ -11048,6 +11048,62 @@
+   "b29e1856c4aab31f": "Den här datorn",
+   "275a97b4af3c6482": "Kopiera kommando, för en terminal",
+   "e7588632064e0364": "Kopierat",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "Topp",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "Om",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "Verktyg",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "Omgång",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "Modell",
+   "b5d49146d29126c6": [
+     "eller kör",
+     {
+@@ -17732,6 +17788,22 @@
+   "200ff55eaf23c2f1": [["provider"], " är inte tillgänglig."],
+   "97c143e17621f8a1": "Standardmodellen sparades inte",
+   "c64ab020a8d1c210": "Modell",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "Ansträngning",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "Hastighet",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "Modell för nya trådar i det här projektet.",
+   "d7aedaf2fd73c419": "Standardmodell för nya trådar, vald automatiskt. Projekt kan åsidosätta den.",
+   "da6b32170d640ab8": "Standardmodell för nya trådar. Projekt kan åsidosätta den.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 52bca766ac..ef7e75fa44 100644
+index b4a36c2d91..53ee3791c6 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -6506,6 +6506,78 @@
-   "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-   "61177a366aed53ed": "Answer the pending question first.",
-   "670969dbcf386a31": "Wait for the current turn to finish.",
-+  "4eb5742fd9f7ff28": "Time to first token",
-+  "67d346a4058bc94d": "TTFT",
-+  "e2b04406f8e9f32e": "Request sent to the first generated token, including reasoning.",
-+  "2021e0da680e75a0": "Time to first answer",
-+  "c10fc956489f24d0": "TTFA",
-+  "73fb3b47d60bfe14": "Request sent to the first visible answer text.",
-+  "683348f1cba7ff47": "Live tokens/s",
-+  "223f0517d9e30928": "live",
-+  "bdc5c7bbb3903981": "Estimated rate over the last 2 seconds while a turn runs.",
-+  "319b5ae15dfc0e5b": "Average tokens/s",
-+  "bc0007d5febbd221": "avg",
-+  "75e54ef4866dc08e": "Generation tokens over active generation time, never over turn duration.",
-+  "59f63fb58b06c96f": "Peak tokens/s",
-+  "7871f32ac370002f": "peak",
-+  "990edfa5cdf9c2f1": "Highest estimated rate over a 2 second window.",
-+  "17554cfe5cad2ded": "Input tokens",
-+  "35811ba4b607b49a": "in",
-+  "0529e3ad6097699a": "Provider-reported input, including cache reads and writes.",
-+  "8435cf543bf90afc": "Output tokens",
-+  "3316c0befbef971a": "out",
-+  "60131ef05c99d37a": "Provider-reported output, including reasoning.",
-+  "010913f9e53c7d7e": "Reasoning tokens",
-+  "6d8f32cf958d3538": "reasoning",
-+  "46f0a331858705c6": "Provider-reported reasoning tokens, when reported separately.",
-+  "cc1e468fa9859e73": "Cached tokens",
-+  "042ed6a377e305d8": "cached in",
-+  "75dd33703744d459": "Input served from the prompt cache.",
-+  "104090d7e522b822": "Cache hit rate",
-+  "530fc0f5c4767072": "cached",
-+  "4b6b4c69c7f90cd0": "Cached input divided by total input.",
-+  "90d2a920295fd159": "Context usage",
-+  "b3707ef8084eb12e": "context",
-+  "542d7392e733d2df": "Context occupancy and window size.",
-+  "9ff6e3e75435240e": "Tool time",
-+  "d84ed842ddb3eb4a": "tools",
-+  "c98344bd6fdc6b2b": "Wall-clock time waiting on tools, with overlaps merged.",
-+  "867ea5ab6dd29f69": "Turn time",
-+  "8a24e203ab5d75e8": "turn",
-+  "79c84f1b1b1bf134": "Request sent to the end of the turn.",
-+  "9a69141329736ce1": "provider",
-+  "7a2edd4724c35a07": "Provider that ran the turn.",
-+  "4618b444a76584e3": "model",
-+  "482a77038e45414e": "Requested model, and the reported one when it differs.",
-+  "6dbe07d35ae6bcdb": "effort",
-+  "e0fd5e9064683540": "Reasoning effort requested for the turn.",
-+  "b7670f25c58e1951": "Speed mode",
-+  "f1a40a6668b555d8": "speed",
-+  "ec0af38cd0f22c53": "Claude fast mode or Codex service tier.",
-+  "bcab471e96704da1": "Response rate",
-+  "c43339fc1c3faea8": "TTFT",
-+  "d8c2dd02e3fc8af7": "TTFA",
-+  "42aa3deec092b66e": "Live",
-+  "d8b108f75c45b759": "Avg",
-+  "b8c106debd17bfb7": "Peak",
-+  "a7946ee16fa48ff5": "In",
-+  "1793a3d83d9761ea": "Out",
-+  "641c816b80ccf045": "Rsn",
-+  "54b2b61ecf1225d6": "Cache",
-+  "76f9f5ea51335679": "Hit%",
-+  "8cee93f07f5f624a": "Ctx",
-+  "3d00a3f1aba3a150": "Tools",
-+  "bb24061c74409bd0": "Turn",
-+  "2dfe300a00a51b78": "Prov",
-+  "5894b6cd6e97d432": "Model",
-+  "140c1ee26f2c09e2": "Effort",
-+  "a9fc1b2fe43a9d2e": "Speed",
-+  "d7915816f8493a00": "Exact",
-+  "8b54bb430031e34e": "Estimate",
-+  "dbab44016b8171e5": "Not reported by this provider",
-+  "112e6f4e8b9d3b4d": "Rate",
-+  "077433dde44c0bdb": "Partial: measured from incomplete data.",
-+  "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-   "32fe2ebd935fa02d": "网络错误",
-   "11657a3265f539e2": "在 Finder 中显示",
-   "a41d6c3a9ed7fde7": "在文件资源管理器中显示",
+@@ -10232,6 +10232,62 @@
+   "b29e1856c4aab31f": "本机",
+   "275a97b4af3c6482": "复制命令，在终端中运行",
+   "e7588632064e0364": "已复制",
++  "e71125c5dd129359": "TTFT",
++  "61cd49c455ff161f": "Time to first token",
++  "9c96f9431a127eb6": "TTFT",
++  "5c6b536b5ac1704e": "Request sent to the first generated token, including reasoning.",
++  "e23f5948a143e7c2": "TTFA",
++  "3dcae827d227aafb": "Time to first answer",
++  "204d76fa9dac8e96": "TTFA",
++  "49d0b8a23343efe3": "Request sent to the first visible answer text.",
++  "223d764b86973804": "Live",
++  "59316dc7cfd7d1ef": "Live tokens/s",
++  "9686eb9012f8c019": "live",
++  "785383254814d47e": "Estimated rate over the last 2 seconds while a turn runs.",
++  "fd88d2f5f9f8749e": "Avg",
++  "53f914132574f593": "Average tokens/s",
++  "60f38646a1cc5954": "avg",
++  "2fb5b68cf18dd246": "Generation tokens over active generation time, never over turn duration.",
++  "f77cc8d2e510ed53": "峰值",
++  "294a6be2d95e1487": "Peak tokens/s",
++  "1509c567849ddb19": "peak",
++  "1376cfb09c759d13": "Highest estimated rate over a 2 second window.",
++  "866495540ce4bf3f": "在此时长后",
++  "6640837f7c33647f": "Input tokens",
++  "6d36abfb72bd25ea": "in",
++  "e248a4220f709d64": "Provider-reported input, including cache reads and writes.",
++  "eec79d0ea7485127": "Out",
++  "e1cac7d66b715d7d": "Output tokens",
++  "f4bb5538ef9a0aba": "out",
++  "b867176be8b86cb4": "Provider-reported output, including reasoning.",
++  "ca44245f9b768596": "Rsn",
++  "3d7e01fcec917d57": "Reasoning tokens",
++  "d56342904964a906": "reasoning",
++  "936e66af0ec0086f": "Provider-reported reasoning tokens, when reported separately.",
++  "8719a2a37d4b607a": "Cache",
++  "3fa57843e6ba088a": "Cached tokens",
++  "896185f5afc019a9": "cached in",
++  "abdf91dc15cd898f": "Input served from the prompt cache.",
++  "3194309997e1f878": "Hit%",
++  "1adfdd96198cbffa": "Cache hit rate",
++  "7c249173aae010c6": "cached",
++  "b5f40f4376090e97": "Cached input divided by total input.",
++  "4e0301b5a4051956": "Ctx",
++  "3bc1d1c7deb5125b": "Context usage",
++  "d91189571c1a1f1a": "context",
++  "bda2845d40fe00db": "Context occupancy and window size.",
++  "e99adc98e48caa87": "工具",
++  "b8f5c5f68c373fe3": "Tool time",
++  "0e4ba0621231f265": "tools",
++  "d19dee5dfb78e55a": "Wall-clock time waiting on tools, with overlaps merged.",
++  "5ec983534d89dbe8": "轮次",
++  "ac3d3b65984163db": "Turn time",
++  "414c36f86ea6043b": "turn",
++  "f39bf4fba7935ca9": "Request sent to the end of the turn.",
++  "0682e1ac165b6cdb": "Prov",
++  "3a54ee92b2f3ffa9": "provider",
++  "8ae1147f9f007c51": "Provider that ran the turn.",
++  "e8509fc00fc8da65": "模型",
+   "b5d49146d29126c6": [
+     "或运行 ",
+     {
+@@ -16585,6 +16641,22 @@
+   "200ff55eaf23c2f1": [["provider"], " 不可用。"],
+   "97c143e17621f8a1": "未保存默认模型",
+   "c64ab020a8d1c210": "模型",
++  "570e61ec807b9444": "model",
++  "1d03f8d197e7e5f6": "Requested model, and the reported one when it differs.",
++  "4b44297d08a0a4ff": "推理强度",
++  "671eeca01f82e9d4": "effort",
++  "a1c5eacd12d8c377": "Reasoning effort requested for the turn.",
++  "90891dd747abbea8": "速度",
++  "3c31c03d2151d003": "Speed mode",
++  "e77393379cd75374": "speed",
++  "57e6415cf678ca42": "Claude fast mode or Codex service tier.",
++  "74cacd88d63b7db6": "Response rate",
++  "09872047072c142c": "Exact",
++  "623090ac3362ffcf": "Estimate",
++  "6482590ebfb44519": "Not reported by this provider",
++  "269e92723e157dc1": "Rate",
++  "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
++  "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
+   "3ff3dc70aa94787d": "此项目新会话使用的模型。",
+   "d7aedaf2fd73c419": "自动选择的新会话默认模型。项目可以覆盖此设置。",
+   "da6b32170d640ab8": "新会话的默认模型。项目可以覆盖此设置。",
 diff --git a/apps/web/src/state/entities.ts b/apps/web/src/state/entities.ts
-index e2205c7c2d..91d7722987 100644
+index 12e84f1a84..9e602fa409 100644
 --- a/apps/web/src/state/entities.ts
 +++ b/apps/web/src/state/entities.ts
-@@ -347,6 +347,11 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
-   );
+@@ -365,6 +365,11 @@ export function readThreadCheckpointSummaries(ref: ScopedThreadRef) {
+   return appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref));
  }
  
 +/** The loaded turn items with their streamed text, read once instead of subscribing. */

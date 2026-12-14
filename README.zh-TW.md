@@ -18,6 +18,7 @@
 - **Antigravity 額度**：**Usage → Limits** 會再次顯示 Antigravity 的額度（Gemini，以及 Claude 和 GPT 共用；5 小時與每週）。T3 Code 0.1.13 不再從 Google 的內部 API 讀取（0.1.12 仍會讀），0.1.14 已自行讀取，所以該組不含這項；這裡改用 Google 支援的 `agy -p "/usage" --output-format json`，不消耗 token。顯示的是 `agy` CLI 登入帳號（`~/.gemini/antigravity-cli`）的額度，可能和 T3 裡登入的帳號不同；在終端機執行一次 `agy` 即可登入。最多每五分鐘讀一次。
 - **Credits**：在 Thread details、**Usage → Limits** 和輸入框的額度提示框裡，額度旁邊多一行：Codex 剩餘 credits（「58,547 credits」）、Claude 本月 extra usage 已用金額與上限（「$12.34 / $50.00 this month」），以及 Antigravity 的 AI credits 餘額。Antigravity 用 `agy -p "/credits" --output-format json` 讀取，Google 說明這是唯讀指令、不消耗額度；若結果顯示花掉了一輪對話，就停止讀取直到 T3 重啟。0.1.12 不支援。
 - **Antigravity 跨機器同一帳號**：兩台機器登入同一個 Google 帳號的 Antigravity，在 **Usage → Limits** 和 Thread details 只顯示一列，跟 Codex、Claude 帳號一樣。帳號以 agy 登入檔裡 email 的雜湊值辨識；只讀 email，不讀 token。
+- **Ctrl+Enter 只做一件事，快捷鍵可以用按鍵反查**：Windows 和 Linux 上，閒置時按 Ctrl+Enter 就是一般送出；「送出並跳下一個 thread」改用 Ctrl+Alt+Shift+Enter，「送出第一則排隊訊息」只在 composer 裡吃 Ctrl+Enter，側邊 thread 列和留言框保有自己的 Ctrl+Enter。舊的快捷鍵設定檔若把新預設排到最前面，會一次性排回原位；你改過的規則不動，原版也照樣讀得了。**Settings → Keybindings** 新增**錄製按鍵**：按下組合鍵就列出所有綁在它上面的功能，標出各自在什麼情境勝出，App 內建的快捷鍵也列出來；只在部分情境才重疊的也會標示。0.1.13 和 0.1.14 沒有這些 Ctrl+Enter 預設，所以只帶排序修復和反查；0.1.12 沒有。
 - **Sub threads 清單**：Thread details 會列出這個對話串的代理開啟、而且你可以直接對話的 sub threads，包含其他已連線機器上的（例如經由主機橋接的 Windows）。只列出曾經或正在要求你核准、回答的，正在等你的排最前面；其他只是自己跑完任務的，收合在 **Never asked you** 底下。以前它們和代理混在 **Lineage** 裡，閒置的常常看不到。在 Thread details 選單隱藏這一區，它們就會回到 Lineage。
 - **核准卡顯示命令**：Antigravity 要求核准時，會顯示它要執行的命令，不再只有「Ran command」。代理沒有送出命令時，核准卡會直接說明。哪些動作需要核准不變。
 - **客製版控制項**：視窗標題與 **Settings > About** 會標示「(Customized)」；**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟；WSL 後端會顯示 runtime 安裝與啟動進行到哪一步。
@@ -34,14 +35,14 @@
 
 **Settings > About** 會同時顯示兩者，例如 `0.1.12 (Customized 1.0.0)`；`t3code-customize status` 也會。補釘發佈的 tag 是 `release-<補釘版本>`；`1.0.1-alpha.1` 這類版本還在試用，尚未確認。
 
-每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近三個正式版的補釘；0.1.12 會保留到有 release tag 收錄它為止。
+每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近三個正式版的補釘；更舊的版本（例如 0.1.12）會從仍收錄它的最新 release tag 取得（0.1.12 是 `release-1.2.0`）。
 
 | T3 Code | Patch 組 | 差異 |
 | --- | --- | --- |
+| 0.1.16 | `patches/0.1.16` | 跟 0.1.14 一樣不含 0020 和 0021。這個版本的核准卡已會顯示 Antigravity 的命令，所以 0016 只補「agent 沒送命令」的提示；它新增的 **Show usage consumed** 設定也會讓 0008 在 composer 和 Thread details 的列改顯示已用量 |
 | 0.1.15 | `patches/0.1.15` | 跟 0.1.14 一樣不含 0020 和 0021 |
 | 0.1.14 | `patches/0.1.14` | 不含 0020 和 0021：這個版本已內建（pingdotgg/t3code#47750、#47811），列在該組的 `upstream.txt` |
 | 0.1.13 | `patches/0.1.13` | |
-| 0.1.12 | `patches/0.1.12` | 不含 0022（Credits），列在 `unsupported.txt`；核准卡上的 Antigravity 命令會去掉前後空白，跟該版本原本的行為一致 |
 
 沒有專屬 patch 組的版本，會從最接近的較舊版本那組開始建置。如果那些 patch 套不上去，請見〈nightly 更新讓 patch 失效時〉；移植完成後會另存成新的一組，舊的那幾組都會保留。
 
@@ -110,7 +111,7 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 
 每台機器分開判斷，指令也要在**要更新的那台**執行。T3 Code 可能同時顯示好幾台（Environments 地圖會列出，例如兩台電腦各有自己的 WSL 發行版），每台有各自的 T3 Code 版本、儲存庫與建置。
 
-看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.12** 到 **0.1.15**）。
+看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.13** 到 **0.1.16**）。
 
 | 已安裝的 T3 Code | 情況 |
 | --- | --- |
@@ -290,6 +291,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0021 | Codex thread 在新開、resume、fork 時就套用選定的 reasoning effort；Codex 會忽略高於 thread 載入時的 turn effort。0.1.14 已內建修正，該組不含 | server |
 | 0022 | 額度旁顯示 Credits：Codex 剩餘 credits、Claude extra usage 本月已用與上限、Antigravity AI credits 餘額（`agy -p "/credits"`，只接受沒花掉對話輪次的結果）；0.1.12 不含 | web、server、contracts、provider-core、shared |
 | 0023 | Antigravity 跨機器同一帳號：額度帶上 agy 登入檔裡 email 的雜湊值 | server |
+| 0024 | 快捷鍵：Windows/Linux 閒置時 Ctrl+Enter 只送出、遷移過來的設定維持預設順序、標出條件重疊，Settings → Keybindings 可錄製按鍵反查（含內建快捷鍵）；Ctrl+Enter 預設只改 0.1.15，0.1.12 沒有 | web, server, shared |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 

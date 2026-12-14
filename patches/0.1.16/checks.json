@@ -52,7 +52,16 @@
     "apps/web/src/components/desktopUpdate.logic.test.ts",
     "packages/provider-acp/src/server/runtimeModel.test.ts",
     "apps/server/src/provider/acp/AntigravityProtocol.test.ts",
-    "apps/server/src/provider/antigravityCliUsage.test.ts"
+    "packages/shared/src/usageLimits.test.ts",
+    "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    "apps/web/src/components/usage/providerCredits.test.ts",
+    "apps/server/src/keybindings.test.ts",
+    "apps/web/src/components/settings/KeybindingsSettings.logic.test.ts",
+    "apps/web/src/shortcuts/builtinShortcuts.test.ts",
+    "apps/web/src/composer-logic.test.ts",
+    "apps/web/src/keybindings.test.ts",
+    "apps/web/src/state/server.test.ts",
+    "packages/shared/src/keybindings.test.ts"
   ],
   "typecheck": [
     "apps/server",
@@ -63,7 +72,6 @@
     "packages/shared",
     "packages/provider-core",
     "packages/provider-cursor",
-    "packages/provider-grok",
     "packages/provider-opencode",
     "packages/provider-acp"
   ]

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Wed, 2 Dec 2026 03:32:11 +0800
-Subject: [PATCH 19/21] Sub threads in Thread details
+Subject: [PATCH 19/19] Sub threads in Thread details
 
 Thread details gets a Sub threads section: the threads this thread's agent started and the user
 can talk to, on this machine and on connected ones, with what needs the user first. Idle ones,
@@ -11,9 +11,9 @@ settled ones fold away.
  .../orchestration-v2/ProjectionStore.test.ts  |  85 ++++
  .../src/orchestration-v2/ProjectionStore.ts   |  30 ++
  .../components/chat/ThreadDetailsPanel.tsx    |   5 +-
- ...hreadRelationshipsControl.browser.test.tsx | 141 ++++++-
+ ...hreadRelationshipsControl.browser.test.tsx | 139 ++++++-
  ...hipsControl.remote-parent.browser.test.tsx |   2 +
- .../chat/ThreadRelationshipsControl.tsx       | 375 +++++++++++++++---
+ .../chat/ThreadRelationshipsControl.tsx       | 383 +++++++++++++++---
  .../src/components/chat/threadDetailsItems.ts |   5 +
  apps/web/src/i18n/translations/de.json        |   3 +
  apps/web/src/i18n/translations/en.json        |   3 +
@@ -21,6 +21,7 @@ settled ones fold away.
  apps/web/src/i18n/translations/fr.json        |   3 +
  apps/web/src/i18n/translations/ja.json        |   3 +
  apps/web/src/i18n/translations/ko.json        |   3 +
+ apps/web/src/i18n/translations/pl.json        |   3 +
  apps/web/src/i18n/translations/pt-BR.json     |   3 +
  apps/web/src/i18n/translations/ru.json        |   3 +
  apps/web/src/i18n/translations/sv.json        |   3 +
@@ -32,17 +33,18 @@ settled ones fold away.
  .../client-runtime/src/state/subThreads.ts    | 103 +++++
  .../src/state/threadShell.test.ts             |  38 ++
  .../client-runtime/src/state/threadShell.ts   |  24 ++
- packages/contracts/src/orchestrationV2.ts     |   5 +
- 25 files changed, 972 insertions(+), 63 deletions(-)
+ packages/contracts/src/orchestrationV2.ts     |   6 +
+ .../contracts/src/orchestrationV2ShellWire.ts |   1 +
+ 27 files changed, 977 insertions(+), 69 deletions(-)
  create mode 100644 apps/web/src/state/subThreads.ts
  create mode 100644 packages/client-runtime/src/state/subThreads.test.ts
  create mode 100644 packages/client-runtime/src/state/subThreads.ts
 
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-index 2be4456d8c..12c5256ea8 100644
+index 9baf091588..99ed82b4fc 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.test.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.test.ts
-@@ -8583,6 +8583,91 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
+@@ -8440,6 +8440,91 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
        }),
    );
  
@@ -135,10 +137,10 @@ index 2be4456d8c..12c5256ea8 100644
      Effect.gen(function* () {
        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 14dbde59ac..cb09ab0479 100644
+index 7db7628f66..243fef3441 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -1303,6 +1303,7 @@ type ShellThreadRow = {
+@@ -1504,6 +1504,7 @@ type ShellThreadRow = {
    readonly blocking_run_background_wake: number;
    readonly blocking_failure_payload_json: string | null;
    readonly pending_request_payload_json: string | null;
@@ -146,7 +148,7 @@ index 14dbde59ac..cb09ab0479 100644
    readonly pending_secret_request_payload_json: string | null;
    readonly pending_link_request_payload_json: string | null;
    readonly latest_user_message_at: string | null;
-@@ -1852,6 +1853,24 @@ function pendingRuntimeRequestSummary(
+@@ -2056,6 +2057,24 @@ function pendingRuntimeRequestSummary(
    };
  }
  
@@ -171,7 +173,7 @@ index 14dbde59ac..cb09ab0479 100644
  function secretRequestAsPendingInput(
    item: OrchestrationV2TurnItem | null,
  ): OrchestrationV2PendingRuntimeRequestSummary | null {
-@@ -2021,6 +2040,7 @@ export function threadShellFromProjection(
+@@ -2273,6 +2292,7 @@ export function threadShellFromProjection(
        providerSession?.lastError ?? null,
      ),
      pendingRuntimeRequest,
@@ -179,7 +181,7 @@ index 14dbde59ac..cb09ab0479 100644
      pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
      // Thread detail owns message bodies. Keeping them out of shell rows makes
      // initial hydration and streaming updates independent of transcript size.
-@@ -2157,6 +2177,7 @@ type ShellThreadState = {
+@@ -2416,6 +2436,7 @@ type ShellThreadState = {
    readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
    readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
    readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
@@ -187,7 +189,7 @@ index 14dbde59ac..cb09ab0479 100644
    readonly latestUserMessageAt: DateTime.Utc | null;
    readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
    readonly hasActionableProposedPlan: boolean;
-@@ -2336,6 +2357,7 @@ function shellFromState(input: {
+@@ -2600,6 +2621,7 @@ function shellFromState(input: {
      lastErrorCode: input.state.lastErrorCode,
      usageLimitResetAt: input.state.usageLimitResetAt,
      pendingRuntimeRequest: input.state.pendingRuntimeRequest,
@@ -195,7 +197,7 @@ index 14dbde59ac..cb09ab0479 100644
      pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
      latestVisibleMessage: null,
      latestUserMessageAt: input.state.latestUserMessageAt,
-@@ -8600,6 +8622,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
+@@ -10700,6 +10722,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                    request.created_at DESC, request.runtime_request_id DESC
                  LIMIT 1
                ) AS pending_request_payload_json,
@@ -207,8 +209,8 @@ index 14dbde59ac..cb09ab0479 100644
 +              ) AS last_asked_user_at,
                (
                  SELECT secret.payload_json
-                 -- Keep runs outermost so completed history is never scanned for a pending secret.
-@@ -9320,6 +9348,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
+                 -- Keep runs outermost and read only live items, so a running run's settled
+@@ -11547,6 +11575,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
              row.last_error,
            ),
            pendingRuntimeRequest,
@@ -218,39 +220,39 @@ index 14dbde59ac..cb09ab0479 100644
              row.latest_user_message_at === null
                ? null
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 3638814dfb..f90944f9c8 100644
+index 0fe88bdc9e..0940dcb619 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-@@ -323,11 +323,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-                 />
-               ) : null}
- 
--              {density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
-+              {density === "full" &&
-+              !props.draftId &&
-+              (visible.lineage || visible.subThreads || visible.sideChats) ? (
-                 <ThreadRelationshipsPanel
-                   environmentId={props.environmentId}
-                   threadId={props.threadId}
-                   showLineage={visible.lineage}
-+                  showSubThreads={visible.subThreads}
-                   showSideChats={visible.sideChats}
-                 />
-               ) : null}
+@@ -309,11 +309,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+               />
+             ) : null,
+           relationships:
+-            density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
++            density === "full" &&
++            !props.draftId &&
++            (visible.lineage || visible.subThreads || visible.sideChats) ? (
+               <ThreadRelationshipsPanel
+                 environmentId={props.environmentId}
+                 threadId={props.threadId}
+                 showLineage={visible.lineage}
++                showSubThreads={visible.subThreads}
+                 showSideChats={visible.sideChats}
+               />
+             ) : null,
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index da8035c458..fee89d1e07 100644
+index 0f99901b30..9b7c57c0ad 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
-   relatedShells: [] as unknown[],
+@@ -25,6 +25,8 @@ const state = vi.hoisted(() => ({
    threadTitles: {} as Record<string, string>,
+   threadTitlesLookup: "settled" as "settled" | "pending" | "failed",
    archivedThreads: [] as unknown[],
 +  subThreads: [] as unknown[],
 +  environments: {} as Record<string, unknown>,
  }));
  
  vi.mock(import("../../state/query"), async (original) => ({
-@@ -41,11 +43,14 @@ vi.mock(import("../../state/entities"), () => ({
+@@ -77,14 +79,20 @@ vi.mock(import("../../state/entities"), () => ({
    useHiddenThreadKeys: (() => new Set()) as never,
    useAnyEnvironmentHiding: (() => false) as never,
  }));
@@ -261,37 +263,45 @@ index da8035c458..fee89d1e07 100644
    // The click rule reads the client setting, whose module asks for these.
    useEnvironments: (() => []) as never,
    usePrimaryEnvironment: (() => null) as never,
--  useEnvironment: (() => null) as never,
-+  useEnvironment: ((id: string) => state.environments[id] ?? null) as never,
-   useEnvironmentProviders: (() => new Map()) as never,
+   useEnvironment: ((id: EnvironmentId | null) =>
+-    id !== null && id === state.connectedEnvironment
+-      ? { label: "Linked machine", connection: { phase: "connected" } }
+-      : null) as never,
++    id === null
++      ? null
++      : (state.environments[id] ??
++        (id === state.connectedEnvironment
++          ? { label: "Linked machine", connection: { phase: "connected" } }
++          : null))) as never,
+   useEnvironmentProviders: () => state.providers,
  }));
  vi.mock(import("../../state/peerLinks"), () => ({
-@@ -83,6 +88,8 @@ function setup() {
-   state.relatedShells = [];
+@@ -126,6 +134,8 @@ function setup() {
    state.threadTitles = { source: "Source" };
+   state.threadTitlesLookup = "settled";
    state.archivedThreads = [];
 +  state.subThreads = [];
 +  state.environments = {};
    state.projection = {
      thread: {
        id: threadId,
-@@ -110,6 +117,7 @@ it.each([
-         environmentId={environmentId}
-         threadId={threadId}
-         showLineage
-+        showSubThreads={false}
-         showSideChats
-       />
-     </ToastProvider>,
-@@ -143,6 +151,7 @@ it.each([
-         environmentId={environmentId}
-         threadId={threadId}
-         showLineage
-+        showSubThreads={false}
-         showSideChats
-       />
-     </ToastProvider>,
-@@ -212,6 +221,7 @@ it("opens an idle child beside the thread, and in its place with the modifier",
+@@ -152,6 +162,7 @@ it.each([["merge", "Could not merge back"]])(
+           environmentId={environmentId}
+           threadId={threadId}
+           showLineage
++          showSubThreads={false}
+           showSideChats
+         />
+       </ToastProvider>,
+@@ -206,6 +217,7 @@ it("waits for the title lookup before showing a transfer whose thread has no she
+       environmentId={environmentId}
+       threadId={threadId}
+       showLineage
++      showSubThreads={false}
+       showSideChats
+     />
+   );
+@@ -257,6 +269,7 @@ it("opens an idle child beside the thread, and in its place with the modifier",
        environmentId={environmentId}
        threadId={projection.thread.id}
        showLineage
@@ -299,74 +309,11 @@ index da8035c458..fee89d1e07 100644
        showSideChats
      />,
    );
-@@ -270,6 +280,7 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
-       environmentId={environmentId}
-       threadId={projection.thread.id}
-       showLineage
-+      showSubThreads={false}
-       showSideChats
-     />,
+@@ -280,3 +293,123 @@ it("opens an idle child beside the thread, and in its place with the modifier",
    );
-@@ -293,6 +304,7 @@ it("shows a lineage thread's full title in its tooltip", async () => {
-       environmentId={environmentId}
-       threadId={threadId}
-       showLineage
-+      showSubThreads={false}
-       showSideChats={false}
-     />,
-   );
-@@ -323,6 +335,7 @@ it("shows a side chat's full title in its tooltip", async () => {
-       environmentId={environmentId}
-       threadId={threadId}
-       showLineage={false}
-+      showSubThreads={false}
-       showSideChats
-     />,
-   );
-@@ -376,6 +389,7 @@ it("shows a remote subagent's full title in its tooltip even when its environmen
-         environmentId={environmentId}
-         threadId={threadId}
-         showLineage
-+        showSubThreads={false}
-         showSideChats={false}
-       />
-     </div>,
-@@ -447,6 +461,7 @@ it("shows how long a running remote subagent has been running, as a local one do
-       environmentId={environmentId}
-       threadId={threadId}
-       showLineage
-+      showSubThreads={false}
-       showSideChats={false}
-     />,
-     { router: "/environment/fork" },
-@@ -465,6 +480,7 @@ it("explains why Merge back is unavailable before the fork completes a run", asy
-       environmentId={environmentId}
-       threadId={threadId}
-       showLineage
-+      showSubThreads={false}
-       showSideChats={false}
-     />,
-     { router: "/environment/fork" },
-@@ -502,6 +518,7 @@ it("shows a delegated-from thread's full title in its tooltip even when its envi
-       environmentId={environmentId}
-       threadId={threadId}
-       showLineage
-+      showSubThreads={false}
-       showSideChats={false}
-     />,
-     { router: "/environment/fork" },
-@@ -546,6 +563,7 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
-       environmentId={environmentId}
-       threadId={projection.thread.id}
-       showLineage
-+      showSubThreads={false}
-       showSideChats
-     />,
-   );
-@@ -554,6 +572,126 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
-   await expect.element(screen.getByText("deleted-fork", { exact: true })).not.toBeInTheDocument();
+   expect(panel().surfaces).toHaveLength(1);
  });
- 
++
 +it("lists sub threads that can be talked to apart from agents, with what needs the user first", async () => {
 +  setup();
 +  const projection = makeThreadProjectionFixture();
@@ -486,20 +433,8 @@ index da8035c458..fee89d1e07 100644
 +  await expect.element(section.getByRole("button", { name: "More thread actions" })).toBeVisible();
 +  expect(document.querySelector("[data-thread-relationships-panel]")).toBeNull();
 +});
-+
- it.each([1, 18])("continues scrolling the panel past a list of %i subagents", async (count) => {
-   setup();
-   const projection = makeThreadProjectionFixture();
-@@ -573,6 +711,7 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
-           environmentId={environmentId}
-           threadId={projection.thread.id}
-           showLineage
-+          showSubThreads={false}
-           showSideChats
-         />
-         <div style={{ height: 600 }} />
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx
-index 3e32be81a5..34f89ec27b 100644
+index 79200fc80f..5183b0b699 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.remote-parent.browser.test.tsx
 @@ -50,6 +50,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
@@ -510,7 +445,7 @@ index 3e32be81a5..34f89ec27b 100644
  vi.mock(import("../../state/environments"), async (original) => ({
    ...(await original()),
    useEnvironment: (() => ({ label: "Linked" })) as never,
-@@ -77,6 +78,7 @@ function renderChild(...replies: ReadonlyArray<unknown>) {
+@@ -76,6 +77,7 @@ function renderChild(...replies: ReadonlyArray<unknown>) {
        environmentId={childEnvironmentId}
        threadId={childThreadId}
        showLineage
@@ -519,11 +454,11 @@ index 3e32be81a5..34f89ec27b 100644
      />,
      { router: childPath },
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index 0aefaa8cea..a4b86bea8b 100644
+index ae2f305842..cb5ae37010 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-@@ -13,6 +13,14 @@ import {
-   type RuntimeSubagent,
+@@ -12,6 +12,14 @@ import {
+   projectedSubagentsToRuntime,
  } from "@t3tools/client-runtime/state/subagentRuntime";
  import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -537,7 +472,7 @@ index 0aefaa8cea..a4b86bea8b 100644
  import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
  import {
    deriveThreadRelationshipGraph,
-@@ -73,6 +81,7 @@ import {
+@@ -75,6 +83,7 @@ import {
    useHiddenThreadKeys,
    useAnyEnvironmentHiding,
  } from "../../state/entities";
@@ -545,7 +480,7 @@ index 0aefaa8cea..a4b86bea8b 100644
  import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
  import { serverEnvironment } from "../../state/server";
  import {
-@@ -84,6 +93,8 @@ import { threadEnvironment } from "../../state/threads";
+@@ -86,6 +95,8 @@ import { threadEnvironment } from "../../state/threads";
  import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestration";
  import { useAtomCommand } from "../../state/use-atom-command";
  import { useEnvironmentQuery } from "../../state/query";
@@ -554,7 +489,7 @@ index 0aefaa8cea..a4b86bea8b 100644
  import { AgentElapsed } from "./AgentElapsed";
  import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
  import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
-@@ -159,11 +170,21 @@ type RemoteSubagent = OrchestrationV2Subagent & {
+@@ -165,11 +176,21 @@ type RemoteSubagent = OrchestrationV2Subagent & {
    readonly remoteChild: OrchestrationV2RemoteTaskChild;
  };
  
@@ -579,7 +514,7 @@ index 0aefaa8cea..a4b86bea8b 100644
  
  const isFinishedAgentStatus = (status: string | null | undefined) =>
    ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
-@@ -379,6 +400,77 @@ function RemoteSubagentRow(props: {
+@@ -407,6 +428,77 @@ function RemoteSubagentRow(props: {
    );
  }
  
@@ -647,7 +582,7 @@ index 0aefaa8cea..a4b86bea8b 100644
 +          </span>
 +        </TooltipTrigger>
 +        <TooltipPopup side="left">
-+          <LineageTooltipContent title={title} hint={gt("Open on {label}", { label })} />
++          <LineageTooltipContent title={title} hint={gt`Open on ${{ label }}`} />
 +        </TooltipPopup>
 +      </Tooltip>
 +    </li>
@@ -657,7 +592,7 @@ index 0aefaa8cea..a4b86bea8b 100644
  /**
   * The thread on a linked environment whose agent delegated this one. It opens
   * there when this client is connected to that environment.
-@@ -488,6 +580,8 @@ export function ThreadRelationshipsPanel(props: {
+@@ -512,6 +604,8 @@ export function ThreadRelationshipsPanel(props: {
    readonly environmentId: EnvironmentId;
    readonly threadId: ThreadId;
    readonly showLineage: boolean;
@@ -666,7 +601,7 @@ index 0aefaa8cea..a4b86bea8b 100644
    readonly showSideChats: boolean;
  }) {
    const gt = useGT();
-@@ -497,6 +591,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -521,6 +615,7 @@ export function ThreadRelationshipsPanel(props: {
    const providersByEnvironment = useEnvironmentProviders();
    const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
    const relationshipShells = useThreadRelationshipShells(ref);
@@ -674,7 +609,7 @@ index 0aefaa8cea..a4b86bea8b 100644
    const hiddenKeys = useHiddenThreadKeys();
    const hidingAnywhere = useAnyEnvironmentHiding();
    const allProjects = useProjects();
-@@ -640,19 +735,121 @@ export function ThreadRelationshipsPanel(props: {
+@@ -670,11 +765,21 @@ export function ThreadRelationshipsPanel(props: {
      active = [],
      previous = [],
      sideChats = [],
@@ -695,13 +630,26 @@ index 0aefaa8cea..a4b86bea8b 100644
 +    }
      return isFinishedAgentStatus(edge.status) ? "previous" : "active";
    });
-+  const remoteSubagents = (projection?.subagents ?? []).filter(
-+    (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
-+  );
+   const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
+@@ -701,17 +806,107 @@ export function ThreadRelationshipsPanel(props: {
+     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
+   );
+   const reopened = useReopenedRemoteTasks(ref);
++  // A reopened task runs again; its recorded times belong to the earlier run.
++  const remoteSubagents = (projection?.subagents ?? [])
++    .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
++    .map((remote) =>
++      reopened.has(remote.id) ? { ...remote, status: "running" as const, startedAt: null } : remote,
++    );
    const { remoteActive = [], remotePrevious = [] } = groupBy(
 -    (projection?.subagents ?? [])
 -      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
--      .map((remote) => ({ remote })),
+-      // A reopened task runs again; its recorded times belong to the earlier run.
+-      .map((remote) => ({
+-        remote: reopened.has(remote.id)
+-          ? { ...remote, status: "running" as const, startedAt: null }
+-          : remote,
+-      })),
 +    props.showSubThreads ? [] : remoteSubagents.map((remote) => ({ remote })),
      ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
    );
@@ -799,9 +747,9 @@ index 0aefaa8cea..a4b86bea8b 100644
    const groups: ReadonlyArray<{
      id: string;
      label: string | null;
-@@ -676,21 +873,24 @@ export function ThreadRelationshipsPanel(props: {
-   // A linked environment's agent may have delegated this thread from there.
+@@ -738,22 +933,25 @@ export function ThreadRelationshipsPanel(props: {
    const delegatedFrom = currentThread?.delegatedFrom;
+   const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
  
 +  const lineageHasRows =
 +    related.length > 0 ||
@@ -810,6 +758,7 @@ index 0aefaa8cea..a4b86bea8b 100644
 +    runningCount > 0 ||
 +    remoteActive.length > 0 ||
 +    remotePrevious.length > 0 ||
++    hasProjectionSubagents ||
 +    delegatedFrom !== undefined;
 +  // Disconnect lives in the Lineage heading. Without lineage rows it moves to Sub threads, so no
 +  // empty Lineage heading shows; a thread with only side chats still shows that heading for it.
@@ -822,6 +771,7 @@ index 0aefaa8cea..a4b86bea8b 100644
 -      runningCount > 0 ||
 -      remoteActive.length > 0 ||
 -      remotePrevious.length > 0 ||
+-      hasProjectionSubagents ||
 -      delegatedFrom !== undefined ||
 -      // Disconnect lives in this heading, so a thread with only side chats still shows it.
 -      (canDetach && sideChats.length > 0));
@@ -834,15 +784,15 @@ index 0aefaa8cea..a4b86bea8b 100644
      return null;
    }
  
-@@ -863,6 +1063,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -934,6 +1132,7 @@ export function ThreadRelationshipsPanel(props: {
        : "";
-     const project = projects.find((project) => project.id === node?.thread?.projectId);
+     const project = projects.find((project) => project.id === childThread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
 +    const subThread = isSubagent && !isParent && !workflowGroup ? subThreadOf(threadId) : undefined;
      const hint = relationshipHint(edge, props.threadId, isSideChat, m);
      const openProps =
        isSideChat || (isSubagent && !isParent)
-@@ -905,10 +1106,16 @@ export function ThreadRelationshipsPanel(props: {
+@@ -976,10 +1175,16 @@ export function ThreadRelationshipsPanel(props: {
              {threadTitle}
            </span>
          </span>
@@ -861,9 +811,9 @@ index 0aefaa8cea..a4b86bea8b 100644
            <span
              className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
            >
-@@ -1057,6 +1264,62 @@ export function ThreadRelationshipsPanel(props: {
-     );
-   };
+@@ -1135,6 +1340,62 @@ export function ThreadRelationshipsPanel(props: {
+     remotePrevious.length > 0 ||
+     hasProjectionSubagents;
  
 +  const renderLineageRow = (row: LineageRow) => {
 +    if ("remote" in row) {
@@ -905,7 +855,7 @@ index 0aefaa8cea..a4b86bea8b 100644
 +            size="icon-xs"
 +            variant="ghost"
 +            part="icon"
-+            aria-label={gt("More thread actions")}
++            aria-label={gt`More thread actions`}
 +            disabled={busyAction !== null}
 +          />
 +        }
@@ -922,45 +872,43 @@ index 0aefaa8cea..a4b86bea8b 100644
 +  );
 +
    return (
-     <>
+     <TooltipProvider>
        {lineageVisible ? (
-@@ -1077,31 +1340,7 @@ export function ThreadRelationshipsPanel(props: {
-             delegatedFrom !== undefined
+@@ -1176,29 +1437,7 @@ export function ThreadRelationshipsPanel(props: {
+                     <PanelRightIcon className="size-3.5" />
+                   </SharedTooltipTrigger>
+                 ) : null}
+-                {canDetach ? (
+-                  <Menu>
+-                    <MenuTrigger
+-                      render={
+-                        <ThreadDetailsControl
+-                          size="icon-xs"
+-                          variant="ghost"
+-                          part="icon"
+-                          aria-label={gt`More thread actions`}
+-                          disabled={busyAction !== null}
+-                        />
+-                      }
+-                    >
+-                      <MoreHorizontalIcon className="size-3.5" />
+-                    </MenuTrigger>
+-                    <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
+-                      <MenuItem onClick={() => void detach()}>
+-                        <UnplugIcon className="size-3.5" />
+-                        <T>Disconnect agent session</T>
+-                      </MenuItem>
+-                    </MenuPopup>
+-                  </Menu>
+-                ) : null}
++                {canDetach ? detachMenu : null}
+               </div>
+             ) : null
            }
-           data-thread-relationships-panel
--          actions={
--            canDetach ? (
--              <Menu>
--                <MenuTrigger
--                  render={
--                    <ThreadDetailsControl
--                      size="icon-xs"
--                      variant="ghost"
--                      part="icon"
--                      aria-label={gt("More thread actions")}
--                      disabled={busyAction !== null}
--                    />
--                  }
--                >
--                  <MoreHorizontalIcon className="size-3.5" />
--                </MenuTrigger>
--                <MenuPopup align="end" className="min-w-60 max-w-(--available-width)">
--                  <MenuItem onClick={() => void detach()}>
--                    <UnplugIcon className="size-3.5" />
--                    <T>Disconnect agent session</T>
--                  </MenuItem>
--                </MenuPopup>
--              </Menu>
--            ) : null
--          }
-+          actions={canDetach ? detachMenu : null}
-         >
-           {delegatedFrom === undefined ? null : (
-             <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
-@@ -1114,28 +1353,42 @@ export function ThreadRelationshipsPanel(props: {
-           )}
-           {groups.map((group) => (
-             <ThreadLineageGroup key={`${scopedThreadKey(ref)}:${group.id}`} {...group}>
+@@ -1222,28 +1461,42 @@ export function ThreadRelationshipsPanel(props: {
+                   : undefined
+               }
+             >
 -              {(visibleRows) =>
 -                visibleRows.map((row) =>
 -                  "remote" in row ? (
@@ -989,8 +937,8 @@ index 0aefaa8cea..a4b86bea8b 100644
 +          headingId="thread-details-sub-threads-heading"
 +          title={
 +            waitingSubThreads > 0
-+              ? gt("Sub threads · {waitingSubThreads} waiting for you", { waitingSubThreads })
-+              : gt("Sub threads", { $context: "threads this thread's agent started" })
++              ? gt`Sub threads · ${{ waitingSubThreads }} waiting for you`
++              : gt({ context: "threads this thread's agent started" })`Sub threads`
 +          }
 +          data-thread-sub-threads-panel
 +          actions={detachInSubThreads ? detachMenu : undefined}
@@ -1005,9 +953,9 @@ index 0aefaa8cea..a4b86bea8b 100644
 +          </ThreadLineageGroup>
 +          <ThreadLineageGroup
 +            key={`${scopedThreadKey(ref)}:sub-threads-others`}
-+            label={gt("Never asked you", {
-+              $context: "sub threads that never asked the user for an approval or an answer",
-+            })}
++            label={gt({
++              context: "sub threads that never asked the user for an approval or an answer",
++            })`Never asked you`}
 +            rows={otherSubThreads.map(({ row }) => row)}
 +            expanded={false}
 +          >
@@ -1019,161 +967,252 @@ index 0aefaa8cea..a4b86bea8b 100644
          <ThreadDetailsSection
            headingId="thread-details-side-chats-heading"
 diff --git a/apps/web/src/components/chat/threadDetailsItems.ts b/apps/web/src/components/chat/threadDetailsItems.ts
-index 94de8e9102..728c731d07 100644
+index 8471bba6d8..f03b219513 100644
 --- a/apps/web/src/components/chat/threadDetailsItems.ts
 +++ b/apps/web/src/components/chat/threadDetailsItems.ts
-@@ -24,6 +24,11 @@ export const THREAD_DETAILS_ITEMS = [
-     label: msg("Lineage", { $context: "thread details item: parent and child agents" }),
+@@ -26,6 +26,11 @@ export const THREAD_DETAILS_ITEMS = [
+     label: msg({ context: "thread details item: parent and child agents" })`Lineage`,
      defaultVisible: true,
    },
 +  {
 +    id: "subThreads",
-+    label: msg("Sub threads", { $context: "threads this thread's agent started" }),
++    label: msg({ context: "threads this thread's agent started" })`Sub threads`,
 +    defaultVisible: true,
 +  },
    { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
+   { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
    { id: "usage", label: msg("Usage limits"), defaultVisible: false },
-   { id: "context", label: msg("Context window"), defaultVisible: false },
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 2b35ac8ef4..7af071edd0 100644
+index ad2bbf4c36..d1ac2648b4 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -4436,6 +4436,9 @@
-   "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
-   "05d9e1b5134052c8": "Zum Ende scrollen",
-   "bd38472c5f411187": "Der Agent hat den Befehl nicht gesendet. Lehne ab und frage, was er ausführen möchte.",
-+  "25ad9d6834f9c7ff": "Unter-Threads · {waitingSubThreads} warten auf dich",
-+  "e56d62a65274c3ba": "Haben dich nie gefragt",
-+  "2bf91e052800b8d0": "Unter-Threads",
-   "01f7783b2627aceb": "Dieser Build ist angepasst. Nach dem offiziellen Update wird die Anpassung in einem Konsolenfenster für die neue Version neu gebaut, was einige Minuten dauert, danach öffnet sich T3 Code. Schlägt das fehl, öffnet sich das originale T3 Code; führe t3code-customize aus, um es erneut zu versuchen.",
-   "0b1d4882bad25071": "Dieser Build ist angepasst. Nach dem offiziellen Update öffnet sich das originale T3 Code. Um die Anpassung wiederherzustellen, führe t3code-customize in einem Terminal aus und folge den letzten Zeilen der Ausgabe.",
-   "ea106dd9877652ac": "Befehlsgenehmigung",
+@@ -10953,6 +10953,7 @@
+   "70072b424c800470": ["Subagent ", ["threadTitle"], " stoppen"],
+   "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
+   "205aebd39280171b": "Abstammung",
++  "99792788189db3fe": ["Unter-Threads · ", ["waitingSubThreads"], " warten auf dich"],
+   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
+   "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
+   "f3867dc4375508d8": "Nebenchats",
+@@ -11864,6 +11865,8 @@
+   "0550e4adbe79adcf": "Die Nachricht in der Warteschlange konnte nicht in den Stash verschoben werden",
+   "534bdbb6c8266fe3": "Identität von Windows wird über die Brücke geprüft und gekoppelt",
+   "87fd8a31238e7c22": "Die Verknüpfung ist nach einem Monat ohne Nutzung abgelaufen. Kopple erneut, um sie weiter zu nutzen.",
++  "07615d0a0587f78f": "Unter-Threads",
++  "e14e42fedfcbe8f4": "Haben dich nie gefragt",
+   "cc5bc06e184ceb6b": [
+     "Die Brücke läuft, aber ",
+     ["wsl"],
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 6209a9c648..9d4c11980b 100644
+index f85a8f00be..d000045ffa 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -4435,6 +4435,9 @@
-   "f7e17fa98210e03d": "Drop files to attach",
-   "05d9e1b5134052c8": "Scroll to end",
-   "bd38472c5f411187": "The agent did not send the command. Deny it and ask what it wants to run.",
-+  "25ad9d6834f9c7ff": "Sub threads · {waitingSubThreads} waiting for you",
-+  "e56d62a65274c3ba": "Never asked you",
-+  "2bf91e052800b8d0": "Sub threads",
-   "01f7783b2627aceb": "This build is customized. After the official update, the customization is rebuilt for the new version in a console window, which takes a few minutes, and then T3 Code opens. If that fails, stock T3 Code opens; run t3code-customize to try again.",
-   "0b1d4882bad25071": "This build is customized. After the official update, stock T3 Code opens. To bring the customization back, run t3code-customize in a terminal and follow its last lines.",
-   "ea106dd9877652ac": "Command approval",
+@@ -10657,6 +10657,7 @@
+   "70072b424c800470": ["Stop subagent ", ["threadTitle"]],
+   "010274c4de338057": ["Lineage · ", ["runningCount"], " running"],
+   "205aebd39280171b": "Lineage",
++  "99792788189db3fe": ["Sub threads · ", ["waitingSubThreads"], " waiting for you"],
+   "e9cc11706d0f04d4": "More thread actions",
+   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
+   "f3867dc4375508d8": "Side chats",
+@@ -11679,6 +11680,8 @@
+   "5e14dfd0cb577f6e": "Waiting for this app to connect to the WSL backend.",
+   "c8dff4eb2b31cba3": "Turn on Linked environments in Settings > Labs for the WSL backend first.",
+   "87fd8a31238e7c22": "The link expired after a month unused. Pair again to keep using it.",
++  "07615d0a0587f78f": "Sub threads",
++  "e14e42fedfcbe8f4": "Never asked you",
+   "cc5bc06e184ceb6b": [
+     "The bridge is up, but ",
+     ["wsl"],
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index b06e3bcdac..f0bbb949ba 100644
+index 60dc08b92f..d9c6888217 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -4433,6 +4433,9 @@
-   "f7e17fa98210e03d": "Suelta archivos para adjuntarlos",
-   "05d9e1b5134052c8": "Desplazarse al final",
-   "bd38472c5f411187": "El agente no envió el comando. Deniégalo y pregúntale qué quiere ejecutar.",
-+  "25ad9d6834f9c7ff": "Subhilos · {waitingSubThreads} esperan tu respuesta",
-+  "e56d62a65274c3ba": "Nunca te han preguntado",
-+  "2bf91e052800b8d0": "Subhilos",
-   "01f7783b2627aceb": "Esta versión está personalizada. Tras la actualización oficial, la personalización se vuelve a compilar para la nueva versión en una ventana de consola, lo que tarda unos minutos, y después se abre T3 Code. Si falla, se abre T3 Code original; ejecuta t3code-customize para volver a intentarlo.",
-   "0b1d4882bad25071": "Esta versión está personalizada. Tras la actualización oficial, se abre T3 Code original. Para recuperar la personalización, ejecuta t3code-customize en un terminal y sigue sus últimas líneas.",
-   "ea106dd9877652ac": "Aprobación de comando",
+@@ -10814,6 +10814,7 @@
+   "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
+   "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
+   "205aebd39280171b": "Linaje",
++  "99792788189db3fe": ["Subhilos · ", ["waitingSubThreads"], " esperan tu respuesta"],
+   "e9cc11706d0f04d4": "Más acciones del hilo",
+   "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
+   "f3867dc4375508d8": "Chats laterales",
+@@ -11829,6 +11830,8 @@
+   "5e14dfd0cb577f6e": "Esperando a que esta app se conecte al backend de WSL.",
+   "c8dff4eb2b31cba3": "Primero activa los entornos vinculados en Configuración > Labs para el backend de WSL.",
+   "87fd8a31238e7c22": "El vínculo caducó tras un mes sin uso. Vuelve a emparejar para seguir usándolo.",
++  "07615d0a0587f78f": "Subhilos",
++  "e14e42fedfcbe8f4": "Nunca te han preguntado",
+   "cc5bc06e184ceb6b": [
+     "El puente está activo, pero ",
+     ["wsl"],
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index fefeea944c..8169092dad 100644
+index c93240be96..e0a99fce00 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -4434,6 +4434,9 @@
-   "f7e17fa98210e03d": "Déposez des fichiers pour les joindre",
-   "05d9e1b5134052c8": "Faire défiler jusqu’à la fin",
-   "bd38472c5f411187": "L’agent n’a pas envoyé la commande. Refusez et demandez-lui ce qu’il veut exécuter.",
-+  "25ad9d6834f9c7ff": "Sous-fils · {waitingSubThreads} vous attendent",
-+  "e56d62a65274c3ba": "Ne vous ont jamais sollicité",
-+  "2bf91e052800b8d0": "Sous-fils",
-   "01f7783b2627aceb": "Cette version est personnalisée. Après la mise à jour officielle, la personnalisation est recompilée pour la nouvelle version dans une fenêtre de console, ce qui prend quelques minutes, puis T3 Code s’ouvre. En cas d’échec, T3 Code d’origine s’ouvre ; exécutez t3code-customize pour réessayer.",
-   "0b1d4882bad25071": "Cette version est personnalisée. Après la mise à jour officielle, T3 Code d’origine s’ouvre. Pour retrouver la personnalisation, exécutez t3code-customize dans un terminal et suivez ses dernières lignes.",
-   "ea106dd9877652ac": "Approbation de commande",
+@@ -10895,6 +10895,7 @@
+   "70072b424c800470": ["Arrêter le sous-agent ", ["threadTitle"]],
+   "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
+   "205aebd39280171b": "Lignée",
++  "99792788189db3fe": ["Sous-fils · ", ["waitingSubThreads"], " vous attendent"],
+   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
+   "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
+   "f3867dc4375508d8": "Discussions annexes",
+@@ -11883,6 +11884,8 @@
+   "5e14dfd0cb577f6e": "En attente de la connexion de cette application au backend WSL.",
+   "c8dff4eb2b31cba3": "Activez d’abord les environnements liés dans Réglages > Labs pour le backend WSL.",
+   "6c9ebb10da16d415": "Le backend Windows répond comme un environnement différent de celui associé. Le pont est en pause jusqu’à votre confirmation.",
++  "07615d0a0587f78f": "Sous-fils",
++  "e14e42fedfcbe8f4": "Ne vous ont jamais sollicité",
+   "43153b53eef00150": "Nécessite T3 Code pour Windows avec son backend WSL activé.",
+   "87fd8a31238e7c22": "Le lien a expiré après un mois sans utilisation. Associez à nouveau pour continuer à l’utiliser.",
+   "cc5bc06e184ceb6b": [
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index fe81430a45..7e4f07c4c5 100644
+index faeb9af126..520c99ab7b 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -4423,6 +4423,9 @@
-   "f7e17fa98210e03d": "ファイルをドロップして添付",
-   "05d9e1b5134052c8": "末尾までスクロール",
-   "bd38472c5f411187": "エージェントがコマンドを送信していません。拒否して、何を実行したいのか確認してください。",
-+  "25ad9d6834f9c7ff": "サブスレッド · {waitingSubThreads} 件が対応待ち",
-+  "e56d62a65274c3ba": "確認を求めていない",
-+  "2bf91e052800b8d0": "サブスレッド",
-   "01f7783b2627aceb": "このビルドはカスタマイズされています。公式アップデートの後、コンソールウィンドウで新しいバージョン向けにカスタマイズを再ビルドし（数分かかります）、その後 T3 Code が開きます。失敗した場合は標準の T3 Code が開きます。t3code-customize を実行して再試行してください。",
-   "0b1d4882bad25071": "このビルドはカスタマイズされています。公式アップデートの後は標準の T3 Code が開きます。カスタマイズを戻すには、ターミナルで t3code-customize を実行し、最後に表示される案内に従ってください。",
-   "ea106dd9877652ac": "コマンドの承認",
+@@ -10325,6 +10325,7 @@
+   "70072b424c800470": ["サブエージェント ", ["threadTitle"], " を停止"],
+   "010274c4de338057": ["系譜 · ", ["runningCount"], " 件実行中"],
+   "205aebd39280171b": "系譜",
++  "99792788189db3fe": ["サブスレッド · ", ["waitingSubThreads"], " 件が対応待ち"],
+   "e9cc11706d0f04d4": "その他のスレッド操作",
+   "e570baebc968676c": ["サイドチャット · ", ["runningSideChats"], " 件実行中"],
+   "f3867dc4375508d8": "サイドチャット",
+@@ -11310,6 +11311,8 @@
+   "5e14dfd0cb577f6e": "このアプリが WSL バックエンドに接続するのを待っています。",
+   "c8dff4eb2b31cba3": "まず 設定 > Labs で WSL バックエンドのリンクされた環境をオンにしてください。",
+   "6c9ebb10da16d415": "Windows バックエンドが、ペアリングした環境とは別の環境として応答しています。確認するまでブリッジは一時停止します。",
++  "07615d0a0587f78f": "サブスレッド",
++  "e14e42fedfcbe8f4": "確認を求めていない",
+   "43153b53eef00150": "WSL バックエンドをオンにした Windows 版 T3 Code が必要です。",
+   "87fd8a31238e7c22": "1 か月使われなかったためリンクの期限が切れました。引き続き使うには再度ペアリングしてください。",
+   "cc5bc06e184ceb6b": [
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 0543906e63..ff79fbe4e4 100644
+index 3a0d51d162..7cc608ed4f 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -4420,6 +4420,9 @@
-   "f7e17fa98210e03d": "첨부하려면 파일을 놓으세요",
-   "05d9e1b5134052c8": "끝으로 스크롤",
-   "bd38472c5f411187": "에이전트가 명령을 보내지 않았습니다. 거부하고 무엇을 실행하려는지 물어보세요.",
-+  "25ad9d6834f9c7ff": "하위 스레드 · {waitingSubThreads}개 응답 대기 중",
-+  "e56d62a65274c3ba": "요청한 적 없음",
-+  "2bf91e052800b8d0": "하위 스레드",
-   "01f7783b2627aceb": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 콘솔 창에서 새 버전에 맞게 사용자 지정을 다시 빌드하며(몇 분 소요) 그다음 T3 Code가 열립니다. 실패하면 기본 T3 Code가 열리며, t3code-customize를 실행해 다시 시도하세요.",
-   "0b1d4882bad25071": "이 빌드는 사용자 지정되었습니다. 공식 업데이트 후 기본 T3 Code가 열립니다. 사용자 지정을 되돌리려면 터미널에서 t3code-customize를 실행하고 마지막에 표시되는 안내를 따르세요.",
-   "ea106dd9877652ac": "명령 승인",
+@@ -10183,6 +10183,7 @@
+   "70072b424c800470": ["서브에이전트 ", ["threadTitle"], " 중지"],
+   "010274c4de338057": ["계보 · ", ["runningCount"], "개 실행 중"],
+   "205aebd39280171b": "계보",
++  "99792788189db3fe": ["하위 스레드 · ", ["waitingSubThreads"], "개 응답 대기 중"],
+   "e9cc11706d0f04d4": "스레드 작업 더 보기",
+   "e570baebc968676c": ["사이드 채팅 · ", ["runningSideChats"], "개 실행 중"],
+   "f3867dc4375508d8": "사이드 채팅",
+@@ -11226,6 +11227,8 @@
+   "10e48eedc9dad982": "먼저 설정 > Connections에서 WSL 백엔드를 켜세요.",
+   "5e14dfd0cb577f6e": "이 앱이 WSL 백엔드에 연결되기를 기다리는 중입니다.",
+   "87fd8a31238e7c22": "한 달 동안 사용하지 않아 연결이 만료되었습니다. 계속 사용하려면 다시 페어링하세요.",
++  "07615d0a0587f78f": "하위 스레드",
++  "e14e42fedfcbe8f4": "요청한 적 없음",
+   "cc5bc06e184ceb6b": [
+     "브리지는 실행 중이지만 ",
+     ["wsl"],
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 7c04641a18..d95da73db5 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -11819,6 +11819,7 @@
+   "70072b424c800470": ["Zatrzymaj subagenta ", ["threadTitle"]],
+   "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
+   "205aebd39280171b": "Pochodzenie",
++  "99792788189db3fe": ["Podwątki · ", ["waitingSubThreads"], " czeka na Ciebie"],
+   "e9cc11706d0f04d4": "Więcej akcji wątku",
+   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
+   "f3867dc4375508d8": "Czaty boczne",
+@@ -12652,6 +12653,8 @@
+   "5e14dfd0cb577f6e": "Czekanie, aż ta aplikacja połączy się z backendem WSL.",
+   "c8dff4eb2b31cba3": "Najpierw włącz Powiązane środowiska w Ustawienia > Labs dla backendu WSL.",
+   "87fd8a31238e7c22": "Powiązanie wygasło po miesiącu nieużywania. Sparuj ponownie, aby dalej z niego korzystać.",
++  "07615d0a0587f78f": "Podwątki",
++  "e14e42fedfcbe8f4": "Nigdy Cię nie pytały",
+   "cc5bc06e184ceb6b": [
+     "Most działa, ale ",
+     ["wsl"],
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 4287db91d4..0202a2ac90 100644
+index 3b888dd4d1..8525bae83e 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -4433,6 +4433,9 @@
-   "f7e17fa98210e03d": "Solte os arquivos para anexar",
-   "05d9e1b5134052c8": "Rolar até o fim",
-   "bd38472c5f411187": "O agente não enviou o comando. Negue e pergunte o que ele quer executar.",
-+  "25ad9d6834f9c7ff": "Subthreads · {waitingSubThreads} aguardando você",
-+  "e56d62a65274c3ba": "Nunca pediram nada a você",
-+  "2bf91e052800b8d0": "Subthreads",
-   "01f7783b2627aceb": "Esta versão é personalizada. Após a atualização oficial, a personalização é recompilada para a nova versão em uma janela de console, o que leva alguns minutos, e então o T3 Code abre. Se falhar, o T3 Code original abre; execute t3code-customize para tentar novamente.",
-   "0b1d4882bad25071": "Esta versão é personalizada. Após a atualização oficial, o T3 Code original abre. Para recuperar a personalização, execute t3code-customize em um terminal e siga as últimas linhas.",
-   "ea106dd9877652ac": "Aprovação de comando",
+@@ -10858,6 +10858,7 @@
+   "70072b424c800470": ["Parar o subagente ", ["threadTitle"]],
+   "010274c4de338057": ["Linhagem · ", ["runningCount"], " em execução"],
+   "205aebd39280171b": "Linhagem",
++  "99792788189db3fe": ["Subthreads · ", ["waitingSubThreads"], " aguardando você"],
+   "e9cc11706d0f04d4": "Mais ações da thread",
+   "e570baebc968676c": ["Chats paralelos · ", ["runningSideChats"], " em execução"],
+   "f3867dc4375508d8": "Chats paralelos",
+@@ -11833,6 +11834,8 @@
+   "5e14dfd0cb577f6e": "Aguardando este app se conectar ao backend do WSL.",
+   "c8dff4eb2b31cba3": "Primeiro ligue os ambientes vinculados em Configurações > Labs para o backend do WSL.",
+   "87fd8a31238e7c22": "O vínculo expirou após um mês sem uso. Pareie de novo para continuar usando.",
++  "07615d0a0587f78f": "Subthreads",
++  "e14e42fedfcbe8f4": "Nunca pediram nada a você",
+   "cc5bc06e184ceb6b": [
+     "A ponte está ativa, mas ",
+     ["wsl"],
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 77133ba40a..e986d6fcdb 100644
+index af10826ba2..892266c524 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -4433,6 +4433,9 @@
-   "f7e17fa98210e03d": "Перетащите файлы, чтобы прикрепить",
-   "05d9e1b5134052c8": "Прокрутить в конец",
-   "bd38472c5f411187": "Агент не передал команду. Отклоните запрос и спросите, что он хочет выполнить.",
-+  "25ad9d6834f9c7ff": "Вложенные треды · ждут вас: {waitingSubThreads}",
-+  "e56d62a65274c3ba": "Ни разу не обращались к вам",
-+  "2bf91e052800b8d0": "Вложенные треды",
-   "01f7783b2627aceb": "Эта сборка изменена. После официального обновления изменения пересобираются для новой версии в окне консоли, это занимает несколько минут, затем открывается T3 Code. Если это не удастся, откроется исходный T3 Code; запустите t3code-customize, чтобы повторить попытку.",
-   "0b1d4882bad25071": "Эта сборка изменена. После официального обновления откроется исходный T3 Code. Чтобы вернуть изменения, запустите t3code-customize в терминале и следуйте последним строкам вывода.",
-   "ea106dd9877652ac": "Подтверждение команды",
+@@ -11741,6 +11741,7 @@
+   "70072b424c800470": ["Остановить субагента ", ["threadTitle"]],
+   "010274c4de338057": ["Родословная · выполняется: ", ["runningCount"]],
+   "205aebd39280171b": "Родословная",
++  "99792788189db3fe": ["Вложенные треды · ждут вас: ", ["waitingSubThreads"]],
+   "e9cc11706d0f04d4": "Другие действия с тредом",
+   "e570baebc968676c": ["Боковые чаты · выполняется: ", ["runningSideChats"]],
+   "f3867dc4375508d8": "Боковые чаты",
+@@ -12575,6 +12576,8 @@
+   "5e14dfd0cb577f6e": "Ожидание подключения этого приложения к бэкенду WSL.",
+   "c8dff4eb2b31cba3": "Сначала включите связанные окружения в Настройки > Labs для бэкенда WSL.",
+   "87fd8a31238e7c22": "Связь истекла после месяца без использования. Выполните сопряжение снова, чтобы продолжить.",
++  "07615d0a0587f78f": "Вложенные треды",
++  "e14e42fedfcbe8f4": "Ни разу не обращались к вам",
+   "cc5bc06e184ceb6b": ["Мост работает, но ", ["wsl"], " ещё не связан с ", ["windows"], "."],
+   "7c59ab0b7253c40a": [
+     ["windows"],
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e3db42c1ad..f8d267476f 100644
+index 56accc79f5..2a28cfcca9 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -4434,6 +4434,9 @@
-   "f7e17fa98210e03d": "Släpp filer för att bifoga",
-   "05d9e1b5134052c8": "Rulla till slutet",
-   "bd38472c5f411187": "Agenten skickade inte kommandot. Neka och fråga vad den vill köra.",
-+  "25ad9d6834f9c7ff": "Undertrådar · {waitingSubThreads} väntar på dig",
-+  "e56d62a65274c3ba": "Har aldrig frågat dig",
-+  "2bf91e052800b8d0": "Undertrådar",
-   "01f7783b2627aceb": "Den här versionen är anpassad. Efter den officiella uppdateringen byggs anpassningen om för den nya versionen i ett konsolfönster, vilket tar några minuter, och sedan öppnas T3 Code. Om det misslyckas öppnas T3 Code i original; kör t3code-customize för att försöka igen.",
-   "0b1d4882bad25071": "Den här versionen är anpassad. Efter den officiella uppdateringen öppnas T3 Code i original. Kör t3code-customize i en terminal och följ de sista raderna för att få tillbaka anpassningen.",
-   "ea106dd9877652ac": "Godkännande av kommando",
+@@ -10783,6 +10783,7 @@
+   "70072b424c800470": ["Stoppa subagenten ", ["threadTitle"]],
+   "010274c4de338057": ["Härkomst · ", ["runningCount"], " körs"],
+   "205aebd39280171b": "Härkomst",
++  "99792788189db3fe": ["Undertrådar · ", ["waitingSubThreads"], " väntar på dig"],
+   "e9cc11706d0f04d4": "Fler trådåtgärder",
+   "e570baebc968676c": ["Sidochattar · ", ["runningSideChats"], " körs"],
+   "f3867dc4375508d8": "Sidochattar",
+@@ -11750,6 +11751,8 @@
+   "5e14dfd0cb577f6e": "Väntar på att den här appen ansluter till WSL-backenden.",
+   "c8dff4eb2b31cba3": "Slå först på länkade miljöer i Inställningar > Labs för WSL-backenden.",
+   "6c9ebb10da16d415": "Windows-backenden svarar som en annan miljö än den parkopplade. Bryggan är pausad tills du bekräftar.",
++  "07615d0a0587f78f": "Undertrådar",
++  "e14e42fedfcbe8f4": "Har aldrig frågat dig",
+   "43153b53eef00150": "Kräver T3 Code för Windows med WSL-backenden påslagen.",
+   "87fd8a31238e7c22": "Länken gick ut efter en månad utan användning. Parkoppla igen för att fortsätta använda den.",
+   "cc5bc06e184ceb6b": [
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 3f23eff585..9d9b0fcbf1 100644
+index c82d7bc9fe..69d68d37ff 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -4439,6 +4439,9 @@
-   "f7e17fa98210e03d": "松开即可添加附件",
-   "05d9e1b5134052c8": "滚动到底部",
-   "bd38472c5f411187": "代理没有提供命令内容。请拒绝，并询问它想运行什么。",
-+  "25ad9d6834f9c7ff": "子线程 · {waitingSubThreads} 个等你处理",
-+  "e56d62a65274c3ba": "从未请你处理",
-+  "2bf91e052800b8d0": "子线程",
-   "01f7783b2627aceb": "这是自定义版本。官方更新安装后，会在控制台窗口中为新版本重新构建自定义内容（需要几分钟），然后打开 T3 Code。如果失败，会打开原版 T3 Code；运行 t3code-customize 可重试。",
-   "0b1d4882bad25071": "这是自定义版本。官方更新安装后会打开原版 T3 Code。要恢复自定义内容，请在终端运行 t3code-customize，并按最后几行提示操作。",
-   "ea106dd9877652ac": "命令审批",
+@@ -9971,6 +9971,7 @@
+   "70072b424c800470": ["停止子智能体 ", ["threadTitle"]],
+   "010274c4de338057": ["会话关系 · ", ["runningCount"], " 个运行中"],
+   "205aebd39280171b": "会话关系",
++  "99792788189db3fe": ["子线程 · ", ["waitingSubThreads"], " 个等你处理"],
+   "e9cc11706d0f04d4": "更多会话操作",
+   "e570baebc968676c": ["侧聊 · ", ["runningSideChats"], " 个运行中"],
+   "f3867dc4375508d8": "侧聊",
+@@ -11038,6 +11039,8 @@
+   "5e14dfd0cb577f6e": "正在等待此应用连接到 WSL 后端。",
+   "c8dff4eb2b31cba3": "请先在 设置 > Labs 中为 WSL 后端开启链接环境。",
+   "6c9ebb10da16d415": "Windows 后端以不同于已配对环境的身份响应。在你确认之前，桥已暂停。",
++  "07615d0a0587f78f": "子线程",
++  "e14e42fedfcbe8f4": "从未请你处理",
+   "43153b53eef00150": "需要开启了 WSL 后端的 Windows 版 T3 Code。",
+   "87fd8a31238e7c22": "链接因一个月未使用而过期。请重新配对以继续使用。",
+   "cc5bc06e184ceb6b": ["桥已运行，但 ", ["wsl"], " 还没有链接到 ", ["windows"], "。"],
 diff --git a/apps/web/src/state/subThreads.ts b/apps/web/src/state/subThreads.ts
 new file mode 100644
 index 0000000000..e9c90efcc5
@@ -1242,10 +1281,10 @@ index 0000000000..e9c90efcc5
 +  return useAtomValue(environmentThreadShells.subThreadsAtom(ref));
 +}
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index cf6f16f5a6..51d313f6bd 100644
+index ac26e1768c..c6d8de27b6 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -415,6 +415,10 @@
+@@ -473,6 +473,10 @@
        "types": "./src/state/threadActivityAnnouncement.ts",
        "default": "./src/state/threadActivityAnnouncement.ts"
      },
@@ -1257,10 +1296,10 @@ index cf6f16f5a6..51d313f6bd 100644
        "types": "./src/state/subagentDisplay.ts",
        "default": "./src/state/subagentDisplay.ts"
 diff --git a/packages/client-runtime/src/state/models.ts b/packages/client-runtime/src/state/models.ts
-index a57483fdd9..98a6f28743 100644
+index 4aed594e05..4b36f196b4 100644
 --- a/packages/client-runtime/src/state/models.ts
 +++ b/packages/client-runtime/src/state/models.ts
-@@ -180,6 +180,8 @@ export interface EnvironmentThreadShell {
+@@ -224,6 +224,8 @@ export interface EnvironmentThreadShell {
    readonly hasPendingUserInput: boolean;
    readonly pendingUserInputAt?: string | null;
    readonly pendingSubagentRequest?: PendingSubagentRequest | null;
@@ -1269,9 +1308,9 @@ index a57483fdd9..98a6f28743 100644
    /** Guest messages waiting for the owner to send or dismiss. */
    readonly pendingGuestMessageCount?: number;
    readonly hasActionableProposedPlan: boolean;
-@@ -342,6 +344,9 @@ export function presentThreadShell(
-         ? iso(thread.pendingRuntimeRequest.createdAt)
-         : null,
+@@ -413,6 +415,9 @@ export function presentThreadShell(
+     hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
+     pendingUserInputAt,
      pendingSubagentRequest,
 +    ...(thread.lastAskedUserAt === undefined
 +      ? {}
@@ -1517,13 +1556,13 @@ index 0000000000..9032f3bab3
 +export const compareSubThreads = (left: SubThreadOrder, right: SubThreadOrder): number =>
 +  SUB_THREAD_RANKS[left.rank] - SUB_THREAD_RANKS[right.rank] || right.at - left.at;
 diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
-index 9210949afb..f4fb46d616 100644
+index 651041da8b..6342871d29 100644
 --- a/packages/client-runtime/src/state/threadShell.test.ts
 +++ b/packages/client-runtime/src/state/threadShell.test.ts
-@@ -61,6 +61,44 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
- }
+@@ -199,6 +199,44 @@ describe("v2 thread shell lists", () => {
+     }
+   });
  
- describe("v2 thread shell lists", () => {
 +  it("lists a thread's sub threads from every environment and keeps the list while nothing changes", () => {
 +    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
 +    const parent = v2ThreadShell;
@@ -1562,22 +1601,22 @@ index 9210949afb..f4fb46d616 100644
 +    registry.dispose();
 +  });
 +
-   it("builds no child index while no child asks for input", () => {
-     const { registry, threads, snapshotAtom } = makeHarness();
-     let parentIdReads = 0;
+   it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
+     const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness([
+       environmentId,
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index 5aeda960fa..5e2805eea9 100644
+index 0fec07bf5e..c8434d9971 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
-@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
- 
- import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
- import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+@@ -26,6 +26,7 @@ import {
+   threadFollowsConnection,
+   threadRuntimeIsActive,
+ } from "./models.ts";
 +import { isSubThreadOf } from "./subThreads.ts";
  import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
  import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
- import {
-@@ -608,6 +609,28 @@ export function createEnvironmentThreadShellAtoms(input: {
+ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+@@ -830,6 +831,28 @@ export function createEnvironmentThreadShellAtoms(input: {
      }).pipe(Atom.withLabel(`environment-side-chats:${key}`));
    });
  
@@ -1606,18 +1645,18 @@ index 5aeda960fa..5e2805eea9 100644
    const threadShellsForProjectRefsAtomFamily = Atom.family((key: string) => {
      const projectRefs = parseProjectRefCollectionKey(key);
      let previous: ReadonlyArray<EnvironmentThreadShell> = [];
-@@ -811,5 +834,6 @@ export function createEnvironmentThreadShellAtoms(input: {
-     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
-     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
+@@ -1198,5 +1221,6 @@ export function createEnvironmentThreadShellAtoms(input: {
+     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
+       descendantSubagentsAtomFamily(threadKey(ref)),
      sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
 +    subThreadsAtom: (ref: ScopedThreadRef) => subThreadsAtomFamily(threadKey(ref)),
    };
  }
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 020c5429c5..45f9c1d106 100644
+index 9882fd2f9d..932040568e 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -2522,6 +2522,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
+@@ -2746,6 +2746,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    lastErrorCode: Schema.optional(Schema.NullOr(Schema.String)),
    usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
    pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
@@ -1629,3 +1668,23 @@ index 020c5429c5..45f9c1d106 100644
    /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
    pendingGuestMessageCount: Schema.optional(NonNegativeInt),
    latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
+@@ -2844,6 +2849,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
+   pendingGuestMessageCount: OrchestrationV2ThreadShell.fields.pendingGuestMessageCount,
+   latestVisibleMessage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestVisibleMessage),
+   latestUserMessageAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestUserMessageAt),
++  lastAskedUserAt: OrchestrationV2ThreadShell.fields.lastAskedUserAt,
+   latestUserAuthoredMessageAt: OrchestrationV2ThreadShell.fields.latestUserAuthoredMessageAt,
+   hasActionableProposedPlan: Schema.optionalKey(
+     OrchestrationV2ThreadShell.fields.hasActionableProposedPlan,
+diff --git a/packages/contracts/src/orchestrationV2ShellWire.ts b/packages/contracts/src/orchestrationV2ShellWire.ts
+index 1847f95226..661b396857 100644
+--- a/packages/contracts/src/orchestrationV2ShellWire.ts
++++ b/packages/contracts/src/orchestrationV2ShellWire.ts
+@@ -94,6 +94,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
+   pendingGuestMessageCount: { default: 0 },
+   latestVisibleMessage: "null",
+   latestUserMessageAt: "null",
++  lastAskedUserAt: "null",
+   latestUserAuthoredMessageAt: "null",
+   hasActionableProposedPlan: { default: false },
+   pendingBackgroundTasks: "empty-array",

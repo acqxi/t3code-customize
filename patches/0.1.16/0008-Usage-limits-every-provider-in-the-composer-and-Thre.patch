@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <kacqxi@gmail.com>
 Date: Fri, 27 Nov 2026 01:36:00 +0800
-Subject: [PATCH 08/21] Usage limits: every provider in the composer and Thread
+Subject: [PATCH 08/19] Usage limits: every provider in the composer and Thread
  details
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -28,12 +28,12 @@ Content-Transfer-Encoding: 8bit
  apps/web/src/components/ChatView.tsx          |  40 +-
  .../chat/ComposerStats.logic.test.ts          | 432 ++++++++++++++++++
  .../components/chat/ComposerStats.logic.ts    | 337 +++++++++++++-
- .../web/src/components/chat/ComposerStats.tsx | 355 ++++++++++----
- .../chat/ThreadDetailsUsage.logic.test.ts     | 131 ++++++
+ .../web/src/components/chat/ComposerStats.tsx | 351 ++++++++++----
+ .../chat/ThreadDetailsUsage.logic.test.ts     | 136 +++++-
  .../chat/ThreadDetailsUsage.logic.ts          | 115 +++++
- .../components/chat/ThreadDetailsUsage.tsx    | 324 +++++++++++--
+ .../components/chat/ThreadDetailsUsage.tsx    | 341 ++++++++++++--
  .../components/settings/SettingsPanels.tsx    |  10 +
- .../settings/StatsForNerdsSettings.tsx        | 116 ++++-
+ .../settings/StatsForNerdsSettings.tsx        | 112 ++++-
  .../src/components/settings/settingsSearch.ts |  16 +
  apps/web/src/i18n/translations/de.json        |  21 +
  apps/web/src/i18n/translations/en.json        |  21 +
@@ -41,18 +41,19 @@ Content-Transfer-Encoding: 8bit
  apps/web/src/i18n/translations/fr.json        |  21 +
  apps/web/src/i18n/translations/ja.json        |  21 +
  apps/web/src/i18n/translations/ko.json        |  21 +
+ apps/web/src/i18n/translations/pl.json        |  21 +
  apps/web/src/i18n/translations/pt-BR.json     |  21 +
  apps/web/src/i18n/translations/ru.json        |  21 +
  apps/web/src/i18n/translations/sv.json        |  21 +
  apps/web/src/i18n/translations/zh.json        |  21 +
  packages/contracts/src/settings.ts            |  10 +
- 21 files changed, 1948 insertions(+), 148 deletions(-)
+ 22 files changed, 1967 insertions(+), 164 deletions(-)
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 89126ef24f..114fff2c34 100644
+index 6038b4ecba..9e3c367d8f 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -358,7 +358,13 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
+@@ -405,7 +405,13 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
  import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
  import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
  import { ComposerStats } from "./chat/ComposerStats";
@@ -67,7 +68,7 @@ index 89126ef24f..114fff2c34 100644
  import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
  import {
    ComposerTurnPerformance,
-@@ -1469,6 +1475,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1676,6 +1682,18 @@ export default function ChatView(props: ChatViewProps) {
        composerModelSelectionApplies ? composerSelectedModelSelection : null,
        activeThread?.modelSelection,
      ].find((selection) => selection?.instanceId === activeProviderInstanceId)?.model ?? null;
@@ -86,7 +87,7 @@ index 89126ef24f..114fff2c34 100644
    const conversationProviderStatus =
      providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
      activeProviderStatus;
-@@ -1613,7 +1631,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1824,7 +1842,6 @@ export default function ChatView(props: ChatViewProps) {
      activeThreadLiveTokenUsage,
      activeProviderThread,
    );
@@ -94,7 +95,7 @@ index 89126ef24f..114fff2c34 100644
    // The model the composer shows, so the switch keeps it while changing subscription.
    const subscriptionSwitchDraft = useComposerDraftModelState(composerDraftTarget);
    const { selectedModel: subscriptionSwitchModel } = deriveEffectiveComposerModelState({
-@@ -1626,13 +1643,19 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1837,13 +1854,19 @@ export default function ChatView(props: ChatViewProps) {
      projectModelSelection: activeProjectDefaultModelSelection,
      settings,
    });
@@ -119,7 +120,7 @@ index 89126ef24f..114fff2c34 100644
      if (!serverProjection)
        return {
          turn: null,
-@@ -4351,6 +4374,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4830,6 +4853,9 @@ export default function ChatView(props: ChatViewProps) {
                    usage={{
                      providerInstanceId: activeProviderInstanceId,
                      model: activeUsageModel,
@@ -975,7 +976,7 @@ index 7d344f7d90..e82c8c52e3 100644
    };
  }
 diff --git a/apps/web/src/components/chat/ComposerStats.tsx b/apps/web/src/components/chat/ComposerStats.tsx
-index 4273e4ef05..a093fc2146 100644
+index ea772c5c79..4375d767b7 100644
 --- a/apps/web/src/components/chat/ComposerStats.tsx
 +++ b/apps/web/src/components/chat/ComposerStats.tsx
 @@ -3,12 +3,16 @@ import type {
@@ -997,7 +998,7 @@ index 4273e4ef05..a093fc2146 100644
  import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
  
  import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-@@ -19,8 +23,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+@@ -20,8 +24,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  import { composerFloatingLayerProps } from "./composerEventScope";
  import {
    COMPOSER_STATS_CLOCK_MS,
@@ -1011,7 +1012,7 @@ index 4273e4ef05..a093fc2146 100644
    composerLimitsFreshness,
    deriveContextCompaction,
    deriveResponseRate,
-@@ -28,7 +37,12 @@ import {
+@@ -29,7 +38,12 @@ import {
    formatCachePercentage,
    deriveTurnElapsedMs,
    selectComposerLimitWindows,
@@ -1024,7 +1025,7 @@ index 4273e4ef05..a093fc2146 100644
  import { recommendSubscriptionSwitch } from "./SubscriptionSwitch.logic";
  
  function ElapsedTime({ turn }: { turn: OrchestrationV2ProviderTurn }) {
-@@ -101,29 +115,76 @@ function Meter({
+@@ -102,29 +116,76 @@ function Meter({
    displayPercent,
    percentText,
    dimmed,
@@ -1109,7 +1110,7 @@ index 4273e4ef05..a093fc2146 100644
      </span>
    );
  }
-@@ -140,96 +201,147 @@ function formatUsageTimestamp(value: string | undefined): string {
+@@ -141,96 +202,143 @@ function formatUsageTimestamp(value: string | undefined): string {
    }).format(new Date(timeMs));
  }
  
@@ -1154,7 +1155,7 @@ index 4273e4ef05..a093fc2146 100644
 +  const gt = useGT();
 +  const m = useMessages();
 +  const percentLabel = (percent: number) =>
-+    mode === "left" ? gt("{left}% left", { left: percent }) : gt("{used}% used", { used: percent });
++    mode === "left" ? gt`${{ left: percent }}% left` : gt`${{ used: percent }}% used`;
    return (
 -    <dl className="space-y-2">
 +    <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3">
@@ -1187,10 +1188,7 @@ index 4273e4ef05..a093fc2146 100644
 +                <div
 +                  tabIndex={0}
 +                  data-usage-limit-window={window.id}
-+                  aria-label={gt("{label}: {value}", {
-+                    label: window.label,
-+                    value: pace === null ? value : `${value}, ${m(PACE_TEXT[pace])}`,
-+                  })}
++                  aria-label={gt`${{ label: window.label }}: ${{ value: pace === null ? value : `${value}, ${m(PACE_TEXT[pace])}` }}`}
 +                  className={`col-span-3 grid h-5 grid-cols-subgrid items-center rounded-sm -outline-offset-2 ${display.dimmed ? "opacity-60" : ""}`}
 +                />
 +              }
@@ -1239,26 +1237,22 @@ index 4273e4ef05..a093fc2146 100644
 +            </TooltipTrigger>
 +            <TooltipPopup {...composerFloatingLayerProps} className="max-w-72">
 +              <div className="flex flex-col gap-0.5">
-+                <span>{gt("{label}: {value}", { label: window.label, value })}</span>
++                <span>{gt`${{ label: window.label }}: ${{ value }}`}</span>
 +                {pace !== null && (
 +                  <span className="text-muted-foreground">{m(PACE_TEXT[pace])}</span>
 +                )}
 +                {display.resetPending ? (
 +                  <span className="text-muted-foreground">
-+                    {gt("Reset passed, waiting for a new reading")}
++                    {gt`Reset passed, waiting for a new reading`}
 +                  </span>
 +                ) : Number.isFinite(resetsAt) ? (
 +                  <span className="text-muted-foreground">
-+                    {gt("Resets {time}", { time: formatUsageTimestamp(window.resetsAt) })}
++                    {gt`Resets ${{ time: formatUsageTimestamp(window.resetsAt) }}`}
 +                  </span>
 +                ) : null}
 +                <span className="text-muted-foreground">
 +                  {Number.isFinite(readAtMs)
-+                    ? gt("Read {time} ({age} ago) · {source}", {
-+                        time: formatUsageTimestamp(readAt),
-+                        age: formatReadingAge(now - readAtMs),
-+                        source: composerLimitSourceLabel(window.source),
-+                      })
++                    ? gt`Read ${{ time: formatUsageTimestamp(readAt) }} (${{ age: formatReadingAge(now - readAtMs) }} ago) · ${{ source: composerLimitSourceLabel(window.source) }}`
 +                    : composerLimitSourceLabel(window.source)}
 +                </span>
 +              </div>
@@ -1299,7 +1293,10 @@ index 4273e4ef05..a093fc2146 100644
 + */
 +function UsageLimitsSummary({ entries }: { entries: ReadonlyArray<UsageLimitProviderEntry> }) {
 +  const gt = useGT();
-+  const mode = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
++  // The official "Show usage consumed" switch turns the used reading on too.
++  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
++  const display = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
++  const mode = showUsed ? "used" : display;
    const [now, setNow] = useState(Date.now);
    useEffect(() => {
      const timer = window.setInterval(() => setNow(Date.now()), COMPOSER_STATS_CLOCK_MS);
@@ -1320,7 +1317,7 @@ index 4273e4ef05..a093fc2146 100644
    return (
      <Popover>
        <PopoverTrigger
-@@ -240,34 +352,79 @@ function UsageLimitsSummary({
+@@ -241,34 +349,79 @@ function UsageLimitsSummary({
            <button
              type="button"
              aria-label="Usage limit details"
@@ -1390,7 +1387,7 @@ index 4273e4ef05..a093fc2146 100644
 +                    <span
 +                      className={`shrink-0 tabular-nums ${ageMs > 60 * 60_000 ? "text-warning/80" : "text-muted-foreground"}`}
 +                    >
-+                      · {gt("{age} ago", { age: formatReadingAge(ageMs) })}
++                      · {gt`${{ age: formatReadingAge(ageMs) }} ago`}
 +                    </span>
 +                  )}
 +                  {entry.current && groups.length > 1 && (
@@ -1415,11 +1412,11 @@ index 4273e4ef05..a093fc2146 100644
 +            Usage comes from account and turn readings, with CLI estimates filling gaps. Readings
 +            older than 15 minutes are hidden. The tick marks an even pace through each window.
 +            {groups.length > 1 &&
-+              ` ${gt("The line shows each provider's window closest to running out.")}`}
++              ` ${gt`The line shows each provider's window closest to running out.`}`}
              {freshness.ageMins === null
                ? " Check time unavailable."
                : ` Checked ${freshness.ageMins === 0 ? "just now" : `${freshness.ageMins} min ago`}.`}
-@@ -359,7 +516,8 @@ export function ComposerStats({
+@@ -360,7 +513,8 @@ export function ComposerStats({
    context: ContextWindowSnapshot | null;
    turn: OrchestrationV2ProviderTurn | null;
    compactions: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "compaction" }>>;
@@ -1429,7 +1426,7 @@ index 4273e4ef05..a093fc2146 100644
    contextDriver: string | undefined;
    configuredClaudeThreshold: unknown;
    onCompact: () => void;
-@@ -390,7 +548,7 @@ export function ComposerStats({
+@@ -392,7 +546,7 @@ export function ComposerStats({
      !hasTokens &&
      responseRate === null &&
      compactions.length === 0 &&
@@ -1438,7 +1435,7 @@ index 4273e4ef05..a093fc2146 100644
      subscriptionSwitch === null &&
      performance === null &&
      compactDisabled
-@@ -652,14 +810,9 @@ export function ComposerStats({
+@@ -656,14 +810,9 @@ export function ComposerStats({
        aria-label="Stats for nerds"
        className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 pt-1.5 text-2xs leading-4 text-muted-foreground tabular-nums"
      >
@@ -1456,7 +1453,7 @@ index 4273e4ef05..a093fc2146 100644
          </div>
        )}
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts b/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
-index ed65bf14cd..0ea9ed679a 100644
+index 6b19a85a8e..2498bd594c 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.logic.test.ts
 @@ -1,4 +1,5 @@
@@ -1465,22 +1462,24 @@ index ed65bf14cd..0ea9ed679a 100644
    ProviderDriverKind,
    ProviderInstanceId,
    type ServerProvider,
-@@ -9,9 +10,13 @@ import {
+@@ -8,7 +9,14 @@ import {
+ } from "@t3tools/contracts";
  import { describe, expect, it } from "vite-plus/test";
  
- import {
+-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
++import {
 +  latestUsageLimitHit,
-   poolSources,
-   resolveThreadDetailsLimits,
-   resolveThreadHttpQuotas,
++  poolSources,
++  resolveThreadDetailsLimits,
 +  selectThreadDetailsWindows,
 +  selectUnreportedProviders,
 +  type UsageLimitThread,
- } from "./ThreadDetailsUsage.logic";
++} from "./ThreadDetailsUsage.logic";
  
  const now = Date.parse("2026-10-30T12:00:00.000Z");
-@@ -176,3 +181,129 @@ describe("resolveThreadHttpQuotas", () => {
-     expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
+ const checkedAt = "2026-10-30T11:59:00.000Z";
+@@ -125,3 +133,129 @@ describe("resolveThreadDetailsLimits", () => {
+     });
    });
  });
 +
@@ -1610,7 +1609,7 @@ index ed65bf14cd..0ea9ed679a 100644
 +  });
 +});
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts b/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
-index d968638ed6..3f181ce237 100644
+index e423db4cbf..3e209e5bbf 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.logic.ts
 @@ -1,5 +1,6 @@
@@ -1633,7 +1632,7 @@ index d968638ed6..3f181ce237 100644
  export type ThreadDetailsLimits =
    | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
    | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
-@@ -46,6 +53,114 @@ export function resolveThreadDetailsLimits(
+@@ -52,6 +59,114 @@ export function resolveThreadDetailsLimits(
    return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
  }
  
@@ -1749,35 +1748,29 @@ index d968638ed6..3f181ce237 100644
    providerInstanceId: ProviderInstanceId | null,
    sources: UsageLimitSourceSnapshots,
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 3eac602eb5..9882f5bcb4 100644
+index 661987ce51..77fea82677 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-@@ -1,4 +1,5 @@
- import type {
-+  EnvironmentId,
-   ProviderInstanceId,
-   ServerProvider,
-   ServerProviderUsageLimits,
-@@ -15,22 +16,43 @@ import {
+@@ -18,10 +18,15 @@ import {
  import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
  import { Link } from "@tanstack/react-router";
- import { msg, useGT, useLocale, useMessages } from "gt-react";
--import type { ReactNode } from "react";
-+import { Fragment, type ReactNode } from "react";
+ import { msg, useGT, useMessages } from "gt-react";
+-import { useId, useState, type ReactNode } from "react";
++import { Fragment, useId, useState, type ReactNode } from "react";
  
--import { usePrimarySettings } from "../../hooks/useSettings";
 +import {
 +  normalizeProviderAccentColor,
 +  resolveProviderInstanceDisplayName,
 +} from "@t3tools/client-runtime/state/provider-instance-display";
-+import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+ import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
  import { useNowMinute } from "../../hooks/useNowMinute";
 +import { useQuietThreadShells } from "../../state/entities";
+ import { useEnvironmentScope } from "../../state/session";
  import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
- import { formatContextWindowTokens } from "../../lib/contextWindow";
- import { cn } from "../../lib/utils";
- import { formatUpcomingTimestamp } from "../../timestampFormat";
+ import { useFormattingLocale } from "../../i18n/I18nProvider";
+@@ -32,12 +37,28 @@ import { Button } from "../ui/button";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
  import { formatContextWindowCompactionMessage } from "./compaction.logic";
 +import {
 +  composerLimitDisplay,
@@ -1804,7 +1797,7 @@ index 3eac602eb5..9882f5bcb4 100644
  } from "./ThreadDetailsUsage.logic";
  
  const PACE_LABEL: Record<LimitPace, string> = {
-@@ -42,6 +64,11 @@ const PACE_LABEL: Record<LimitPace, string> = {
+@@ -49,6 +70,11 @@ const PACE_LABEL: Record<LimitPace, string> = {
  export interface ThreadDetailsUsageInput {
    readonly providerInstanceId: ProviderInstanceId | null;
    readonly model: string | null;
@@ -1816,9 +1809,9 @@ index 3eac602eb5..9882f5bcb4 100644
    readonly providers: readonly ServerProvider[];
    readonly sources: UsageLimitSourceSnapshots;
    readonly contextWindow: ContextWindowSnapshot | null;
-@@ -49,25 +76,78 @@ export interface ThreadDetailsUsageInput {
+@@ -56,26 +82,81 @@ export interface ThreadDetailsUsageInput {
  
- type UsageTone = "error" | "warning" | null;
+ export type UsageTone = "error" | "warning" | null;
  
 -function limitTone(left: number): UsageTone {
 +function limitTone(left: number, pace: LimitPace | null = null): UsageTone {
@@ -1827,11 +1820,15 @@ index 3eac602eb5..9882f5bcb4 100644
 -  return null;
 +  // Spending ahead of an even pace reads as a warning before the window runs low.
 +  return pace === "ahead" ? "warning" : null;
-+}
-+
+ }
+ 
+-/** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
 +function useLimitFigure() {
 +  const gt = useGT();
-+  const mode = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
++  // The official "Show usage consumed" switch turns the used reading on too.
++  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
++  const display = useClientSettings((settings) => settings.statsForNerdsUsageLimitsDisplay);
++  const mode = showUsed ? "used" : display;
 +  return {
 +    mode,
 +    /**
@@ -1839,20 +1836,20 @@ index 3eac602eb5..9882f5bcb4 100644
 +     * the default reading, so only the used figure names itself.
 +     */
 +    text: (left: number, resetInMs: number | null) => {
-+      const figure = mode === "left" ? `${left}%` : gt("{used}% used", { used: 100 - left });
++      const figure = mode === "left" ? `${left}%` : gt`${{ used: 100 - left }}% used`;
 +      const countdown = resetInMs === null ? null : formatLimitCountdown(resetInMs);
 +      return countdown === null ? figure : `${figure} · ${countdown}`;
 +    },
 +  };
- }
- 
--/** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
++}
++
 +/**
 + * Limit windows per provider: the thread's provider first, then, unless Stats for nerds is set to
 + * the current provider only, every other provider that reports limits. One this thread used that
 + * reports none says so. Each row reads as room left and opens the usage page.
 + */
  export function ThreadDetailsUsage({
+-  environmentId,
    providerInstanceId,
    model,
 +  models,
@@ -1860,7 +1857,8 @@ index 3eac602eb5..9882f5bcb4 100644
 +  environmentId,
    providers,
    sources,
- }: Omit<ThreadDetailsUsageInput, "contextWindow">) {
+-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
++}: Omit<ThreadDetailsUsageInput, "contextWindow">) {
    const gt = useGT();
    const nowMinute = useNowMinute();
    const now = Date.parse(`${nowMinute}:00Z`);
@@ -1901,16 +1899,24 @@ index 3eac602eb5..9882f5bcb4 100644
  
    return (
      <ThreadDetailsSection
-@@ -76,26 +156,156 @@ export function ThreadDetailsUsage({
-       showHeading={false}
+@@ -85,34 +166,161 @@ export function ThreadDetailsUsage({
+       data-thread-details-compact-rows
      >
        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
--        {resolved?.kind === "pool"
--          ? resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
--          : resolved &&
--            (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
--              <InstanceRows limits={resolved.limits} now={now} />
--            )}
+-        {resolved?.kind === "pool" ? (
+-          resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
+-        ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
+-          <UsageAccessRow
+-            environmentId={environmentId}
+-            instanceId={providerInstanceId}
+-            providers={providers}
+-          />
+-        ) : (
+-          resolved &&
+-          (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
+-            <InstanceRows limits={resolved.limits} now={now} />
+-          )
+-        )}
 -        {quotas.map(({ key, accountLabel, window }) => (
 -          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
 -        ))}
@@ -1931,14 +1937,22 @@ index 3eac602eb5..9882f5bcb4 100644
 +              {reported ? null : (
 +                <UnreportedRow provider={provider} environmentId={environmentId} now={now} />
 +              )}
-+              {resolved?.kind === "pool"
-+                ? resolved.windows.map((window) => (
-+                    <PoolRow key={window.id} window={window} now={now} accentColor={accentColor} />
-+                  ))
-+                : resolved &&
-+                  (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-+                    <InstanceRows limits={resolved.limits} now={now} accentColor={accentColor} />
-+                  )}
++              {resolved?.kind === "pool" ? (
++                resolved.windows.map((window) => (
++                  <PoolRow key={window.id} window={window} now={now} accentColor={accentColor} />
++                ))
++              ) : resolved?.limits.needsUsageAccess ? (
++                <UsageAccessRow
++                  environmentId={environmentId}
++                  instanceId={provider.instanceId}
++                  providers={providers}
++                />
++              ) : (
++                resolved &&
++                (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
++                  <InstanceRows limits={resolved.limits} now={now} accentColor={accentColor} />
++                )
++              )}
 +              {quotas.map(({ key, accountLabel, window }) => (
 +                <LimitRow
 +                  key={key}
@@ -1988,7 +2002,7 @@ index 3eac602eb5..9882f5bcb4 100644
 +            ageMs > 60 * 60_000 ? "text-warning-foreground/80" : "text-muted-foreground/80",
 +          )}
 +        >
-+          · {gt("{age} ago", { age: formatReadingAge(ageMs) })}
++          · {gt`${{ age: formatReadingAge(ageMs) }} ago`}
 +        </span>
 +      ) : null}
 +    </div>
@@ -2009,11 +2023,11 @@ index 3eac602eb5..9882f5bcb4 100644
 +  const m = useMessages();
 +  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
 +  const hit = latestUsageLimitHit(useQuietThreadShells(), environmentId, provider.instanceId, now);
-+  const label = gt("Limits", { $context: "usage limits row label" });
++  const label = gt({ context: "usage limits row label" })`Limits`;
 +  const name = resolveProviderInstanceDisplayName(provider);
 +  const notReported = (
 +    <span className={hit === null ? "text-foreground" : "text-muted-foreground"}>
-+      {gt("{provider} does not report its remaining usage to T3 Code.", { provider: name })}
++      {gt`${{ provider: name }} does not report its remaining usage to T3 Code.`}
 +    </span>
 +  );
 +  if (hit === null) {
@@ -2022,7 +2036,7 @@ index 3eac602eb5..9882f5bcb4 100644
 +        label={label}
 +        fill={null}
 +        tone={null}
-+        value={gt("Not reported", { $context: "usage limits a provider does not report" })}
++        value={gt({ context: "usage limits a provider does not report" })`Not reported`}
 +        tooltip={notReported}
 +        opensUsage
 +      />
@@ -2030,7 +2044,7 @@ index 3eac602eb5..9882f5bcb4 100644
 +  }
 +  const resetsInMs = Date.parse(hit.resetsAt) - now;
 +  const countdown = formatLimitCountdown(resetsInMs);
-+  const reached = gt("Limit reached");
++  const reached = gt`Limit reached`;
 +  return (
 +    <UsageRow
 +      label={label}
@@ -2040,13 +2054,10 @@ index 3eac602eb5..9882f5bcb4 100644
 +      tooltip={
 +        <>
 +          <span className="text-foreground">
-+            {gt("{model} reached its usage limit.", { model: hit.model ?? name })}
++            {gt`${{ model: hit.model ?? name }} reached its usage limit.`}
 +          </span>
 +          <span className="text-muted-foreground">
-+            {gt("Resets in {duration} · {time}", {
-+              duration: formatDuration(resetsInMs, m),
-+              time: formatUpcomingTimestamp(hit.resetsAt, timestampFormat, now, undefined, m),
-+            })}
++            {gt`Resets in ${{ duration: formatDuration(resetsInMs, m) }} · ${{ time: formatUpcomingTimestamp(hit.resetsAt, timestampFormat, now, undefined, m) }}`}
 +          </span>
 +          {notReported}
 +        </>
@@ -2067,7 +2078,7 @@ index 3eac602eb5..9882f5bcb4 100644
  }) {
    const gt = useGT();
    const m = useMessages();
-@@ -112,7 +322,9 @@ function InstanceRows({
+@@ -130,7 +338,9 @@ function InstanceRows({
        />
      );
    }
@@ -2077,8 +2088,8 @@ index 3eac602eb5..9882f5bcb4 100644
 +  ));
  }
  
- /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-@@ -186,32 +398,55 @@ function LimitRow({
+ /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
+@@ -259,21 +469,37 @@ function LimitRow({
    window,
    now,
    accountLabel,
@@ -2089,11 +2100,14 @@ index 3eac602eb5..9882f5bcb4 100644
    readonly accountLabel?: string;
 +  readonly accentColor: string | null;
  }) {
+-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
    const gt = useGT();
    const m = useMessages();
    const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
 +  const figure = useLimitFigure();
    const left = remainingPercent(window);
++  const showUsed = figure.mode === "used";
+   const displayed = usageLimitDisplayPercent(left, showUsed);
 -  const pace = paceOf(window, now);
 -  const timeLeft = paceRemainingPercent(window, now);
    const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
@@ -2109,43 +2123,37 @@ index 3eac602eb5..9882f5bcb4 100644
 +    ? UNAVAILABLE_TEXT
 +    : figure.text(left, resetsAt > now ? resetsAt - now : null);
 +  const readAt = window.checkedAt;
+   const details = [
++    readAt
++      ? gt`Read ${{ time: formatUpcomingTimestamp(readAt, timestampFormat, now, undefined, m) }} (${{ age: formatReadingAge(now - Date.parse(readAt)) }} ago) · ${{ source: composerLimitSourceLabel(window.source) }}`
++      : null,
+     accountLabel || null,
+     pace && timeLeft !== null
+       ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
+@@ -285,11 +511,12 @@ function LimitRow({
    return (
      <UsageRow
        label={window.label}
--      fill={left}
+-      fill={displayed}
 -      tone={limitTone(left)}
--      tick={timeLeft}
--      value={`${left}%`}
--      ariaValue={gt("{left}% left", { left })}
+-      tick={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+-      value={`${displayed}%`}
+-      ariaValue={showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`}
 +      fill={expired ? null : limitDisplayPercent(100 - left, figure.mode)}
 +      tone={expired ? null : limitTone(left, pace)}
 +      accentColor={accentColor}
 +      tick={expired ? null : limitPaceTick(window, now, figure.mode)}
 +      value={value}
 +      ariaValue={pace === null ? value : `${value}, ${m(PACE_LABEL[pace])}`}
+       description={details}
        opensUsage
        tooltip={
-         <>
-           <span className="text-foreground">
-             {gt("{label}: {left}% left", { label: window.label, left })}
-           </span>
-+          {readAt ? (
-+            <span className="text-muted-foreground">
-+              {gt("Read {time} ({age} ago) · {source}", {
-+                time: formatUpcomingTimestamp(readAt, timestampFormat, now, undefined, m),
-+                age: formatReadingAge(now - Date.parse(readAt)),
-+                source: composerLimitSourceLabel(window.source),
-+              })}
-+            </span>
-+          ) : null}
-           {accountLabel ? <span className="text-muted-foreground">{accountLabel}</span> : null}
-           {pace && timeLeft !== null ? (
-             <span className="text-muted-foreground">
-@@ -232,10 +467,19 @@ function LimitRow({
+@@ -310,12 +537,21 @@ function LimitRow({
    );
  }
  
 -function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly now: number }) {
+-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
 +function PoolRow({
 +  window,
 +  now,
@@ -2160,24 +2168,31 @@ index 3eac602eb5..9882f5bcb4 100644
    const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
 +  const figure = useLimitFigure();
    const left = window.remainingPercent;
++  const showUsed = figure.mode === "used";
+   const displayed = usageLimitDisplayPercent(left, showUsed);
    const accounts = window.members.length;
    const from = poolSources(window);
-@@ -252,10 +496,10 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
+@@ -341,15 +577,10 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
    return (
      <UsageRow
        label={window.label}
--      fill={left}
+-      fill={displayed}
 -      tone={limitTone(left)}
--      value={`${left}%`}
--      ariaValue={gt("{left}% left", { left })}
+-      tick={
+-        window.paceRemainingPercent === null
+-          ? null
+-          : usageLimitDisplayPercent(window.paceRemainingPercent, showUsed)
+-      }
+-      value={`${displayed}%`}
+-      ariaValue={showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`}
 +      fill={limitDisplayPercent(100 - left, figure.mode)}
 +      tone={limitTone(left, window.pace ?? null)}
 +      accentColor={accentColor}
 +      value={figure.text(left, next ? next.at - now : null)}
+       description={details}
        opensUsage
        tooltip={
-         <>
-@@ -297,6 +541,7 @@ function UsageRow({
+@@ -379,6 +610,7 @@ export function UsageRow({
    label,
    fill,
    tone,
@@ -2185,7 +2200,7 @@ index 3eac602eb5..9882f5bcb4 100644
    tick = null,
    value,
    ariaValue = value,
-@@ -308,6 +553,8 @@ function UsageRow({
+@@ -391,6 +623,8 @@ export function UsageRow({
    /** Bar fill from 0 to 100. Null hides the bar. */
    readonly fill: number | null;
    readonly tone: UsageTone;
@@ -2194,7 +2209,7 @@ index 3eac602eb5..9882f5bcb4 100644
    /** A marker on the bar, from 0 to 100. */
    readonly tick?: number | null;
    readonly value: string;
-@@ -333,8 +580,8 @@ function UsageRow({
+@@ -420,8 +654,8 @@ export function UsageRow({
            opensUsage ? <Link to="/usage" {...rowProps} /> : <div tabIndex={0} {...rowProps} />
          }
        >
@@ -2204,8 +2219,8 @@ index 3eac602eb5..9882f5bcb4 100644
 +          {shortLimitLabel(label)}
          </span>
          {fill !== null ? (
-           <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
-@@ -348,9 +595,16 @@ function UsageRow({
+           <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline">
+@@ -436,9 +670,16 @@ export function UsageRow({
                        ? "bg-warning"
                        : muted
                          ? "bg-muted-foreground"
@@ -2224,35 +2239,26 @@ index 3eac602eb5..9882f5bcb4 100644
                />
              ) : null}
              {tick !== null ? (
-@@ -365,7 +619,7 @@ function UsageRow({
-         <span
-           className={cn(
-             // Text-only rows span the bar column so they never widen the shared value column.
--            "text-end font-medium tabular-nums",
-+            "whitespace-nowrap text-end font-medium tabular-nums",
-             fill === null && "col-span-2",
-             tone === "error"
-               ? "text-error-foreground"
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index abc632f61a..a7c7ca2822 100644
+index be5e03f18a..3d9a9456dd 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -602,6 +602,14 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -623,6 +623,14 @@ export function useSettingsRestore(onRestored?: () => void) {
      settings.statsForNerdsShowPerReply !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowPerReply
-       ? [gt("Where stats show")]
+       ? [gt`Where stats show`]
        : []),
 +    ...(settings.statsForNerdsUsageLimitsScope !==
 +    DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsScope
-+      ? [gt("Usage limits to show")]
++      ? [gt`Usage limits to show`]
 +      : []),
 +    ...(settings.statsForNerdsUsageLimitsDisplay !==
 +    DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsDisplay
-+      ? [gt("Show limits as")]
++      ? [gt`Show limits as`]
 +      : []),
-     ...(settings.statsForNerdsHiddenMetrics.length > 0 ? [gt("Stats for nerds metrics")] : []),
+     ...(settings.statsForNerdsHiddenMetrics.length > 0 ? [gt`Stats for nerds metrics`] : []),
      ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
-       ? [gt("Open subagents and side chats in")]
-@@ -742,6 +750,8 @@ export function useSettingsRestore(onRestored?: () => void) {
+       ? [gt`Open subagents and side chats in`]
+@@ -764,6 +772,8 @@ export function useSettingsRestore(onRestored?: () => void) {
        statsForNerdsShowInComposer: DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowInComposer,
        statsForNerdsShowPerReply: DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowPerReply,
        statsForNerdsHiddenMetrics: DEFAULT_UNIFIED_SETTINGS.statsForNerdsHiddenMetrics,
@@ -2262,13 +2268,13 @@ index abc632f61a..a7c7ca2822 100644
        toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
        screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
 diff --git a/apps/web/src/components/settings/StatsForNerdsSettings.tsx b/apps/web/src/components/settings/StatsForNerdsSettings.tsx
-index 7d58821ec7..7c75d797a8 100644
+index 3ffe93bef3..ee06acdf2e 100644
 --- a/apps/web/src/components/settings/StatsForNerdsSettings.tsx
 +++ b/apps/web/src/components/settings/StatsForNerdsSettings.tsx
 @@ -1,7 +1,8 @@
  import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 -import { T, useGT, useMessages, Var } from "gt-react";
-+import { msg, T, useGT, useMessages, Var } from "gt-react";
++import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
  import { ChevronDownIcon } from "lucide-react";
  
 +import type { UsageLimitsDisplay, UsageLimitsScope } from "../chat/ComposerStats.logic";
@@ -2285,15 +2291,15 @@ index 7d58821ec7..7c75d797a8 100644
  import { useSearchableSetting } from "./settingsSearch";
  import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
  
-+const USAGE_LIMITS_SCOPE_LABELS: Record<UsageLimitsScope, string> = {
-+  all: msg("All providers", { $context: "show usage limits of every provider" }),
-+  current: msg("Current provider", { $context: "show usage limits of the thread's provider only" }),
++const USAGE_LIMITS_SCOPE_LABELS: Record<UsageLimitsScope, string | Msg> = {
++  all: msg({ context: "show usage limits of every provider" })`All providers`,
++  current: msg({ context: "show usage limits of the thread's provider only" })`Current provider`,
 +};
 +
  /** Under each reply, under the composer, in thread details: a checkbox menu like Thread details. */
  function StatsForNerdsPlacementRow() {
    const gt = useGT();
-@@ -104,6 +111,111 @@ function StatsForNerdsPlacementRow() {
+@@ -101,6 +108,107 @@ function StatsForNerdsPlacementRow() {
    );
  }
  
@@ -2306,11 +2312,11 @@ index 7d58821ec7..7c75d797a8 100644
 +  return (
 +    <SettingsRow
 +      {...setting("stats-for-nerds-usage-limits")}
-+      description={gt("The thread's provider only, or every provider that reports limits.")}
++      description={gt`The thread's provider only, or every provider that reports limits.`}
 +      resetAction={
 +        scope !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsScope ? (
 +          <SettingResetButton
-+            ariaLabel={gt("Reset usage limits to show to default")}
++            ariaLabel={gt`Reset usage limits to show to default`}
 +            onClick={() =>
 +              updateSettings({
 +                statsForNerdsUsageLimitsScope:
@@ -2329,11 +2335,7 @@ index 7d58821ec7..7c75d797a8 100644
 +            }
 +          }}
 +        >
-+          <SelectTrigger
-+            size="sm"
-+            className="w-full sm:w-40"
-+            aria-label={gt("Usage limits to show")}
-+          >
++          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Usage limits to show`}>
 +            <SelectValue>{m(USAGE_LIMITS_SCOPE_LABELS[scope])}</SelectValue>
 +          </SelectTrigger>
 +          <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -2349,9 +2351,9 @@ index 7d58821ec7..7c75d797a8 100644
 +  );
 +}
 +
-+const USAGE_LIMITS_DISPLAY_LABELS: Record<UsageLimitsDisplay, string> = {
-+  left: msg("Left", { $context: "usage limit shown as the share remaining" }),
-+  used: msg("Used", { $context: "usage limit shown as the share consumed" }),
++const USAGE_LIMITS_DISPLAY_LABELS: Record<UsageLimitsDisplay, string | Msg> = {
++  left: msg({ context: "usage limit shown as the share remaining" })`Left`,
++  used: msg({ context: "usage limit shown as the share consumed" })`Used`,
 +};
 +
 +function StatsForNerdsUsageLimitsDisplayRow() {
@@ -2363,11 +2365,11 @@ index 7d58821ec7..7c75d797a8 100644
 +  return (
 +    <SettingsRow
 +      {...setting("stats-for-nerds-usage-limits-display")}
-+      description={gt("The share of each limit left, or the share used.")}
++      description={gt`The share of each limit left, or the share used.`}
 +      resetAction={
 +        display !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsUsageLimitsDisplay ? (
 +          <SettingResetButton
-+            ariaLabel={gt("Reset show limits as to default")}
++            ariaLabel={gt`Reset show limits as to default`}
 +            onClick={() =>
 +              updateSettings({
 +                statsForNerdsUsageLimitsDisplay:
@@ -2386,7 +2388,7 @@ index 7d58821ec7..7c75d797a8 100644
 +            }
 +          }}
 +        >
-+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Show limits as")}>
++          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Show limits as`}>
 +            <SelectValue>{m(USAGE_LIMITS_DISPLAY_LABELS[display])}</SelectValue>
 +          </SelectTrigger>
 +          <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -2405,7 +2407,7 @@ index 7d58821ec7..7c75d797a8 100644
  /** Which turn metrics show, as one checkbox menu instead of a row per metric. */
  function StatsForNerdsMetricsRow() {
    const gt = useGT();
-@@ -215,6 +327,8 @@ export function StatsForNerdsSettingsSection() {
+@@ -210,6 +318,8 @@ export function StatsForNerdsSettingsSection() {
        {settings.statsForNerdsEnabled && (
          <>
            <StatsForNerdsPlacementRow />
@@ -2415,11 +2417,11 @@ index 7d58821ec7..7c75d797a8 100644
          </>
        )}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 171d9b6c93..b3232e3f13 100644
+index 1ac397a9ff..7756bd6541 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -427,6 +427,22 @@ export const SETTINGS_SEARCH_ITEMS = [
-       abbr,
+@@ -469,6 +469,22 @@ const SETTINGS_SEARCH_ITEMS = [
+       mFallback(abbr),
      ]),
    },
 +  {
@@ -2442,470 +2444,834 @@ index 171d9b6c93..b3232e3f13 100644
      id: "effort-display",
      title: msg("Effort display"),
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 0add102e6e..7eb5c018f7 100644
+index 7bfb893171..42c3a81c5b 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -6569,6 +6569,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
-+  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6576,13 +6581,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} meldet T3 Code nicht, wie viel Nutzung übrig ist.",
-+  "f68876d15b94b00d": "Nicht gemeldet",
-+  "4d9f05fa09cf6ec2": "Limit erreicht",
-+  "073488a157d91aab": "{model} hat das Nutzungslimit erreicht.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+@@ -10823,6 +10823,7 @@
+   "552e139c0166cffe": "Im Tempo",
+   "e9a32d3bc6c4b17d": "Unter dem Tempo",
+   "0424f7ef1bbd30f8": "Limits",
++  "1775ee15ad0d1dfd": [["provider"], " meldet T3 Code nicht, wie viel Nutzung übrig ist."],
+   "4dd4656ecbf1e048": "Einrichten",
+   "f70dcd91536eb023": "Kontextfenster",
+   "000eb0d8ff801e9b": "Kontext",
+@@ -10840,6 +10841,7 @@
+   "cc79e9adf707d227": ["Von ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": ", ["left"], " % übrig über ", ["accounts"], " Konten"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "Die Zwischenablage-API ist beim Kopieren der Admin-Anfrage nicht verfügbar.",
+   "2009fe299751c846": "Die Admin-Anfrage konnte nicht in die Zwischenablage kopiert werden.",
+   "3dcd23340601462b": "Anfrage kopiert",
+@@ -11288,6 +11290,8 @@
+   "46119b67f9a0235a": ["Wird ", ["time"], " fortgesetzt"],
+   "d476966d0432c477": ["Wurde ", ["time"], " zurückgesetzt"],
+   "48ccf4190b671dc7": ["Wird ", ["time"], " zurückgesetzt"],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "Zeitpunkt der Zurücksetzung nicht verfügbar; manuell erneut versuchen",
+   "79a3055f03746fc2": "ChatGPT-Nutzungslimit erreicht",
+   "17c5901350cb0438": "Du hast das Limit deines Workspaces für die Nutzung deines ChatGPT-Abos in anderen Apps erreicht.",
+@@ -11794,7 +11798,16 @@
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "Nicht gemeldet",
++  "a945a6b908426a80": "Limit erreicht",
++  "f3929820870704fb": [["model"], " hat das Nutzungslimit erreicht."],
++  "21a392236b8f4581": "This thread",
+   "8ea44c7f1633179e": "Show metrics",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "66475f8a16207ece": "Reset metrics to default",
+   "ae9ac1b232028349": ["Metrics: ", ["enabled"], " of ", ["total"], " on"],
+   "ef734a83cd2b189e": "Er kehrt ins Eingabefeld zurück, sobald die Frage beantwortet ist.",
+@@ -19209,6 +19222,8 @@
+   "606a5e428d8689d7": "Verhalten bei Folgenachrichten",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Subagenten und Nebenchats öffnen in",
+   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
+@@ -20238,6 +20253,10 @@
+   "3467e5e88e955c00": "Geschwindigkeit: kein Benchmark",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "Alle Anbieter",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "Übrig",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "Geschwindigkeit:",
+@@ -21284,6 +21303,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
+   "d588ba32a73e7116": "latex tex katex gleichungen formeln markdown",
+   "083607c9731cf2e5": "dev nightly latest kanal artwork badge bezeichnung ausblenden keine",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 0af7a56844..a675c13dd8 100644
+index 4d29e20c78..ce7fed6f5d 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -6573,6 +6573,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
-+  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6580,13 +6585,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} does not report its remaining usage to T3 Code.",
-+  "f68876d15b94b00d": "Not reported",
-+  "4d9f05fa09cf6ec2": "Limit reached",
-+  "073488a157d91aab": "{model} reached its usage limit.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+@@ -10531,6 +10531,7 @@
+   "552e139c0166cffe": "On pace",
+   "e9a32d3bc6c4b17d": "Under pace",
+   "0424f7ef1bbd30f8": "Limits",
++  "1775ee15ad0d1dfd": [["provider"], " does not report its remaining usage to T3 Code."],
+   "4dd4656ecbf1e048": "Set up",
+   "f70dcd91536eb023": "Context window",
+   "000eb0d8ff801e9b": "Context",
+@@ -10548,6 +10549,7 @@
+   "cc79e9adf707d227": ["From ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": ", ["left"], "% left across ", ["accounts"], " accounts"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "Clipboard API is unavailable while copying admin request.",
+   "2009fe299751c846": "Failed to copy admin request to the clipboard.",
+   "3dcd23340601462b": "Request copied",
+@@ -10992,6 +10994,8 @@
+   "46119b67f9a0235a": ["Resumes ", ["time"]],
+   "d476966d0432c477": ["Reset ", ["time"]],
+   "48ccf4190b671dc7": ["Resets ", ["time"]],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "Reset time unavailable; retry manually",
+   "79a3055f03746fc2": "ChatGPT usage limit reached",
+   "17c5901350cb0438": "You've reached your workspace's limit for using your ChatGPT plan in other apps.",
+@@ -11609,7 +11613,16 @@
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "Not reported",
++  "a945a6b908426a80": "Limit reached",
++  "f3929820870704fb": [["model"], " reached its usage limit."],
++  "21a392236b8f4581": "This thread",
+   "8ea44c7f1633179e": "Show metrics",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "66475f8a16207ece": "Reset metrics to default",
+   "ae9ac1b232028349": ["Metrics: ", ["enabled"], " of ", ["total"], " on"],
+   "1cfb37b6d2f91c9e": "Unlinking…",
+@@ -18925,6 +18938,8 @@
+   "606a5e428d8689d7": "Follow-up behavior",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Open subagents and side chats in",
+   "9ef3a733ac26bb62": "Tool calls in chat",
+@@ -19950,6 +19965,10 @@
+   "3467e5e88e955c00": "Speed: not benchmarked",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "All providers",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "Left",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "Speed:",
+@@ -20951,6 +20970,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "reasoning effort thinking bars graph word label level composer",
+   "d588ba32a73e7116": "latex tex katex equations formulas markdown",
+   "083607c9731cf2e5": "dev nightly latest channel artwork pill label hide none",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index b7e1c25b6f..38b11b0d2a 100644
+index 8fca48d9ea..e7d10f5cc2 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -6566,6 +6566,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
+@@ -10688,6 +10688,7 @@
+   "552e139c0166cffe": "Al ritmo",
+   "e9a32d3bc6c4b17d": "Por debajo del ritmo",
+   "0424f7ef1bbd30f8": "Límites",
++  "1775ee15ad0d1dfd": [["provider"], " no informa a T3 Code del uso que le queda."],
+   "4dd4656ecbf1e048": "Configurar",
+   "f70dcd91536eb023": "Ventana de contexto",
+   "000eb0d8ff801e9b": "Contexto",
+@@ -10705,6 +10706,7 @@
+   "cc79e9adf707d227": ["De ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": queda un ", ["left"], " % entre ", ["accounts"], " cuentas"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "La API del portapapeles no está disponible al copiar la solicitud de administrador.",
+   "2009fe299751c846": "No se pudo copiar la solicitud de administrador al portapapeles.",
+   "3dcd23340601462b": "Solicitud copiada",
+@@ -11153,6 +11155,8 @@
+   "46119b67f9a0235a": ["Se reanuda ", ["time"]],
+   "d476966d0432c477": ["Se restableció ", ["time"]],
+   "48ccf4190b671dc7": ["Se restablece ", ["time"]],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "Hora de restablecimiento no disponible; vuelve a intentarlo manualmente",
+   "79a3055f03746fc2": "Se alcanzó el límite de uso de ChatGPT",
+   "17c5901350cb0438": "Has alcanzado el límite de tu espacio de trabajo para usar tu plan de ChatGPT en otras apps.",
+@@ -11759,7 +11763,16 @@
+     " de este dispositivo?"
+   ],
+   "e4881cc289fa945c": "Esto olvida aquí su emparejamiento, sus credenciales y sus hilos en caché.",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "No informado",
++  "a945a6b908426a80": "Límite alcanzado",
++  "f3929820870704fb": [["model"], " alcanzó su límite de uso."],
 +  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6573,13 +6578,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} no informa a T3 Code del uso que le queda.",
-+  "f68876d15b94b00d": "No informado",
-+  "4d9f05fa09cf6ec2": "Límite alcanzado",
-+  "073488a157d91aab": "{model} alcanzó su límite de uso.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+   "8ea44c7f1633179e": "Show metrics",
+@@ -19144,6 +19157,8 @@
+   "606a5e428d8689d7": "Comportamiento de los seguimientos",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Abrir subagentes y chats laterales en",
+   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
+@@ -20166,6 +20181,10 @@
+   "3467e5e88e955c00": "Velocidad: sin evaluar",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "Todos los proveedores",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "Restante",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "Velocidad:",
+@@ -21196,6 +21215,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "esfuerzo de razonamiento pensamiento barras gráfico palabra etiqueta nivel cuadro mensaje compositor",
+   "d588ba32a73e7116": "latex tex katex ecuaciones fórmulas markdown",
+   "083607c9731cf2e5": "dev nightly latest canal ilustración píldora etiqueta ocultar ninguno",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 4357417278..8340809de1 100644
+index 33a6e093d5..6b4bacedbd 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -6569,6 +6569,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
-+  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6576,13 +6581,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} n'indique pas à T3 Code l'utilisation restante.",
-+  "f68876d15b94b00d": "Non signalé",
-+  "4d9f05fa09cf6ec2": "Limite atteinte",
-+  "073488a157d91aab": "{model} a atteint sa limite d'utilisation.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+@@ -10765,6 +10765,7 @@
+   "552e139c0166cffe": "Dans le rythme",
+   "e9a32d3bc6c4b17d": "En dessous du rythme",
+   "0424f7ef1bbd30f8": "Limites",
++  "1775ee15ad0d1dfd": [["provider"], " n'indique pas à T3 Code l'utilisation restante."],
+   "4dd4656ecbf1e048": "Configurer",
+   "f70dcd91536eb023": "Fenêtre de contexte",
+   "000eb0d8ff801e9b": "Contexte",
+@@ -10782,6 +10783,7 @@
+   "cc79e9adf707d227": ["Depuis ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], " : ", ["left"], " % restants sur ", ["accounts"], " comptes"],
+   "fb9a968239b0bfc2": [["label"], " : ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "L’API Presse-papiers n’est pas disponible pour copier la demande à l’administrateur.",
+   "2009fe299751c846": "Impossible de copier la demande à l’administrateur dans le presse-papiers.",
+   "3dcd23340601462b": "Demande copiée",
+@@ -11230,6 +11232,8 @@
+   "46119b67f9a0235a": ["Reprise ", ["time"]],
+   "d476966d0432c477": ["Réinitialisé ", ["time"]],
+   "48ccf4190b671dc7": ["Réinitialisation ", ["time"]],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "Heure de réinitialisation indisponible ; réessayez manuellement",
+   "79a3055f03746fc2": "Limite d’utilisation ChatGPT atteinte",
+   "17c5901350cb0438": "Vous avez atteint la limite de votre espace de travail pour l’utilisation de votre forfait ChatGPT dans d’autres apps.",
+@@ -11813,7 +11817,16 @@
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "Non signalé",
++  "a945a6b908426a80": "Limite atteinte",
++  "f3929820870704fb": [["model"], " a atteint sa limite d'utilisation."],
++  "21a392236b8f4581": "This thread",
+   "8ea44c7f1633179e": "Show metrics",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "765c14b93ed5d7ff": "Choose which turn metrics show.",
+   "66475f8a16207ece": "Reset metrics to default",
+   "ae9ac1b232028349": ["Metrics: ", ["enabled"], " of ", ["total"], " on"],
+@@ -19244,6 +19257,8 @@
+   "606a5e428d8689d7": "Comportement des relances",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Ouvrir les sous-agents et discussions annexes dans",
+   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
+@@ -20269,6 +20284,10 @@
+   "3467e5e88e955c00": "Vitesse : pas de benchmark",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "Tous les fournisseurs",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "Restant",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "Vitesse :",
+@@ -21326,6 +21345,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
+   "d588ba32a73e7116": "latex tex katex équations formules markdown",
+   "083607c9731cf2e5": "dev nightly dernière canal illustration pastille libellé masquer aucun",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 9b92f1847c..8a107a6ed5 100644
+index 3bddbe274a..e2fa5eee06 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -6537,6 +6537,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
+@@ -10200,6 +10200,7 @@
+   "552e139c0166cffe": "ペースどおり",
+   "e9a32d3bc6c4b17d": "ペースより遅い",
+   "0424f7ef1bbd30f8": "上限",
++  "1775ee15ad0d1dfd": [["provider"], " は残りの使用量を T3 Code に報告しません。"],
+   "4dd4656ecbf1e048": "設定する",
+   "f70dcd91536eb023": "コンテキストウィンドウ",
+   "000eb0d8ff801e9b": "コンテキスト",
+@@ -10217,6 +10218,7 @@
+   "cc79e9adf707d227": ["取得元: ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": ", ["accounts"], " 個のアカウントで残り ", ["left"], "%"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "管理者へのリクエストをコピーする際にクリップボード API を利用できませんでした。",
+   "2009fe299751c846": "管理者へのリクエストをクリップボードにコピーできませんでした。",
+   "3dcd23340601462b": "リクエストをコピーしました",
+@@ -10660,6 +10662,8 @@
+   "46119b67f9a0235a": [["time"], " に再開"],
+   "d476966d0432c477": [["time"], " にリセット済み"],
+   "48ccf4190b671dc7": [["time"], " にリセット"],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "リセット時刻が不明です。手動で再試行してください",
+   "79a3055f03746fc2": "ChatGPT の使用量の上限に達しました",
+   "17c5901350cb0438": "ChatGPT プランを他のアプリで使用する際の、ワークスペースの上限に達しました。",
+@@ -11240,7 +11244,16 @@
+     " をこのデバイスから削除しますか？"
+   ],
+   "e4881cc289fa945c": "ここに保存されているペアリング、資格情報、キャッシュされたスレッドが削除されます。",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "報告なし",
++  "a945a6b908426a80": "上限に到達",
++  "f3929820870704fb": [["model"], " が使用量の上限に達しました。"],
 +  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6544,13 +6549,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} は残りの使用量を T3 Code に報告しません。",
-+  "f68876d15b94b00d": "報告なし",
-+  "4d9f05fa09cf6ec2": "上限に到達",
-+  "073488a157d91aab": "{model} が使用量の上限に達しました。",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+   "8ea44c7f1633179e": "Show metrics",
+@@ -18265,6 +18278,8 @@
+   "606a5e428d8689d7": "フォローアップの動作",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "サブエージェントとサイドチャットを開く場所",
+   "9ef3a733ac26bb62": "チャット内のツール呼び出し",
+@@ -19289,6 +19304,10 @@
+   "3467e5e88e955c00": "速度: ベンチマーク未実施",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "すべてのプロバイダー",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "残り",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "速度:",
+@@ -20313,6 +20332,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "推論レベル 思考 バー グラフ 単語 ラベル レベル 入力欄 reasoning effort",
+   "d588ba32a73e7116": "LaTeX TeX KaTeX 数式 方程式 Markdown latex math",
+   "083607c9731cf2e5": "dev nightly latest チャンネル アートワーク ピル ラベル 非表示 なし channel",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index d00a338c31..7dd01f7274 100644
+index 805a077698..238a661302 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -6535,6 +6535,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
+@@ -10058,6 +10058,7 @@
+   "552e139c0166cffe": "예상대로",
+   "e9a32d3bc6c4b17d": "예상보다 느림",
+   "0424f7ef1bbd30f8": "한도",
++  "1775ee15ad0d1dfd": [["provider"], "에서 남은 사용량을 T3 Code에 보고하지 않습니다."],
+   "4dd4656ecbf1e048": "설정",
+   "f70dcd91536eb023": "컨텍스트 창",
+   "000eb0d8ff801e9b": "컨텍스트",
+@@ -10075,6 +10076,7 @@
+   "cc79e9adf707d227": ["출처: ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["left"], "% 남음"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "관리자 요청을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
+   "2009fe299751c846": "관리자 요청을 클립보드에 복사하지 못했습니다.",
+   "3dcd23340601462b": "요청 복사됨",
+@@ -10518,6 +10520,8 @@
+   "46119b67f9a0235a": [["time"], "에 재개"],
+   "d476966d0432c477": [["time"], "에 초기화됨"],
+   "48ccf4190b671dc7": [["time"], "에 초기화"],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "초기화 시간을 알 수 없습니다. 직접 다시 시도하세요",
+   "79a3055f03746fc2": "ChatGPT 사용량 한도에 도달함",
+   "17c5901350cb0438": "다른 앱에서 ChatGPT 요금제를 사용할 수 있는 작업 공간 한도에 도달했습니다.",
+@@ -11162,6 +11166,15 @@
+     "(터널 추가)"
+   ],
+   "c62b030942233a2e": "T3 Chat 연결 정보를 불러올 수 없습니다",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
++  "a312f305ca2953da": "보고되지 않음",
++  "a945a6b908426a80": "한도 도달",
++  "f3929820870704fb": [["model"], "이(가) 사용 한도에 도달했습니다."],
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
 +  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6542,13 +6547,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider}에서 남은 사용량을 T3 Code에 보고하지 않습니다.",
-+  "f68876d15b94b00d": "보고되지 않음",
-+  "4d9f05fa09cf6ec2": "한도 도달",
-+  "073488a157d91aab": "{model}이(가) 사용 한도에 도달했습니다.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
+@@ -18148,6 +18161,8 @@
+   "606a5e428d8689d7": "후속 메시지 동작",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "서브에이전트와 사이드 채팅을 여는 위치",
+   "9ef3a733ac26bb62": "채팅의 도구 호출",
+@@ -19166,6 +19181,10 @@
+   "3467e5e88e955c00": "속도: 벤치마크 안 됨",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "모든 제공자",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "남음",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "속도:",
+@@ -20171,6 +20190,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "추론 수준 생각 막대 그래프 단어 레이블 수준 입력창",
+   "d588ba32a73e7116": "latex tex katex 수식 공식 마크다운",
+   "083607c9731cf2e5": "dev nightly latest 채널 아트워크 알약 레이블 숨기기 없음",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index fe4c32773d..d440a8a734 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -11687,6 +11687,7 @@
+   "552e139c0166cffe": "W tempie",
+   "e9a32d3bc6c4b17d": "Poniżej tempa",
+   "0424f7ef1bbd30f8": "Limity",
++  "1775ee15ad0d1dfd": [["provider"], " nie zgłasza T3 Code pozostałego użycia."],
+   "4dd4656ecbf1e048": "Skonfiguruj",
+   "f70dcd91536eb023": "Okno kontekstu",
+   "000eb0d8ff801e9b": "Kontekst",
+@@ -11704,6 +11705,7 @@
+   "cc79e9adf707d227": ["Źródła: ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": pozostało ", ["left"], "% na ", ["accounts"], " kontach"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset minął, czekam na nowy odczyt",
+   "3484ce88f43275a5": "Clipboard API jest niedostępne podczas kopiowania żądania do administratora.",
+   "2009fe299751c846": "Nie udało się skopiować żądania dla administratora do schowka.",
+   "3dcd23340601462b": "Skopiowano żądanie",
+@@ -12154,6 +12156,8 @@
+   "46119b67f9a0235a": ["Wznawia się ", ["time"]],
+   "d476966d0432c477": ["Reset ", ["time"]],
+   "48ccf4190b671dc7": ["Reset o ", ["time"]],
++  "43bff1e653c4799d": ["Odczyt ", ["time"], " (", ["age"], " temu) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " temu"],
+   "80dfbd830cae1af9": "Czas resetu niedostępny; ponów ręcznie",
+   "79a3055f03746fc2": "Osiągnięto limit użycia ChatGPT",
+   "17c5901350cb0438": "Osiągnąłeś limit obszaru roboczego na używanie planu ChatGPT w innych aplikacjach.",
+@@ -12582,7 +12586,16 @@
+   "9f0a67d085473ab8": "Szybkość tury, opóźnienie, tokeny, kontekst i limity użycia; ≈ oznacza szacunki.",
+   "557d35ba5f4f0c0a": "Przywróć domyślne statystyki dla nerdów",
+   "77aeb1520122e429": "Pokaż statystyki",
++  "81ead18bc929e1af": "Wiersz pokazuje okno każdego dostawcy, które najbliżej wyczerpania.",
++  "a312f305ca2953da": "Nie zgłaszane",
++  "a945a6b908426a80": "Osiągnięto limit",
++  "f3929820870704fb": [["model"], " osiągnął limit użycia."],
++  "21a392236b8f4581": "Ten wątek",
+   "8ea44c7f1633179e": "Pokaż metryki",
++  "7172ed8d5c28a2a8": "Tylko dostawca wątku albo każdy dostawca, który zgłasza limity.",
++  "098996a8db91341d": "Przywróć domyślne pokazywane limity użycia",
++  "1fff3255f4df0ab6": "Pozostała część każdego limitu albo zużyta część.",
++  "534395910af3b00e": "Przywróć domyślny sposób pokazywania limitów",
+   "66475f8a16207ece": "Przywróć domyślne metryki",
+   "ae9ac1b232028349": ["Metryki: włączone ", ["enabled"], " z ", ["total"]],
+   "c069c56a37d2e044": "Twoja nowa wersja robocza została zachowana.",
+@@ -20597,6 +20610,8 @@
+   "606a5e428d8689d7": "Zachowanie kontynuacji",
+   "70b0d0c6011f54fa": "Statystyki dla nerdów",
+   "195dc6abfd7cc1a4": "Gdzie pokazywać statystyki",
++  "3c7a5609bb37d498": "Pokazywane limity użycia",
++  "48995276100b4977": "Pokazuj limity jako",
+   "20c8fc377ad634c7": "Metryki statystyk dla nerdów",
+   "a31a6194d7041928": "Otwieraj subagentów i rozmowy boczne w",
+   "9ef3a733ac26bb62": "Wywołania narzędzi w czacie",
+@@ -21629,6 +21644,10 @@
+   "3467e5e88e955c00": "Szybkość: bez benchmarku",
+   "6606289ff05289bf": "Pod odpowiedziami, pod polem wiadomości lub w szczegółach wątku.",
+   "1f541fad31428f83": "Przywróć domyślne miejsca pokazywania statystyk",
++  "0b6f62483717f365": "Wszyscy dostawcy",
++  "a1a6727ef275290c": "Bieżący dostawca",
++  "97a7c8aeb60a02ae": "Pozostało",
++  "299ecd6dd90a3d12": "Zużyto",
+   "91c50f6d0036142a": ["Gdzie pokazywać statystyki: włączone ", ["enabled"], " z ", ["total"]],
+   "b15c2cfb42680659": [
+     "Szybkość:",
+@@ -22720,6 +22739,8 @@
+   "29280b2444c80e49": "kontekst tokeny cache czas telemetria composer użycie wydajność szybkość tokeny na sekundę tok/s ttft ttfa opóźnienie pierwszy token szczyt średnia czas narzędzi czas tury model wysiłek rozumowania tryb szybki metryki",
+   "fb56b3847fb72cd4": "statystyki dla nerdów composer odpowiedź wiadomość stopka szczegóły wątku panel karta bieżąca poprzednia tura tokeny na sekundę na żywo historia",
+   "f5310a174d56ca16": "Metryki",
++  "3aa395cea1e522b3": "statystyki dla nerdów limity użycia procent pozostało zużyto limit",
++  "b4a5063dc55f583e": "statystyki dla nerdów limity użycia limit 5 godzin tygodniowy wszyscy dostawcy bieżący dostawca codex claude antigravity",
+   "a9c3ac6e1ee4a822": "wnioskowanie wysiłek myślenie słupki wykres słowo etykieta poziom composer",
+   "d588ba32a73e7116": "latex tex katex równania wzory markdown",
+   "083607c9731cf2e5": "dev nightly najnowszy kanał grafika znaczek etykieta ukryj brak",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 30914f42e3..4d2af9457d 100644
+index fe8bbed7c8..ef5dd49117 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -6569,6 +6569,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
-+  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6576,13 +6581,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} não informa ao T3 Code o uso restante.",
-+  "f68876d15b94b00d": "Não informado",
-+  "4d9f05fa09cf6ec2": "Limite atingido",
-+  "073488a157d91aab": "{model} atingiu seu limite de uso.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+@@ -10728,6 +10728,7 @@
+   "552e139c0166cffe": "No ritmo",
+   "e9a32d3bc6c4b17d": "Abaixo do ritmo",
+   "0424f7ef1bbd30f8": "Limites",
++  "1775ee15ad0d1dfd": [["provider"], " não informa ao T3 Code o uso restante."],
+   "4dd4656ecbf1e048": "Configurar",
+   "f70dcd91536eb023": "Janela de contexto",
+   "000eb0d8ff801e9b": "Contexto",
+@@ -10745,6 +10746,7 @@
+   "cc79e9adf707d227": ["De ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": ", ["left"], "% restante em ", ["accounts"], " contas"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "A API da área de transferência não está disponível ao copiar o pedido para o administrador.",
+   "2009fe299751c846": "Falha ao copiar o pedido para o administrador para a área de transferência.",
+   "3dcd23340601462b": "Pedido copiado",
+@@ -11193,6 +11195,8 @@
+   "46119b67f9a0235a": ["Retoma ", ["time"]],
+   "d476966d0432c477": ["Renovado ", ["time"]],
+   "48ccf4190b671dc7": ["Renova ", ["time"]],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "Horário de renovação indisponível; tente novamente manualmente",
+   "79a3055f03746fc2": "Limite de uso do ChatGPT atingido",
+   "17c5901350cb0438": "Você atingiu o limite do seu workspace para usar o plano do ChatGPT em outros apps.",
+@@ -11763,7 +11767,16 @@
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "Não informado",
++  "a945a6b908426a80": "Limite atingido",
++  "f3929820870704fb": [["model"], " atingiu seu limite de uso."],
++  "21a392236b8f4581": "This thread",
+   "8ea44c7f1633179e": "Show metrics",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "66475f8a16207ece": "Reset metrics to default",
+   "ae9ac1b232028349": ["Metrics: ", ["enabled"], " of ", ["total"], " on"],
+   "728c07da35340d07": "Reabrir",
+@@ -19174,6 +19187,8 @@
+   "606a5e428d8689d7": "Comportamento de mensagens de acompanhamento",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Abrir subagentes e chats paralelos em",
+   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
+@@ -20199,6 +20214,10 @@
+   "3467e5e88e955c00": "Velocidade: sem benchmark",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "Todos os provedores",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "Restante",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "Velocidade:",
+@@ -21234,6 +21253,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
+   "d588ba32a73e7116": "latex tex katex equações fórmulas markdown",
+   "083607c9731cf2e5": "dev nightly latest canal arte pílula rótulo ocultar nenhum",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 71ce1537af..784013e195 100644
+index 3a26d20c11..8ffc60ed28 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -6569,6 +6569,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
-+  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6576,13 +6581,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} не сообщает T3 Code об оставшемся объёме использования.",
-+  "f68876d15b94b00d": "Не сообщается",
-+  "4d9f05fa09cf6ec2": "Лимит исчерпан",
-+  "073488a157d91aab": "{model}: достигнут лимит использования.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+@@ -11609,6 +11609,7 @@
+   "552e139c0166cffe": "В темпе",
+   "e9a32d3bc6c4b17d": "Медленнее темпа",
+   "0424f7ef1bbd30f8": "Лимиты",
++  "1775ee15ad0d1dfd": [["provider"], " не сообщает T3 Code об оставшемся объёме использования."],
+   "4dd4656ecbf1e048": "Настроить",
+   "f70dcd91536eb023": "Контекстное окно",
+   "000eb0d8ff801e9b": "Контекст",
+@@ -11626,6 +11627,7 @@
+   "cc79e9adf707d227": ["Источник: ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": осталось ", ["left"], "% на ", ["accounts"], " аккаунтах"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "API буфера обмена недоступен при копировании запроса администратору.",
+   "2009fe299751c846": "Не удалось скопировать запрос администратору в буфер обмена.",
+   "3dcd23340601462b": "Запрос скопирован",
+@@ -12076,6 +12078,8 @@
+   "46119b67f9a0235a": ["Возобновится ", ["time"]],
+   "d476966d0432c477": ["Сброшен ", ["time"]],
+   "48ccf4190b671dc7": ["Сброс ", ["time"]],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "Время сброса неизвестно; повторите вручную",
+   "79a3055f03746fc2": "Достигнут лимит использования ChatGPT",
+   "17c5901350cb0438": "Вы достигли лимита рабочего пространства на использование тарифа ChatGPT в других приложениях.",
+@@ -12505,7 +12509,16 @@
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "Не сообщается",
++  "a945a6b908426a80": "Лимит исчерпан",
++  "f3929820870704fb": [["model"], ": достигнут лимит использования."],
++  "21a392236b8f4581": "This thread",
+   "8ea44c7f1633179e": "Show metrics",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "66475f8a16207ece": "Reset metrics to default",
+   "ae9ac1b232028349": ["Metrics: ", ["enabled"], " of ", ["total"], " on"],
+   "ae723392915714b5": "Фоновая задача завершилась с ошибкой",
+@@ -20416,6 +20429,8 @@
+   "606a5e428d8689d7": "Поведение дополнительных сообщений",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Открывать субагентов и боковые чаты в",
+   "9ef3a733ac26bb62": "Вызовы инструментов в чате",
+@@ -21445,6 +21460,10 @@
+   "3467e5e88e955c00": "Скорость: не измерялась",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "Все провайдеры",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "Осталось",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "Скорость:",
+@@ -22543,6 +22562,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "усилие рассуждений размышление полосы график слово метка уровень поле ввода",
+   "d588ba32a73e7116": "latex tex katex уравнения формулы markdown",
+   "083607c9731cf2e5": "dev nightly latest канал оформление метка скрыть нет",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index a20a7dd03a..90bc14df77 100644
+index 90ef049f5a..4375dc37c6 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -6572,6 +6572,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
-+  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6579,13 +6584,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} rapporterar inte återstående användning till T3 Code.",
-+  "f68876d15b94b00d": "Rapporteras inte",
-+  "4d9f05fa09cf6ec2": "Gränsen nådd",
-+  "073488a157d91aab": "{model} har nått sin användningsgräns.",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+@@ -10653,6 +10653,7 @@
+   "552e139c0166cffe": "I takt",
+   "e9a32d3bc6c4b17d": "Under takten",
+   "0424f7ef1bbd30f8": "Gränser",
++  "1775ee15ad0d1dfd": [["provider"], " rapporterar inte återstående användning till T3 Code."],
+   "4dd4656ecbf1e048": "Konfigurera",
+   "f70dcd91536eb023": "Kontextfönster",
+   "000eb0d8ff801e9b": "Kontext",
+@@ -10670,6 +10671,7 @@
+   "cc79e9adf707d227": ["Från ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], ": ", ["left"], " % kvar över ", ["accounts"], " konton"],
+   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "Urklipps-API:t är inte tillgängligt vid kopiering av administratörsbegäran.",
+   "2009fe299751c846": "Kunde inte kopiera administratörsbegäran till urklipp.",
+   "3dcd23340601462b": "Begäran kopierades",
+@@ -11118,6 +11120,8 @@
+   "46119b67f9a0235a": ["Återupptas ", ["time"]],
+   "d476966d0432c477": ["Återställdes ", ["time"]],
+   "48ccf4190b671dc7": ["Återställs ", ["time"]],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "Återställningstiden är inte tillgänglig; försök igen manuellt",
+   "79a3055f03746fc2": "Användningsgränsen för ChatGPT har nåtts",
+   "17c5901350cb0438": "Du har nått arbetsytans gräns för att använda ditt ChatGPT-abonnemang i andra appar.",
+@@ -11680,7 +11684,16 @@
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "Inte rapporterat",
++  "a945a6b908426a80": "Gränsen nådd",
++  "f3929820870704fb": [["model"], " har nått sin användningsgräns."],
++  "21a392236b8f4581": "This thread",
+   "8ea44c7f1633179e": "Show metrics",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "66475f8a16207ece": "Reset metrics to default",
+   "ae9ac1b232028349": ["Metrics: ", ["enabled"], " of ", ["total"], " on"],
+   "a94e98bb5f6ae323": "Vaknade från snooze",
+@@ -19039,6 +19052,8 @@
+   "606a5e428d8689d7": "Beteende för uppföljningar",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Öppna subagenter och sidochattar i",
+   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
+@@ -20064,6 +20079,10 @@
+   "3467e5e88e955c00": "Hastighet: inte testad",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "Alla leverantörer",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "Kvar",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "Hastighet:",
+@@ -21101,6 +21120,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "resonemang ansträngning tänkande staplar diagram ord etikett nivå inmatningsfält",
+   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
+   "083607c9731cf2e5": "dev nightly latest kanal grafik pill etikett dölj ingen",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 5eb0e36bbb..93419ddceb 100644
+index 1cdd49813a..1cab51fd85 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -6576,6 +6576,11 @@
-   "112e6f4e8b9d3b4d": "Rate",
-   "077433dde44c0bdb": "Partial: measured from incomplete data.",
-   "80cc89e06f20816e": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
-+  "09dceb368acc6f3e": "Reset passed, waiting for a new reading",
-+  "97a05506af33f613": "Read {time} ({age} ago) · {source}",
-+  "e2678700a48ee5a5": "{age} ago",
-+  "74659304f79806ca": "The line shows each provider's window closest to running out.",
-+  "21a392236b8f4581": "This thread",
-   "9805cacd8e73fe3b": "Turn performance",
-   "297c6c47208d0f94": "Current turn",
-   "1b8eb8550d8a5c43": "Last turn",
-@@ -6583,13 +6588,29 @@
-   "eb43ad36fc72f3e2": "Under the composer",
-   "c802444f065ef6a9": "In thread details",
-   "33ce66f9b23fe715": "Where stats show",
-+  "57f684d52fc9e328": "Usage limits to show",
-+  "cc7f016bb82e36a2": "{provider} 不会向 T3 Code 报告剩余用量。",
-+  "f68876d15b94b00d": "未报告",
-+  "4d9f05fa09cf6ec2": "已达上限",
-+  "073488a157d91aab": "{model} 已达到用量上限。",
-+  "e6257b92069eb371": "Show limits as",
-   "f2d09db544ce6b03": "Stats for nerds metrics",
-+  "141f235c64ef4b39": "All providers",
-+  "5dcc87e26d4dc762": "Current provider",
-+  "9b27f25d7340ed67": "Left",
-+  "7c5f4a2569845929": "Used",
-   "3ed184bf2a1cebd8": "Reset where stats show to default",
-   "e5d909416236939a": "Where stats show: {enabled} of {total} on",
-+  "36c2f9e7ccf69bdb": "Reset usage limits to show to default",
-+  "33cfca4835c9cda2": "Reset show limits as to default",
+@@ -9846,6 +9846,7 @@
+   "552e139c0166cffe": "用量消耗适中",
+   "e9a32d3bc6c4b17d": "用量消耗偏慢",
+   "0424f7ef1bbd30f8": "限制",
++  "1775ee15ad0d1dfd": [["provider"], " 不会向 T3 Code 报告剩余用量。"],
+   "4dd4656ecbf1e048": "设置",
+   "f70dcd91536eb023": "上下文窗口",
+   "000eb0d8ff801e9b": "上下文",
+@@ -9863,6 +9864,7 @@
+   "cc79e9adf707d227": ["来自 ", ["sources"]],
+   "bdcef6cf8a531442": [["label"], "：", ["accounts"], " 个账号共剩余 ", ["left"], "%"],
+   "fb9a968239b0bfc2": [["label"], "：", ["value"]],
++  "64f9f4718e7c0215": "Reset passed, waiting for a new reading",
+   "3484ce88f43275a5": "复制管理员请求时剪贴板 API 不可用。",
+   "2009fe299751c846": "无法将管理员请求复制到剪贴板。",
+   "3dcd23340601462b": "已复制申请",
+@@ -10302,6 +10304,8 @@
+   "46119b67f9a0235a": [["time"], " 自动继续"],
+   "d476966d0432c477": ["已于 ", ["time"], " 重置"],
+   "48ccf4190b671dc7": [["time"], " 重置"],
++  "43bff1e653c4799d": ["Read ", ["time"], " (", ["age"], " ago) · ", ["source"]],
++  "bfa569cce5a43944": [["age"], " ago"],
+   "80dfbd830cae1af9": "重置时间未知，请手动重试",
+   "79a3055f03746fc2": "已达到 ChatGPT 用量上限",
+   "17c5901350cb0438": "你已达到工作区允许在其他应用中使用 ChatGPT 套餐的上限。",
+@@ -10968,7 +10972,16 @@
+   "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
+   "557d35ba5f4f0c0a": "Reset stats for nerds to default",
    "77aeb1520122e429": "Show stats",
-   "5407a39aea9584f8": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
-   "0a8fbf0a576cc2a9": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
-+  "32bd6d615d23de95": "stats for nerds usage limits percent left remaining used quota",
-+  "642e242bd89ba25e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
-   "07a4e47e736712f5": "Under replies, below the composer, or in thread details.",
-+  "ab0ffd55b1286af8": "The thread's provider only, or every provider that reports limits.",
-+  "8cead9d99b4ccd05": "The share of each limit left, or the share used.",
-   "4410d8035f25852a": "Choose which turn metrics show.",
-   "56fe29f602e5d96a": "Reset metrics to default",
-   "f8bdecc20a5b717d": "Metrics: {enabled} of {total} on",
++  "81ead18bc929e1af": "The line shows each provider's window closest to running out.",
++  "a312f305ca2953da": "未报告",
++  "a945a6b908426a80": "已达上限",
++  "f3929820870704fb": [["model"], " 已达到用量上限。"],
++  "21a392236b8f4581": "This thread",
+   "8ea44c7f1633179e": "Show metrics",
++  "7172ed8d5c28a2a8": "The thread's provider only, or every provider that reports limits.",
++  "098996a8db91341d": "Reset usage limits to show to default",
++  "1fff3255f4df0ab6": "The share of each limit left, or the share used.",
++  "534395910af3b00e": "Reset show limits as to default",
+   "66475f8a16207ece": "Reset metrics to default",
+   "ae9ac1b232028349": ["Metrics: ", ["enabled"], " of ", ["total"], " on"],
+   "48beca36dbecf6fa": "无法开始关联",
+@@ -17843,6 +17856,8 @@
+   "606a5e428d8689d7": "追加消息行为",
+   "70b0d0c6011f54fa": "Stats for nerds",
+   "195dc6abfd7cc1a4": "Where stats show",
++  "3c7a5609bb37d498": "Usage limits to show",
++  "48995276100b4977": "Show limits as",
+   "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "子智能体和侧聊的打开位置",
+   "9ef3a733ac26bb62": "聊天中的工具调用",
+@@ -18863,6 +18878,10 @@
+   "3467e5e88e955c00": "速度：未进行基准测试",
+   "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
+   "1f541fad31428f83": "Reset where stats show to default",
++  "0b6f62483717f365": "所有提供方",
++  "a1a6727ef275290c": "Current provider",
++  "97a7c8aeb60a02ae": "剩余",
++  "299ecd6dd90a3d12": "Used",
+   "91c50f6d0036142a": ["Where stats show: ", ["enabled"], " of ", ["total"], " on"],
+   "b15c2cfb42680659": [
+     "速度：",
+@@ -19833,6 +19852,8 @@
+   "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
+   "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
+   "f5310a174d56ca16": "Metrics",
++  "3aa395cea1e522b3": "stats for nerds usage limits percent left remaining used quota",
++  "b4a5063dc55f583e": "stats for nerds usage limits quota 5 hour weekly all providers current provider codex claude antigravity",
+   "a9c3ac6e1ee4a822": "推理强度 思考 条形 图表 文字 标签 级别 输入框",
+   "d588ba32a73e7116": "latex tex katex 方程 公式 markdown",
+   "083607c9731cf2e5": "dev nightly latest 渠道 插图 胶囊 标签 隐藏 无",
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 5580bff380..ce74d20d25 100644
+index 6aa7e268b6..5971f2abc0 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -540,6 +540,14 @@ export const ClientSettingsSchema = Schema.Struct({
+@@ -560,6 +560,14 @@ export const ClientSettingsSchema = Schema.Struct({
      Schema.withDecodingDefault(Effect.succeed(true)),
    ),
    statsForNerdsShowPerReply: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -2920,7 +3286,7 @@ index 5580bff380..ce74d20d25 100644
  
    composerRichTextEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
    sendShortcut: Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"]).pipe(
-@@ -2166,6 +2174,8 @@ export const ClientSettingsPatch = Schema.Struct({
+@@ -2535,6 +2543,8 @@ export const ClientSettingsPatch = Schema.Struct({
    statsForNerdsHiddenMetrics: Schema.optionalKey(Schema.Array(Schema.String)),
    statsForNerdsShowInComposer: Schema.optionalKey(Schema.Boolean),
    statsForNerdsShowPerReply: Schema.optionalKey(Schema.Boolean),

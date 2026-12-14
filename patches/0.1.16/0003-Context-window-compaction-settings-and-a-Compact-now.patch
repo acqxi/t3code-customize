@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Tyler South <tsouth2@gmail.com>
 Date: Sat, 10 Oct 2026 12:40:14 -0400
-Subject: [PATCH 03/21] Context window: compaction settings and a Compact now
+Subject: [PATCH 03/19] Context window: compaction settings and a Compact now
  action
 
 The context meter's popover shows the window size and the provider's
@@ -18,19 +18,20 @@ thread's usual compaction.
  apps/web/src/i18n/translations/fr.json        |  6 ++
  apps/web/src/i18n/translations/ja.json        |  6 ++
  apps/web/src/i18n/translations/ko.json        |  6 ++
+ apps/web/src/i18n/translations/pl.json        |  6 ++
  apps/web/src/i18n/translations/pt-BR.json     |  6 ++
  apps/web/src/i18n/translations/ru.json        |  6 ++
  apps/web/src/i18n/translations/sv.json        |  6 ++
  apps/web/src/i18n/translations/zh.json        |  6 ++
- apps/web/src/lib/contextWindow.test.ts        | 59 +++++++++++-
+ apps/web/src/lib/contextWindow.test.ts        | 37 +++++++
  .../client-runtime/src/state/contextWindow.ts | 23 +++--
- 16 files changed, 396 insertions(+), 22 deletions(-)
+ 17 files changed, 382 insertions(+), 20 deletions(-)
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 6da7b9e64d..ce19be42e9 100644
+index 6ed0e99848..f7d2c73010 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -1607,20 +1607,40 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1818,20 +1818,40 @@ export default function ChatView(props: ChatViewProps) {
      const usageLimits = activeUsageLimits
        ? { limits: activeUsageLimits, providerName: activeProviderName }
        : null;
@@ -75,23 +76,23 @@ index 6da7b9e64d..ce19be42e9 100644
        ),
      };
    })();
-@@ -2694,6 +2714,15 @@ export default function ChatView(props: ChatViewProps) {
-     pendingApprovals.length > 0 ||
+@@ -2997,6 +3017,15 @@ export default function ChatView(props: ChatViewProps) {
      pendingUserInputs.length > 0;
-   const compactDisabled = compactThreadUnavailable;
+   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
+   const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
 +  const compactDisabledReason = compactDisabled
 +    ? !canOperateThread
-+      ? gt("This connection cannot change threads.")
++      ? gt`This connection cannot change threads.`
 +      : !activeProject
-+        ? gt("Choose a project before compacting")
++        ? gt`Choose a project before compacting`
 +        : !manualCompactionProviderAvailable
-+          ? gt("Compaction is unavailable for this provider")
-+          : gt("Compacting is unavailable right now")
++          ? gt`Compaction is unavailable for this provider`
++          : gt`Compacting is unavailable right now`
 +    : null;
-   const freshSessionAvailable =
-     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
-   const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
-@@ -4122,7 +4151,23 @@ export default function ChatView(props: ChatViewProps) {
+   // The context window is the current conversation's, so neither a handoff destination nor
+   // the fresh session armed by /clear inherits it.
+   const resumeCompactionTokens =
+@@ -4603,7 +4632,23 @@ export default function ChatView(props: ChatViewProps) {
                      </div>
                      {/* Opaque so timeline content scrolling under the overlay can't show through the stats line. */}
                      <div className={composerStats !== null ? "bg-background" : undefined}>
@@ -103,11 +104,11 @@ index 6da7b9e64d..ce19be42e9 100644
 +                          compactDisabled={compactDisabled}
 +                          compactDisabledReason={
 +                            pendingApprovals.length > 0
-+                              ? gt("Resolve the pending approval first.")
++                              ? gt`Resolve the pending approval first.`
 +                              : pendingUserInputs.length > 0
-+                                ? gt("Answer the pending question first.")
++                                ? gt`Answer the pending question first.`
 +                                : isWorking
-+                                  ? gt("Wait for the current turn to finish.")
++                                  ? gt`Wait for the current turn to finish.`
 +                                  : compactDisabledReason
 +                          }
 +                          isCompacting={isCompacting}
@@ -295,18 +296,18 @@ index 5ea95d163a..7d344f7d90 100644
 +  return { threshold, source, remainingTokens, thresholdPercentage, pressurePercentage, status };
 +}
 diff --git a/apps/web/src/components/chat/ComposerStats.tsx b/apps/web/src/components/chat/ComposerStats.tsx
-index 6eb19aa279..acd6dd6b27 100644
+index e0c29819f7..52b5b9427e 100644
 --- a/apps/web/src/components/chat/ComposerStats.tsx
 +++ b/apps/web/src/components/chat/ComposerStats.tsx
-@@ -11,6 +11,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
- 
+@@ -12,6 +12,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
  import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
  import { formatContextWindowTokens } from "~/lib/contextWindow";
+ import { useFormattingLocale } from "../../i18n/I18nProvider";
 +import { Button } from "../ui/button";
  import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  import { composerFloatingLayerProps } from "./composerEventScope";
-@@ -19,6 +20,7 @@ import {
+@@ -20,6 +21,7 @@ import {
    composerLimitDisplay,
    composerLimitSourceLabel,
    composerLimitsFreshness,
@@ -314,7 +315,7 @@ index 6eb19aa279..acd6dd6b27 100644
    deriveResponseRate,
    deriveTurnCachePercentage,
    formatCachePercentage,
-@@ -235,7 +237,7 @@ function UsageLimitsSummary({
+@@ -236,7 +238,7 @@ function UsageLimitsSummary({
            <button
              type="button"
              aria-label="Usage limit details"
@@ -323,7 +324,7 @@ index 6eb19aa279..acd6dd6b27 100644
            />
          }
        >
-@@ -279,12 +281,25 @@ export function ComposerStats({
+@@ -280,13 +282,26 @@ export function ComposerStats({
    turn,
    compactions,
    usageLimits,
@@ -345,11 +346,12 @@ index 6eb19aa279..acd6dd6b27 100644
 +  compactDisabledReason: string | null;
 +  isCompacting: boolean;
  }) {
+   const formattingLocale = useFormattingLocale();
 +  const compaction = deriveContextCompaction(context, contextDriver, configuredClaudeThreshold);
    const responseRate = deriveResponseRate(turn);
    const estimated = turn?.responseThroughput?.basis === "codex_active_windows_estimate";
    const usage = turn?.turnTokenUsage;
-@@ -302,7 +317,8 @@ export function ComposerStats({
+@@ -304,7 +319,8 @@ export function ComposerStats({
      !hasTokens &&
      responseRate === null &&
      compactions.length === 0 &&
@@ -359,7 +361,7 @@ index 6eb19aa279..acd6dd6b27 100644
    )
      return null;
    const count = (value: number | undefined) =>
-@@ -328,7 +344,7 @@ export function ComposerStats({
+@@ -330,7 +346,7 @@ export function ComposerStats({
                <button
                  type="button"
                  aria-label="Turn token details"
@@ -368,7 +370,7 @@ index 6eb19aa279..acd6dd6b27 100644
                />
              }
            >
-@@ -393,7 +409,7 @@ export function ComposerStats({
+@@ -395,7 +411,7 @@ export function ComposerStats({
              render={
                <span
                  tabIndex={0}
@@ -377,7 +379,7 @@ index 6eb19aa279..acd6dd6b27 100644
                />
              }
            >
-@@ -411,7 +427,7 @@ export function ComposerStats({
+@@ -413,7 +429,7 @@ export function ComposerStats({
    }
  
    // Context is per thread, so it sits with the turn stats; the left side is account limits.
@@ -386,7 +388,7 @@ index 6eb19aa279..acd6dd6b27 100644
      stats.unshift({
        key: "context",
        node: (
-@@ -424,13 +440,13 @@ export function ComposerStats({
+@@ -426,13 +442,13 @@ export function ComposerStats({
                <button
                  type="button"
                  aria-label="Context usage details"
@@ -402,7 +404,7 @@ index 6eb19aa279..acd6dd6b27 100644
                    {Math.round(context.usedPercentage)}%
                  </span>
                ) : (
-@@ -445,7 +461,7 @@ export function ComposerStats({
+@@ -449,7 +465,7 @@ export function ComposerStats({
                  <h3 className="font-medium">Context usage</h3>
                  <span className="text-muted-foreground tabular-nums">
                    {context?.usedPercentage != null
@@ -411,7 +413,7 @@ index 6eb19aa279..acd6dd6b27 100644
                      : "Not reported"}
                  </span>
                </div>
-@@ -457,11 +473,37 @@ export function ComposerStats({
+@@ -461,11 +477,37 @@ export function ComposerStats({
                    {context ? count(context.usedTokens) : "Not reported"}
                  </Detail>
                  <Detail label="Window size">{count(context?.maxTokens ?? undefined)}</Detail>
@@ -450,7 +452,7 @@ index 6eb19aa279..acd6dd6b27 100644
                {compactions.length > 0 && (
                  <div className="space-y-1.5">
                    <p className="font-medium">Recent compactions</p>
-@@ -499,6 +541,19 @@ export function ComposerStats({
+@@ -503,6 +545,19 @@ export function ComposerStats({
                  Compactions count completed events in the loaded main-agent history for this
                  provider session.
                </p>
@@ -471,211 +473,264 @@ index 6eb19aa279..acd6dd6b27 100644
                  <p className="text-muted-foreground">
                    Reported{" "}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 82c870656e..fc42d8dc9f 100644
+index 591371735d..b5f4e856f5 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -6493,6 +6493,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "11657a3265f539e2": "Im Finder anzeigen",
-   "a41d6c3a9ed7fde7": "Im Explorer anzeigen",
-   "fefd41dda4eb7cf7": "In Dateien anzeigen",
+@@ -6689,12 +6689,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "Arbeitsordner fehlt",
+   "4a57287a5c4bd4c6": "Rechner wird vorbereitet",
+   "0d6d366bbbfd7ebe": "Unterhaltung wird zurückgespult",
+   "5fe8a6634a3529f6": "Feedback wird gesendet",
+   "67a503b54c93e830": "Nachrichten werden geladen",
+   "1d71de619ed453a1": "Worktree wird vorbereitet",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "Die Zwischenablage-API ist beim Kopieren des Befehls nicht verfügbar.",
+   "fe23c9028563a843": "Der Befehl konnte nicht in die Zwischenablage kopiert werden.",
+   "53aa3165c34a2082": "Befehl kopieren",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 305208224e..d50b7e98c1 100644
+index 9286dea78f..94f4db7dce 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -6497,6 +6497,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "11657a3265f539e2": "Reveal in Finder",
-   "a41d6c3a9ed7fde7": "Reveal in File Explorer",
-   "fefd41dda4eb7cf7": "Reveal in Files",
+@@ -6486,12 +6486,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "This connection cannot change threads.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "Workspace folder missing",
+   "4a57287a5c4bd4c6": "Preparing machine",
+   "0d6d366bbbfd7ebe": "Rewinding conversation",
+   "5fe8a6634a3529f6": "Sending feedback",
+   "67a503b54c93e830": "Messages loading",
+   "1d71de619ed453a1": "Preparing worktree",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "Clipboard API is unavailable while copying command.",
+   "fe23c9028563a843": "Failed to copy command to the clipboard.",
+   "53aa3165c34a2082": "Copy command",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index d3627c9d4b..0af2d0995b 100644
+index 1dbbfcdefa..a027c6c8ee 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -6490,6 +6490,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "f2e0c3c599b75efd": "Reconectando la vista previa…",
-   "7c9698b0f83b15af": "Abrir en el panel derecho",
-   "2f293c801d4dea02": "Cerrar la vista previa flotante",
+@@ -6615,12 +6615,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "Falta la carpeta de trabajo",
+   "4a57287a5c4bd4c6": "Preparando la máquina",
+   "0d6d366bbbfd7ebe": "Volviendo atrás en la conversación",
+   "5fe8a6634a3529f6": "Enviando comentarios",
+   "67a503b54c93e830": "Cargando mensajes",
+   "1d71de619ed453a1": "Preparando el worktree",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "La API del portapapeles no está disponible al copiar el comando.",
+   "fe23c9028563a843": "No se pudo copiar el comando al portapapeles.",
+   "53aa3165c34a2082": "Copiar comando",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 6ac8b5517b..ac58150efe 100644
+index cbc8557559..ff912922be 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -6493,6 +6493,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "2f293c801d4dea02": "Fermer l’aperçu flottant",
-   "32fe2ebd935fa02d": "Erreur réseau",
-   "11657a3265f539e2": "Afficher dans le Finder",
+@@ -6663,12 +6663,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "Dossier de travail introuvable",
+   "4a57287a5c4bd4c6": "Préparation de la machine",
+   "0d6d366bbbfd7ebe": "Retour en arrière dans la conversation",
+   "5fe8a6634a3529f6": "Envoi des commentaires",
+   "67a503b54c93e830": "Chargement des messages",
+   "1d71de619ed453a1": "Préparation du worktree",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "L’API Presse-papiers n’est pas disponible pour copier la commande.",
+   "fe23c9028563a843": "Impossible de copier la commande dans le presse-papiers.",
+   "53aa3165c34a2082": "Copier la commande",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 678e78f5c3..736fc18746 100644
+index 73f8748b8b..a09753fc02 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -6461,6 +6461,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "a8d6c75f6bd33579": "プレビューを右パネルで開く",
-   "f2e0c3c599b75efd": "プレビューに再接続しています…",
-   "7c9698b0f83b15af": "右パネルで開く",
+@@ -6267,12 +6267,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "この接続ではスレッドを変更できません。",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "作業フォルダーが見つかりません",
+   "4a57287a5c4bd4c6": "マシンを準備しています",
+   "0d6d366bbbfd7ebe": "会話を巻き戻しています",
+   "5fe8a6634a3529f6": "フィードバックを送信しています",
+   "67a503b54c93e830": "メッセージを読み込んでいます",
+   "1d71de619ed453a1": "ワークツリーを準備しています",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "コマンドをコピーする際にクリップボード API を利用できませんでした。",
+   "fe23c9028563a843": "コマンドをクリップボードにコピーできませんでした。",
+   "53aa3165c34a2082": "コマンドをコピー",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 731db58d38..015fb4a015 100644
+index 10df9f5790..d3cd0bcb41 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -6459,6 +6459,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "fcfd893c0fc78855": "녹화 미리 보기",
-   "a8d6c75f6bd33579": "오른쪽 패널에서 미리 보기 열기",
-   "f2e0c3c599b75efd": "미리 보기 다시 연결 중…",
+@@ -6157,12 +6157,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "이 연결로는 스레드를 변경할 수 없습니다.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "작업 폴더를 찾을 수 없음",
+   "4a57287a5c4bd4c6": "머신 준비 중",
+   "0d6d366bbbfd7ebe": "대화 되감는 중",
+   "5fe8a6634a3529f6": "피드백 보내는 중",
+   "67a503b54c93e830": "메시지 불러오는 중",
+   "1d71de619ed453a1": "워크트리 준비 중",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "명령을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
+   "fe23c9028563a843": "명령을 클립보드에 복사하지 못했습니다.",
+   "53aa3165c34a2082": "명령 복사",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index b52280bda9..b490d39018 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -7350,12 +7350,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",
++  "2b0c600a89b5727a": "Wybierz projekt przed kompaktowaniem",
++  "238d3300cf35c7ab": "Kompaktowanie jest niedostępne dla tego dostawcy",
++  "d8af9ef5b1e4d98d": "Kompaktowanie jest teraz niedostępne",
+   "4cf9f622f256004d": "Brak folderu roboczego",
+   "4a57287a5c4bd4c6": "Przygotowywanie komputera",
+   "0d6d366bbbfd7ebe": "Cofanie rozmowy",
+   "5fe8a6634a3529f6": "Wysyłanie opinii",
+   "67a503b54c93e830": "Wczytywanie wiadomości",
+   "1d71de619ed453a1": "Przygotowywanie worktree",
++  "6ebbe02debb43079": "Najpierw rozpatrz oczekującą prośbę o zatwierdzenie.",
++  "39b3c6889311c7c0": "Najpierw odpowiedz na oczekujące pytanie.",
++  "045e618364f38241": "Poczekaj, aż bieżąca tura się zakończy.",
+   "14e47f82040ceff1": "Clipboard API jest niedostępne podczas kopiowania polecenia.",
+   "fe23c9028563a843": "Nie udało się skopiować polecenia do schowka.",
+   "53aa3165c34a2082": "Skopiuj polecenie",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 076e0244eb..2fc2b798b9 100644
+index fdcc356b8c..e2488bfa31 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -6493,6 +6493,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "32fe2ebd935fa02d": "Erro de rede",
-   "11657a3265f539e2": "Mostrar no Finder",
-   "a41d6c3a9ed7fde7": "Mostrar no Explorador de Arquivos",
+@@ -6622,12 +6622,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "Pasta de trabalho ausente",
+   "4a57287a5c4bd4c6": "Preparando a máquina",
+   "0d6d366bbbfd7ebe": "Voltando a conversa",
+   "5fe8a6634a3529f6": "Enviando feedback",
+   "67a503b54c93e830": "Carregando mensagens",
+   "1d71de619ed453a1": "Preparando o worktree",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "A API da área de transferência não está disponível ao copiar o comando.",
+   "fe23c9028563a843": "Falha ao copiar o comando para a área de transferência.",
+   "53aa3165c34a2082": "Copiar comando",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 4e3e345d21..e076879b17 100644
+index e352d55c76..758d609464 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -6493,6 +6493,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "32fe2ebd935fa02d": "Ошибка сети",
-   "11657a3265f539e2": "Показать в Finder",
-   "a41d6c3a9ed7fde7": "Показать в Проводнике",
+@@ -7284,12 +7284,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "Это подключение не может изменять треды.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "Рабочая папка недоступна",
+   "4a57287a5c4bd4c6": "Подготовка машины",
+   "0d6d366bbbfd7ebe": "Откат беседы",
+   "5fe8a6634a3529f6": "Отправка отзыва",
+   "67a503b54c93e830": "Загрузка сообщений",
+   "1d71de619ed453a1": "Подготовка рабочего дерева",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "API буфера обмена недоступен при копировании команды.",
+   "fe23c9028563a843": "Не удалось скопировать команду в буфер обмена.",
+   "53aa3165c34a2082": "Копировать команду",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index b97fcdda64..f1744a7c49 100644
+index a38dde5767..7d4446b433 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -6496,6 +6496,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "11657a3265f539e2": "Visa i Finder",
-   "a41d6c3a9ed7fde7": "Visa i Utforskaren",
-   "fefd41dda4eb7cf7": "Visa i Filer",
+@@ -6559,12 +6559,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "Arbetsmappen saknas",
+   "4a57287a5c4bd4c6": "Förbereder dator",
+   "0d6d366bbbfd7ebe": "Spolar tillbaka konversationen",
+   "5fe8a6634a3529f6": "Skickar feedback",
+   "67a503b54c93e830": "Meddelanden läses in",
+   "1d71de619ed453a1": "Förbereder worktree",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "Urklipps-API:t är inte tillgängligt vid kopiering av kommandot.",
+   "fe23c9028563a843": "Kunde inte kopiera kommandot till urklipp.",
+   "53aa3165c34a2082": "Kopiera kommando",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 92af1825fd..52bca766ac 100644
+index 9d39036544..b4a36c2d91 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -6500,6 +6500,12 @@
-   "270427ef8d82be7c": "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
-   "3b779e627048205a": "Reset stats for nerds to default",
-   "e4af6e1b80713019": "context tokens cache elapsed telemetry composer usage",
-+  "f3e82ffb3e22c609": "Choose a project before compacting",
-+  "38baeebc3b47b857": "Compaction is unavailable for this provider",
-+  "d35c2d635ba3a859": "Compacting is unavailable right now",
-+  "9b2ef56a4b9002a4": "Resolve the pending approval first.",
-+  "61177a366aed53ed": "Answer the pending question first.",
-+  "670969dbcf386a31": "Wait for the current turn to finish.",
-   "32fe2ebd935fa02d": "网络错误",
-   "11657a3265f539e2": "在 Finder 中显示",
-   "a41d6c3a9ed7fde7": "在文件资源管理器中显示",
+@@ -5993,12 +5993,18 @@
+     ]
+   ],
+   "e45dcf348dd8213e": "此连接无法修改会话。",
++  "2b0c600a89b5727a": "Choose a project before compacting",
++  "238d3300cf35c7ab": "Compaction is unavailable for this provider",
++  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+   "4cf9f622f256004d": "找不到工作区文件夹",
+   "4a57287a5c4bd4c6": "正在准备机器",
+   "0d6d366bbbfd7ebe": "正在回退对话",
+   "5fe8a6634a3529f6": "正在发送反馈",
+   "67a503b54c93e830": "正在加载消息",
+   "1d71de619ed453a1": "正在准备工作树",
++  "6ebbe02debb43079": "Resolve the pending approval first.",
++  "39b3c6889311c7c0": "Answer the pending question first.",
++  "045e618364f38241": "Wait for the current turn to finish.",
+   "14e47f82040ceff1": "复制命令时剪贴板 API 不可用。",
+   "fe23c9028563a843": "无法将命令复制到剪贴板。",
+   "53aa3165c34a2082": "复制命令",
 diff --git a/apps/web/src/lib/contextWindow.test.ts b/apps/web/src/lib/contextWindow.test.ts
-index a9bef5448f..4212a4de7c 100644
+index 95421b6bbe..220ebda603 100644
 --- a/apps/web/src/lib/contextWindow.test.ts
 +++ b/apps/web/src/lib/contextWindow.test.ts
-@@ -47,9 +47,27 @@ const compactionEntry = (providerThreadId: string | null) =>
- 
- describe("V2 context window presentation", () => {
-   it("uses retained compaction token data when available", () => {
--    const snapshot = deriveLatestContextWindowSnapshot([compactionEntry(null)]);
-+    const entries = [
-+      {
-+        item: {
-+          ...compactionEntry(null).item,
-+          startedAt: DateTime.makeUnsafe("2026-06-19T23:59:00.000Z"),
-+          completedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
-+        },
-+      },
-+    ] as const;
-+    const snapshot = deriveLatestContextWindowSnapshot(entries);
-+    expect(snapshot?.updatedAt).toBe("2026-06-20T00:00:00.000Z");
-+    for (const status of ["running", "failed"] as const) {
-+      expect(
-+        deriveLatestContextWindowSnapshot(
-+          entries.map((entry) => ({ item: { ...entry.item, status } })),
-+        ),
-+      ).toBeNull();
-+    }
-     expect(snapshot?.usedTokens).toBe(2_000);
--    expect(snapshot?.totalProcessedTokens).toBe(10_000);
-+    expect(snapshot?.totalProcessedTokens).toBeNull();
-+    expect(snapshot?.compactsAutomatically).toBeNull();
-   });
- 
-   it("ignores a retired provider thread's compaction after a provider switch", () => {
-@@ -308,3 +326,40 @@ describe("latestProviderTurnTokenUsage", () => {
-     }
+@@ -195,3 +195,40 @@ describe("formatContextWindowTokens", () => {
+     ).toEqual(["1,5k", "12k", "1,5m"]);
    });
  });
 +
@@ -716,10 +771,10 @@ index a9bef5448f..4212a4de7c 100644
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/contextWindow.ts b/packages/client-runtime/src/state/contextWindow.ts
-index 37374b79b1..8947c26419 100644
+index 333b982122..3a4cb1fa00 100644
 --- a/packages/client-runtime/src/state/contextWindow.ts
 +++ b/packages/client-runtime/src/state/contextWindow.ts
-@@ -101,7 +101,8 @@ function compactionSnapshot(
+@@ -119,7 +119,8 @@ function compactionSnapshot(
      maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
    return {
      usedTokens,
@@ -729,7 +784,7 @@ index 37374b79b1..8947c26419 100644
      maxTokens,
      remainingTokens: maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null,
      usedPercentage,
-@@ -117,7 +118,8 @@ function compactionSnapshot(
+@@ -135,7 +136,8 @@ function compactionSnapshot(
      lastReasoningOutputTokens: null,
      toolUses: null,
      durationMs: null,
@@ -739,7 +794,7 @@ index 37374b79b1..8947c26419 100644
      autoCompactThreshold: null,
      cost: null,
      updatedAt,
-@@ -181,8 +183,12 @@ export function deriveLatestContextWindowSnapshot(
+@@ -199,8 +201,12 @@ export function deriveLatestContextWindowSnapshot(
        lastReasoningOutputTokens: null,
        toolUses: null,
        durationMs: null,
@@ -754,7 +809,7 @@ index 37374b79b1..8947c26419 100644
        cost: null,
        updatedAt: liveUsage.updatedAt,
      };
-@@ -224,13 +230,18 @@ export function deriveLatestContextWindowSnapshot(
+@@ -242,13 +248,18 @@ export function deriveLatestContextWindowSnapshot(
    }
    for (let index = entries.length - 1; index >= 0; index -= 1) {
      const item = entries[index]?.item;
