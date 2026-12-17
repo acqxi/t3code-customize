@@ -14,7 +14,7 @@ Subject: [PATCH] Credits: Codex balance, Claude extra usage and Antigravity
  apps/server/src/usage/cliproxyApi.ts          |   1 +
  .../components/chat/ComposerUsageLimits.tsx   |   4 +
  .../components/chat/ThreadDetailsUsage.tsx    |  35 +++-
- .../src/components/usage/ProviderCredits.tsx  |  50 ++++++
+ .../components/usage/ProviderCreditsDisplay.tsx |  50 ++++++
  .../components/usage/UsageLimitsPooled.tsx    |  15 ++
  .../components/usage/providerCredits.test.ts  |  39 +++++
  .../src/components/usage/providerCredits.ts   |  50 ++++++
@@ -36,7 +36,7 @@ Subject: [PATCH] Credits: Codex balance, Claude extra usage and Antigravity
  packages/shared/src/usageLimits.test.ts       |  33 ++++
  packages/shared/src/usageLimits.ts            |   3 +
  30 files changed, 907 insertions(+), 53 deletions(-)
- create mode 100644 apps/web/src/components/usage/ProviderCredits.tsx
+ create mode 100644 apps/web/src/components/usage/ProviderCreditsDisplay.tsx
  create mode 100644 apps/web/src/components/usage/providerCredits.test.ts
  create mode 100644 apps/web/src/components/usage/providerCredits.ts
 
@@ -828,7 +828,7 @@ index 2513d3e848..89f7e30c51 100644
  import { providerClients } from "../settings/providerDriverMeta";
  import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
  import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
-+import { ProviderCreditsLine } from "../usage/ProviderCredits";
++import { ProviderCreditsLine } from "../usage/ProviderCreditsDisplay";
  import { ComposerBanner } from "./ComposerBanner";
  import type { ComposerBannerStackItem } from "./ComposerBannerStack";
  
@@ -858,7 +858,7 @@ index 77fea82677..b3005f5de3 100644
  import { formatUpcomingTimestamp } from "../../timestampFormat";
  import { Button } from "../ui/button";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-+import { useProviderCreditsText } from "../usage/ProviderCredits";
++import { useProviderCreditsText } from "../usage/ProviderCreditsDisplay";
  import { UsageAccessDialog } from "../usage/UsageAccessDialog";
  import { formatContextWindowCompactionMessage } from "./compaction.logic";
  import {
@@ -902,11 +902,11 @@ index 77fea82677..b3005f5de3 100644
  }
  
  /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
-diff --git a/apps/web/src/components/usage/ProviderCredits.tsx b/apps/web/src/components/usage/ProviderCredits.tsx
+diff --git a/apps/web/src/components/usage/ProviderCreditsDisplay.tsx b/apps/web/src/components/usage/ProviderCreditsDisplay.tsx
 new file mode 100644
 index 0000000000..551d261fa5
 --- /dev/null
-+++ b/apps/web/src/components/usage/ProviderCredits.tsx
++++ b/apps/web/src/components/usage/ProviderCreditsDisplay.tsx
 @@ -0,0 +1,50 @@
 +import type { ServerProviderCredits } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
@@ -966,7 +966,7 @@ index 99aa4b9063..44763c1811 100644
  import { Alert, AlertTitle } from "../ui/alert";
  import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
  import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
-+import { ProviderCreditsLine } from "./ProviderCredits";
++import { ProviderCreditsLine } from "./ProviderCreditsDisplay";
  import {
    collectExternalUsageLinks,
    collectLimitNotices,

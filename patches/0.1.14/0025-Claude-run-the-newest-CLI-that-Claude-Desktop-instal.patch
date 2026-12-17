@@ -1,0 +1,442 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 10:40:00 +0800
+Subject: [PATCH] Claude: run the newest CLI that Claude Desktop installed on
+ macOS
+
+When the Claude binary path is left at its default, each launch looks
+for the CLI that Claude Desktop installed, in its fixed slots
+(claude-code-fixed/a and b) and its versioned folders (claude-code/<x.y.z>),
+and runs the newest version. The version comes from the bundle's
+Info.plist, or from the versioned folder's name. Between equal versions the
+later install wins, and an install whose version cannot be read goes last.
+A CLI that is not an executable file, or whose verification marker is
+missing because Desktop is still writing it, is skipped. A binary path set
+in Settings is used as is, and other platforms are unchanged.
+
+A live session compares the file identity of a Desktop CLI, so it notices
+when Desktop replaces a slot in place.
+---
+ .../Adapters/ClaudeAdapterV2.ts               |   4 +-
+ apps/server/src/provider/ClaudeProvider.ts    |  12 +-
+ .../provider/Drivers/ClaudeExecutable.test.ts |  88 ++++++++++-
+ .../src/provider/Drivers/ClaudeExecutable.ts  | 146 ++++++++++++++++--
+ .../src/provider/Drivers/ClaudeMaintenance.ts |   8 +-
+ .../textGeneration/ClaudeTextGeneration.ts    |   3 +-
+ 6 files changed, 239 insertions(+), 22 deletions(-)
+
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 9b1aea3f92..99788bb82f 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -184,6 +184,7 @@ import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
+ import {
+   claudeProgramReader,
+   claudeProgramWasReplaced,
++  resolveClaudeDesktopBinary,
+   resolveClaudeSdkExecutablePath,
+ } from "../../provider/Drivers/ClaudeExecutable.ts";
+ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+@@ -14777,6 +14778,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+               : claudeSdkLaunchArgSettings(launchArgSettings),
+             mcpOverrides.sdkSettings,
+           );
++          const binaryPath = yield* resolveClaudeDesktopBinary(adapterOptions.settings.binaryPath);
+           const queryOptions = makeClaudeQueryOptions({
+             agentFeedback: turnInput.agentFeedback ?? "off",
+             modelSelection: turnInput.modelSelection,
+@@ -14790,7 +14792,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+               ? {}
+               : { workspace: turnInput.runtimePolicy.workspace }),
+             attachmentsDir,
+-            settings: adapterOptions.settings,
++            settings: { ...adapterOptions.settings, binaryPath },
+             // Delegated threads have no one typing, so they never ask for suggestions.
+             promptSuggestions:
+               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
+diff --git a/apps/server/src/provider/ClaudeProvider.ts b/apps/server/src/provider/ClaudeProvider.ts
+index 3215578d13..488e01e045 100644
+--- a/apps/server/src/provider/ClaudeProvider.ts
++++ b/apps/server/src/provider/ClaudeProvider.ts
+@@ -44,7 +44,10 @@ import {
+   spawnAndCollect,
+   type ServerProviderDraft,
+ } from "@t3tools/provider-core/server/snapshotProbe";
+-import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
++import {
++  resolveClaudeDesktopBinary,
++  resolveClaudeSdkExecutablePath,
++} from "./Drivers/ClaudeExecutable.ts";
+ import {
+   claudeSignedOutMessage,
+   hasClaudeManagedMcpConfig,
+@@ -491,7 +494,7 @@ const probeClaudeCapabilities = (
+   return Effect.gen(function* () {
+     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
+     const executablePath = yield* resolveClaudeSdkExecutablePath(
+-      claudeSettings.binaryPath,
++      yield* resolveClaudeDesktopBinary(claudeSettings.binaryPath),
+       claudeEnvironment,
+     );
+     const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+@@ -618,7 +621,8 @@ const runClaudeCommand = Effect.fn("runClaudeCommand")(function* (
+   cwd?: string,
+ ) {
+   const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
+-  const spawnCommand = yield* resolveSpawnCommand(claudeSettings.binaryPath, args, {
++  const binaryPath = yield* resolveClaudeDesktopBinary(claudeSettings.binaryPath);
++  const spawnCommand = yield* resolveSpawnCommand(binaryPath, args, {
+     env: claudeEnvironment,
+   });
+   const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+@@ -626,7 +630,7 @@ const runClaudeCommand = Effect.fn("runClaudeCommand")(function* (
+     shell: spawnCommand.shell,
+     ...(cwd ? { cwd } : {}),
+   });
+-  return yield* spawnAndCollect(claudeSettings.binaryPath, command);
++  return yield* spawnAndCollect(binaryPath, command);
+ });
+ 
+ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnapshot")(function* (
+diff --git a/apps/server/src/provider/Drivers/ClaudeExecutable.test.ts b/apps/server/src/provider/Drivers/ClaudeExecutable.test.ts
+index 40d40abd41..83f8fc7f87 100644
+--- a/apps/server/src/provider/Drivers/ClaudeExecutable.test.ts
++++ b/apps/server/src/provider/Drivers/ClaudeExecutable.test.ts
+@@ -13,6 +13,7 @@ import {
+   ClaudeExecutableFileCheck,
+   claudeProgramReader,
+   claudeProgramWasReplaced,
++  resolveClaudeDesktopBinary,
+   resolveClaudeSdkExecutablePath,
+ } from "./ClaudeExecutable.ts";
+ 
+@@ -111,6 +112,7 @@ describe("claudeProgramReader", () => {
+     NodeFS.symlinkSync(version("1.0.0"), link);
+     return {
+       bin,
++      root,
+       update: () => {
+         NodeFS.unlinkSync(link);
+         NodeFS.symlinkSync(version("1.0.1"), link);
+@@ -121,8 +123,10 @@ describe("claudeProgramReader", () => {
+   it.effect("follows a bare command name through PATH", () =>
+     Effect.scoped(
+       Effect.gen(function* () {
+-        const { bin, update } = yield* makeInstall;
+-        const readProgram = yield* claudeProgramReader("claude", { PATH: bin });
++        const { bin, root, update } = yield* makeInstall;
++        const readProgram = yield* claudeProgramReader("claude", { PATH: bin }).pipe(
++          Effect.provideService(HostProcess.HomeDirectory, root),
++        );
+         const startedFrom = yield* readProgram;
+         expect(startedFrom).toBeDefined();
+         expect(claudeProgramWasReplaced(startedFrom, yield* readProgram)).toBe(false);
+@@ -132,3 +136,83 @@ describe("claudeProgramReader", () => {
+     ).pipe(Effect.provide(NodeServices.layer)),
+   );
+ });
++
++describe("resolveClaudeDesktopBinary", () => {
++  it.effect.skipIf(process.platform === "win32")(
++    "runs the newest Desktop CLI and preserves explicit paths and fallback",
++    () =>
++      Effect.scoped(
++        Effect.gen(function* () {
++          const fileSystem = yield* FileSystem.FileSystem;
++          const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-desktop-" });
++          const desktop = NodePath.join(home, "Library", "Application Support", "Claude");
++          const resolve = (binaryPath: string, platform: NodeJS.Platform = "darwin") =>
++            resolveClaudeDesktopBinary(binaryPath).pipe(
++              Effect.provideService(HostProcess.HomeDirectory, home),
++              Effect.provideService(HostProcess.Platform, platform),
++            );
++          const install = (
++            directory: string,
++            marker: string,
++            time: number,
++            version: string | undefined,
++          ) => {
++            const contents = NodePath.join(directory, "claude.app", "Contents");
++            const executable = NodePath.join(contents, "MacOS", "claude");
++            NodeFS.mkdirSync(NodePath.dirname(executable), { recursive: true });
++            NodeFS.writeFileSync(executable, "#!/bin/sh\n", { mode: 0o755 });
++            if (version !== undefined) {
++              NodeFS.writeFileSync(
++                NodePath.join(contents, "Info.plist"),
++                `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n` +
++                  `\t<key>CFBundleExecutable</key>\n\t<string>claude</string>\n` +
++                  `\t<key>CFBundleShortVersionString</key>\n\t<string>${version}</string>\n` +
++                  `</dict>\n</plist>\n`,
++              );
++            }
++            NodeFS.writeFileSync(marker, "");
++            NodeFS.utimesSync(marker, time, time);
++            return executable;
++          };
++          expect(yield* resolve("claude")).toBe("claude");
++
++          const fixed = NodePath.join(desktop, "claude-code-fixed");
++          const slotA = install(
++            NodePath.join(fixed, "a"),
++            NodePath.join(fixed, "a.checked"),
++            300,
++            "2.1.348",
++          );
++          expect(yield* resolve("claude")).toBe(slotA);
++          expect(yield* resolve("/custom/claude")).toBe("/custom/claude");
++          expect(yield* resolve("claude", "linux")).toBe("claude");
++
++          // An older CLI installed later does not win.
++          const slotBMarker = NodePath.join(fixed, "b.checked");
++          const slotB = install(NodePath.join(fixed, "b"), slotBMarker, 400, "2.1.345");
++          expect(yield* resolve("claude")).toBe(slotA);
++
++          // The versioned folder names its version when the bundle has no Info.plist.
++          const versioned = NodePath.join(desktop, "claude-code", "2.1.350", "0123456789ab");
++          const newest = install(versioned, NodePath.join(versioned, ".verified"), 100, undefined);
++          expect(yield* resolve("claude")).toBe(newest);
++
++          // An install that is not executable, or not yet verified, is skipped.
++          NodeFS.chmodSync(newest, 0o644);
++          expect(yield* resolve("claude")).toBe(slotA);
++          NodeFS.chmodSync(newest, 0o755);
++          NodeFS.unlinkSync(NodePath.join(versioned, ".verified"));
++          expect(yield* resolve("")).toBe(slotA);
++
++          // The same version goes to the later install; an unreadable version goes last.
++          install(NodePath.join(fixed, "b"), slotBMarker, 400, "2.1.348");
++          expect(yield* resolve("claude")).toBe(slotB);
++          NodeFS.writeFileSync(
++            NodePath.join(fixed, "b", "claude.app", "Contents", "Info.plist"),
++            "not a plist",
++          );
++          expect(yield* resolve("claude")).toBe(slotA);
++        }),
++      ).pipe(Effect.provide(NodeServices.layer)),
++  );
++});
+diff --git a/apps/server/src/provider/Drivers/ClaudeExecutable.ts b/apps/server/src/provider/Drivers/ClaudeExecutable.ts
+index 3554009aa1..b311fd1d09 100644
+--- a/apps/server/src/provider/Drivers/ClaudeExecutable.ts
++++ b/apps/server/src/provider/Drivers/ClaudeExecutable.ts
+@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
+ import * as NodePath from "node:path";
+ 
+ import * as HostProcess from "@t3tools/shared/HostProcess";
++import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+ import * as Context from "effect/Context";
+ import * as Effect from "effect/Effect";
+@@ -63,6 +64,119 @@ export const ClaudeExecutableFileCheck = Context.Reference<ExecutableFileCheck>(
+   },
+ );
+ 
++const DESKTOP_APP = "claude.app";
++const DESKTOP_CLI = [DESKTOP_APP, "Contents", "MacOS", "claude"] as const;
++const BUNDLE_VERSION = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]*)<\/string>/;
++
++interface DesktopCandidate {
++  readonly executable: string;
++  /** Undefined when neither the bundle nor its folder names a version. */
++  readonly version: string | undefined;
++  readonly installedAt: number;
++}
++
++/** The version in the bundle's Info.plist, which Desktop writes as XML. */
++async function bundleVersion(directory: string): Promise<string | undefined> {
++  try {
++    const plist = await NodeFS.promises.readFile(
++      NodePath.join(directory, DESKTOP_APP, "Contents", "Info.plist"),
++      "utf8",
++    );
++    const version = BUNDLE_VERSION.exec(plist)?.[1]?.trim();
++    return version !== undefined && parseSemver(version) !== null ? version : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++/**
++ * An install counts once its CLI is an executable file and, where Desktop writes one, its
++ * verification marker exists, so a slot Desktop is still writing is never picked.
++ */
++async function desktopCandidate(
++  directory: string,
++  verificationFile?: string,
++  folderVersion?: string,
++): Promise<DesktopCandidate | undefined> {
++  const executable = NodePath.join(directory, ...DESKTOP_CLI);
++  try {
++    const stats = await NodeFS.promises.stat(executable);
++    if (!stats.isFile()) return undefined;
++    await NodeFS.promises.access(executable, NodeFS.constants.X_OK);
++    const installedAt = verificationFile
++      ? (await NodeFS.promises.stat(verificationFile)).mtimeMs
++      : stats.mtimeMs;
++    return {
++      executable,
++      version: (await bundleVersion(directory)) ?? folderVersion,
++      installedAt,
++    };
++  } catch {
++    return undefined;
++  }
++}
++
++/** Newest version first; an install with no readable version goes last; then newest install. */
++export function compareDesktopCandidates(
++  left: Pick<DesktopCandidate, "version" | "installedAt">,
++  right: Pick<DesktopCandidate, "version" | "installedAt">,
++): number {
++  if (left.version !== right.version) {
++    if (left.version === undefined) return 1;
++    if (right.version === undefined) return -1;
++    const byVersion = compareSemverVersions(right.version, left.version);
++    if (byVersion !== 0) return byVersion;
++  }
++  return right.installedAt - left.installedAt;
++}
++
++async function desktopDirectoryEntries(directory: string) {
++  return NodeFS.promises.readdir(directory, { withFileTypes: true }).catch(() => []);
++}
++
++/**
++ * Resolve the default again on each launch so T3 Code runs the newest CLI that Claude Desktop
++ * has installed, whichever of its fixed slots or versioned folders holds it.
++ */
++export const resolveClaudeDesktopBinary = Effect.fn("resolveClaudeDesktopBinary")(function* (
++  binaryPath: string,
++): Effect.fn.Return<string> {
++  if (binaryPath !== "" && binaryPath !== "claude") return binaryPath;
++  if ((yield* HostProcess.Platform) !== "darwin") return binaryPath;
++
++  const home = yield* HostProcess.HomeDirectory;
++  const desktop = NodePath.join(home, "Library", "Application Support", "Claude");
++  return yield* Effect.promise(async () => {
++    const fixed = NodePath.join(desktop, "claude-code-fixed");
++    const versioned = NodePath.join(desktop, "claude-code");
++    const slots = ["a", "b"].map((slot) =>
++      desktopCandidate(NodePath.join(fixed, slot), NodePath.join(fixed, `${slot}.checked`)),
++    );
++    const versions = await desktopDirectoryEntries(versioned);
++    const installs = await Promise.all(
++      versions
++        .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+$/.test(entry.name))
++        .map(async (entry) => {
++          const directory = NodePath.join(versioned, entry.name);
++          const builds = await desktopDirectoryEntries(directory);
++          return Promise.all([
++            desktopCandidate(directory, undefined, entry.name),
++            ...builds
++              .filter((build) => build.isDirectory() && /^[a-f0-9]{12}$/.test(build.name))
++              .map((build) => {
++                const install = NodePath.join(directory, build.name);
++                return desktopCandidate(install, NodePath.join(install, ".verified"), entry.name);
++              }),
++          ]);
++        }),
++    );
++    const candidates = [...(await Promise.all(slots)), ...installs.flat()]
++      .filter((candidate) => candidate !== undefined)
++      .sort(compareDesktopCandidates);
++    return candidates[0]?.executable ?? binaryPath;
++  });
++});
++
+ /** On Windows the SDK skips shell and PATH/PATHEXT lookup: bare names and .cmd shims fail. */
+ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecutablePath")(
+   function* (binaryPath: string, environment: NodeJS.ProcessEnv): Effect.fn.Return<string> {
+@@ -102,9 +216,8 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
+ );
+ 
+ /**
+- * Returns an effect reading the real path of the installed Claude binary.
+- * Updates repoint the installed link to a new version file, so comparing this
+- * detects when a live CLI process was started from an older version.
++ * Identifies the current Claude binary so a live session can detect a CLI update.
++ * Desktop can replace a fixed slot in place, so include the file identity there.
+  */
+ export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
+   binaryPath: string,
+@@ -112,14 +225,25 @@ export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
+ ): Effect.fn.Return<Effect.Effect<string | undefined>> {
+   const platform = yield* HostProcess.Platform;
+   const resolveExecutable = yield* SpawnExecutableResolution;
+-  return Effect.promise(async () => {
+-    try {
+-      const resolved = await resolveExecutable(binaryPath, platform, environment);
+-      return resolved === undefined ? undefined : await NodeFS.promises.realpath(resolved);
+-    } catch {
+-      return undefined;
+-    }
+-  });
++  const home = yield* HostProcess.HomeDirectory;
++  return resolveClaudeDesktopBinary(binaryPath).pipe(
++    Effect.provideService(HostProcess.Platform, platform),
++    Effect.provideService(HostProcess.HomeDirectory, home),
++    Effect.flatMap((executable) =>
++      Effect.promise(async () => {
++        try {
++          const resolved = await resolveExecutable(executable, platform, environment);
++          if (resolved === undefined) return undefined;
++          const realPath = await NodeFS.promises.realpath(resolved);
++          if (executable === binaryPath) return realPath;
++          const stats = await NodeFS.promises.stat(realPath);
++          return `${realPath}:${stats.ino}:${stats.mtimeMs}`;
++        } catch {
++          return undefined;
++        }
++      }),
++    ),
++  );
+ });
+ 
+ /**
+diff --git a/apps/server/src/provider/Drivers/ClaudeMaintenance.ts b/apps/server/src/provider/Drivers/ClaudeMaintenance.ts
+index cb225d1fde..3ac674fee9 100644
+--- a/apps/server/src/provider/Drivers/ClaudeMaintenance.ts
++++ b/apps/server/src/provider/Drivers/ClaudeMaintenance.ts
+@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
+ import * as HttpClient from "effect/http/HttpClient";
+ import * as HttpClientResponse from "effect/http/HttpClientResponse";
+ import { resolveClaudeHomePath } from "./ClaudeHome.ts";
++import { resolveClaudeDesktopBinary } from "./ClaudeExecutable.ts";
+ 
+ const NATIVE_RELEASES = "https://downloads.claude.ai/claude-code-releases";
+ const UpdateChannelSettings = fromLenientJson(
+@@ -107,9 +108,10 @@ export const makeClaudeMaintenanceResolution = Effect.fn("ClaudeMaintenance.make
+     ProviderMaintenanceResolverServices | HttpClient.HttpClient
+   >();
+   const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
+-    resolveProviderMaintenanceCapabilitiesEffect(update, options).pipe(
+-      Effect.provideContext(services),
+-    ),
++    Effect.gen(function* () {
++      const binaryPath = yield* resolveClaudeDesktopBinary(options?.binaryPath ?? "");
++      return yield* resolveProviderMaintenanceCapabilitiesEffect(update, { ...options, binaryPath });
++    }).pipe(Effect.provideContext(services)),
+   );
+   const resolve: typeof resolveInstallation = (refreshOptions) =>
+     resolveInstallation(refreshOptions).pipe(
+diff --git a/apps/server/src/textGeneration/ClaudeTextGeneration.ts b/apps/server/src/textGeneration/ClaudeTextGeneration.ts
+index 51b27ac109..8f6c9c8dc4 100644
+--- a/apps/server/src/textGeneration/ClaudeTextGeneration.ts
++++ b/apps/server/src/textGeneration/ClaudeTextGeneration.ts
+@@ -37,6 +37,7 @@ import {
+   hasClaudeManagedMcpConfig,
+   makeClaudeEnvironment,
+ } from "../provider/Drivers/ClaudeHome.ts";
++import { resolveClaudeDesktopBinary } from "../provider/Drivers/ClaudeExecutable.ts";
+ import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
+ import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+ import { resolveAttachmentPath } from "../attachmentStore.ts";
+@@ -333,7 +334,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
+       const stdin = streamJson ? imageStdin : prompt;
+       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+       const spawnCommand = yield* resolveSpawnCommand(
+-        claudeSettings.binaryPath || "claude",
++        yield* resolveClaudeDesktopBinary(claudeSettings.binaryPath || "claude"),
+         [
+           "-p",
+           ...(streamJson

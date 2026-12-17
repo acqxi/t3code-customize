@@ -61,7 +61,8 @@
     "apps/web/src/composer-logic.test.ts",
     "apps/web/src/keybindings.test.ts",
     "apps/web/src/state/server.test.ts",
-    "packages/shared/src/keybindings.test.ts"
+    "packages/shared/src/keybindings.test.ts",
+    "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts"
   ],
   "typecheck": [
     "apps/server",
