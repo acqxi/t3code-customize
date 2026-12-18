@@ -1,0 +1,358 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:50:00 +0800
+Subject: [PATCH] Codex on Windows: run the CLI inside the installed Codex app
+
+The Codex app from the Microsoft Store does not put codex on PATH, and
+its CLI lives in a folder named for the app version
+(WindowsApps\OpenAI.Codex_<version>_<arch>__<publisher>), which the next
+app update removes. A binary path pointing there stops working after
+every update.
+
+On Windows, when the binary path is left at codex and codex is not on
+PATH, or when it points into a Codex app folder that no longer exists,
+each launch runs app\resources\codex.exe from the newest installed Codex
+app. Installed packages are read from the user's package registry with
+reg.exe, since users cannot list WindowsApps, and the answer is reused
+for 30 seconds while its CLI still exists. A codex found on PATH, any
+other binary path, and other platforms are unchanged.
+
+This covers the app-server for sessions, provider checks, sign-in,
+skills and credits, the version probe, and text generation.
+---
+ .../Adapters/CodexAdapterV2.ts                |   6 +-
+ apps/server/src/provider/CodexProvider.ts     |   6 +-
+ .../Drivers/CodexDesktopExecutable.test.ts    | 111 ++++++++++++++++
+ .../Drivers/CodexDesktopExecutable.ts         | 123 ++++++++++++++++++
+ .../src/textGeneration/CodexTextGeneration.ts |   3 +-
+ 5 files changed, 245 insertions(+), 4 deletions(-)
+
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index 9bc8cf24b8..b459cd2902 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -135,6 +135,7 @@ import {
+   materializeCodexShadowHome,
+   resolveCodexHomeLayout,
+ } from "../../provider/Drivers/CodexHomeLayout.ts";
++import { resolveCodexDesktopBinary } from "../../provider/Drivers/CodexDesktopExecutable.ts";
+ import {
+   boundProviderEventForLogging,
+   shouldPersistProviderEvent,
+@@ -2032,7 +2033,10 @@ export const layerAppServerClientFactory: Layer.Layer<
+           ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
+         };
+         const command = yield* makeCodexAppServerSpawnCommand({
+-          command: input.settings.binaryPath || "codex",
++          command: yield* resolveCodexDesktopBinary(
++            input.settings.binaryPath || "codex",
++            environment,
++          ),
+           args: codexAppServerArgs(
+             resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+           ),
+diff --git a/apps/server/src/provider/CodexProvider.ts b/apps/server/src/provider/CodexProvider.ts
+index 62925310d2..7ea2594073 100644
+--- a/apps/server/src/provider/CodexProvider.ts
++++ b/apps/server/src/provider/CodexProvider.ts
+@@ -58,6 +58,7 @@ import {
+   type CodexResetCreditsSummary,
+ } from "./codexUsageLimits.ts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
++import { resolveCodexDesktopBinary } from "./Drivers/CodexDesktopExecutable.ts";
+ import packageJson from "../../package.json" with { type: "json" };
+ const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
+ 
+@@ -650,7 +651,7 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
+   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+   const environment = yield* codexProcessEnvironment(input);
+   const spawnCommand = yield* resolveSpawnCommand(
+-    input.binaryPath,
++    yield* resolveCodexDesktopBinary(input.binaryPath, environment),
+     codexAppServerArgs(input.launchArgs),
+     { env: environment, extendEnv: true },
+   );
+@@ -841,7 +842,8 @@ const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
+     readonly environment?: NodeJS.ProcessEnv | undefined;
+   }) {
+     const environment = yield* codexProcessEnvironment(input);
+-    const spawnCommand = yield* resolveSpawnCommand(input.binaryPath, ["--version"], {
++    const binaryPath = yield* resolveCodexDesktopBinary(input.binaryPath, environment);
++    const spawnCommand = yield* resolveSpawnCommand(binaryPath, ["--version"], {
+       env: environment,
+       extendEnv: true,
+     });
+diff --git a/apps/server/src/provider/Drivers/CodexDesktopExecutable.test.ts b/apps/server/src/provider/Drivers/CodexDesktopExecutable.test.ts
+new file mode 100644
+index 0000000000..5fa7724a24
+--- /dev/null
++++ b/apps/server/src/provider/Drivers/CodexDesktopExecutable.test.ts
+@@ -0,0 +1,111 @@
++// @effect-diagnostics nodeBuiltinImport:off -- lays out fake Codex app folders synchronously for the resolver to find
++import * as NodeFS from "node:fs";
++import * as NodePath from "node:path";
++
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { describe, expect, it } from "@effect/vitest";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import { SpawnExecutableResolution } from "@t3tools/shared/shell";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++
++import { CodexDesktopPackageRoots, resolveCodexDesktopBinary } from "./CodexDesktopExecutable.ts";
++
++describe("resolveCodexDesktopBinary", () => {
++  it.effect("runs the CLI of the newest Codex app when codex is not found", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const apps = yield* fileSystem.makeTempDirectoryScoped({ prefix: "codex-desktop-" });
++        const onPath = new Set<string>();
++        let lookups = 0;
++        let roots: Array<string> = [];
++        // Each case reads the registry afresh: the lookup is cached per reader.
++        const resolve = (binaryPath: string, platform: NodeJS.Platform = "win32") => {
++          const reader = async () => {
++            lookups++;
++            return roots;
++          };
++          return resolveCodexDesktopBinary(binaryPath, {}).pipe(
++            Effect.provideService(HostProcess.Platform, platform),
++            Effect.provideService(CodexDesktopPackageRoots, reader),
++            Effect.provideService(SpawnExecutableResolution, async (command) =>
++              onPath.has(command) ? command : undefined,
++            ),
++          );
++        };
++        const install = (version: string, withCli = true) => {
++          const root = NodePath.join(apps, `OpenAI.Codex_${version}_x64__2p2nqsd0c76g0`);
++          const cli = NodePath.join(root, "app", "resources", "codex.exe");
++          NodeFS.mkdirSync(NodePath.dirname(cli), { recursive: true });
++          if (withCli) NodeFS.writeFileSync(cli, "");
++          roots = [...roots, root];
++          return cli;
++        };
++
++        // No Codex app: the setting stays as it is.
++        expect(yield* resolve("codex")).toBe("codex");
++        expect(lookups).toBe(1);
++
++        const older = install("26.1120.6357.0");
++        const newer = install("26.1212.5555.0");
++        install("26.999.0.0");
++        install("26.1300.0.0", false);
++        roots = [...roots, NodePath.join(apps, "OpenAI.CodexPrimaryRuntime_26.1130.87.0_x64__x")];
++        expect(yield* resolve("codex")).toBe(newer);
++        expect(yield* resolve("")).toBe(newer);
++
++        // A path into an app version that was removed moves to the installed one.
++        const removed =
++          "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\\app\\resources\\codex";
++        expect(yield* resolve(removed)).toBe(newer);
++        // While that version is still installed, the configured path is kept.
++        onPath.add(removed);
++        expect(yield* resolve(removed)).toBe(removed);
++
++        // codex on PATH, other paths, and other systems are left alone.
++        onPath.add("codex");
++        const before = lookups;
++        expect(yield* resolve("codex")).toBe("codex");
++        expect(yield* resolve("D:\\tools\\codex.exe")).toBe("D:\\tools\\codex.exe");
++        onPath.delete("codex");
++        expect(yield* resolve("codex", "darwin")).toBe("codex");
++        expect(lookups).toBe(before);
++
++        // An app without its CLI is skipped.
++        NodeFS.rmSync(newer);
++        expect(yield* resolve("codex")).toBe(older);
++      }),
++    ).pipe(Effect.provide(NodeServices.layer)),
++  );
++
++  it.effect("reuses a recent lookup while its CLI is still there", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const apps = yield* fileSystem.makeTempDirectoryScoped({ prefix: "codex-desktop-" });
++        const root = NodePath.join(apps, "OpenAI.Codex_26.1212.5555.0_x64__2p2nqsd0c76g0");
++        const cli = NodePath.join(root, "app", "resources", "codex.exe");
++        NodeFS.mkdirSync(NodePath.dirname(cli), { recursive: true });
++        NodeFS.writeFileSync(cli, "");
++        let lookups = 0;
++        const reader = async () => {
++          lookups++;
++          return [root];
++        };
++        const resolve = resolveCodexDesktopBinary("codex", {}).pipe(
++          Effect.provideService(HostProcess.Platform, "win32"),
++          Effect.provideService(CodexDesktopPackageRoots, reader),
++          Effect.provideService(SpawnExecutableResolution, async () => undefined),
++        );
++        expect(yield* resolve).toBe(cli);
++        expect(yield* resolve).toBe(cli);
++        expect(lookups).toBe(1);
++        // An app update removed the folder: look again at once.
++        NodeFS.rmSync(cli);
++        expect(yield* resolve).toBe("codex");
++        expect(lookups).toBe(2);
++      }),
++    ).pipe(Effect.provide(NodeServices.layer)),
++  );
++});
+diff --git a/apps/server/src/provider/Drivers/CodexDesktopExecutable.ts b/apps/server/src/provider/Drivers/CodexDesktopExecutable.ts
+new file mode 100644
+index 0000000000..24b16bd55f
+--- /dev/null
++++ b/apps/server/src/provider/Drivers/CodexDesktopExecutable.ts
+@@ -0,0 +1,123 @@
++// @effect-diagnostics nodeBuiltinImport:off -- reads the Windows package registry and checks files synchronously
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFS from "node:fs";
++import * as NodePath from "node:path";
++
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import { SpawnExecutableResolution } from "@t3tools/shared/shell";
++import * as Clock from "effect/Clock";
++import * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++
++/**
++ * The Codex app from the Microsoft Store lives in a folder named for its version,
++ * `WindowsApps\OpenAI.Codex_<version>_<arch>__<publisher>`, and each update moves it.
++ */
++const DESKTOP_PACKAGE = /^OpenAI\.Codex_(\d+(?:\.\d+){3})_[^_\\/]+__[a-z0-9]+$/i;
++const DESKTOP_PATH = /[\\/]WindowsApps[\\/]OpenAI\.Codex_[^\\/]+[\\/]/i;
++const DESKTOP_CLI = ["app", "resources", "codex.exe"] as const;
++const PACKAGES_KEY =
++  "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
++const PACKAGE_ROOT = /^[ \t]+PackageRootFolder[ \t]+REG_SZ[ \t]+(.+?)[ \t]*\r?$/gm;
++/** One lookup serves a burst of spawns; an update is noticed within this time. */
++const LOOKUP_TTL_MS = 30_000;
++
++export type CodexDesktopPackageRootReader = () => Promise<ReadonlyArray<string>>;
++
++/** Users cannot list WindowsApps, but the package registry names each installed package's folder. */
++const readPackageRoots: CodexDesktopPackageRootReader = () =>
++  new Promise((resolve) => {
++    const reg = NodePath.win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe");
++    NodeChildProcess.execFile(
++      reg,
++      ["query", PACKAGES_KEY, "/s", "/v", "PackageRootFolder"],
++      { windowsHide: true, timeout: 5_000, maxBuffer: 16 * 1024 * 1024 },
++      (error, stdout) =>
++        resolve(
++          error ? [] : Array.from(String(stdout).matchAll(PACKAGE_ROOT), (match) => match[1]!),
++        ),
++    );
++  });
++
++export const CodexDesktopPackageRoots = Context.Reference<CodexDesktopPackageRootReader>(
++  "server/provider/Drivers/CodexDesktopPackageRoots",
++  { defaultValue: () => readPackageRoots },
++);
++
++function isExistingFile(filePath: string): boolean {
++  try {
++    return NodeFS.statSync(filePath).isFile();
++  } catch {
++    return false;
++  }
++}
++
++function compareVersions(left: string, right: string): number {
++  const a = left.split(".").map(Number);
++  const b = right.split(".").map(Number);
++  for (let index = 0; index < Math.max(a.length, b.length); index++) {
++    const difference = (a[index] ?? 0) - (b[index] ?? 0);
++    if (difference !== 0) return difference;
++  }
++  return 0;
++}
++
++let lookup:
++  | {
++      readonly reader: CodexDesktopPackageRootReader;
++      readonly at: number;
++      readonly executable: string | undefined;
++    }
++  | undefined;
++
++/** The CLI inside the newest installed Codex app, if any. */
++export const newestCodexDesktopCli = Effect.fn("newestCodexDesktopCli")(function* () {
++  const reader = yield* CodexDesktopPackageRoots;
++  const now = yield* Clock.currentTimeMillis;
++  if (
++    lookup !== undefined &&
++    lookup.reader === reader &&
++    now - lookup.at < LOOKUP_TTL_MS &&
++    (lookup.executable === undefined || isExistingFile(lookup.executable))
++  ) {
++    return lookup.executable;
++  }
++  const roots = yield* Effect.promise(() => reader().catch(() => []));
++  const executable = roots
++    .flatMap((root) => {
++      const version = DESKTOP_PACKAGE.exec(NodePath.basename(root))?.[1];
++      return version === undefined
++        ? []
++        : [{ version, executable: NodePath.join(root, ...DESKTOP_CLI) }];
++    })
++    .sort((left, right) => compareVersions(right.version, left.version))
++    .find((candidate) => isExistingFile(candidate.executable))?.executable;
++  lookup = { reader, at: now, executable };
++  return executable;
++});
++
++/**
++ * On Windows, Codex installed from the Store does not put `codex` on PATH, and a path
++ * into its versioned folder stops working at the next app update. When the default
++ * `codex` cannot be found, or a configured path into the Codex app no longer exists,
++ * use the CLI inside the newest installed Codex app. Other paths are left unchanged.
++ */
++export const resolveCodexDesktopBinary = Effect.fn("resolveCodexDesktopBinary")(function* (
++  binaryPath: string,
++  environment: NodeJS.ProcessEnv = process.env,
++) {
++  const platform = yield* HostProcess.Platform;
++  if (platform !== "win32") return binaryPath;
++  const command = binaryPath.trim() || "codex";
++  if (command !== "codex" && !DESKTOP_PATH.test(command)) return binaryPath;
++  const resolveExecutable = yield* SpawnExecutableResolution;
++  const found = yield* Effect.promise(async () => {
++    try {
++      return await resolveExecutable(command, platform, environment);
++    } catch {
++      return undefined;
++    }
++  });
++  if (found !== undefined) return binaryPath;
++  return (yield* newestCodexDesktopCli()) ?? binaryPath;
++});
+diff --git a/apps/server/src/textGeneration/CodexTextGeneration.ts b/apps/server/src/textGeneration/CodexTextGeneration.ts
+index d1db00f769..e64dc50672 100644
+--- a/apps/server/src/textGeneration/CodexTextGeneration.ts
++++ b/apps/server/src/textGeneration/CodexTextGeneration.ts
+@@ -36,6 +36,7 @@ import {
+ } from "@t3tools/shared/model";
+ import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
++import { resolveCodexDesktopBinary } from "../provider/Drivers/CodexDesktopExecutable.ts";
+ 
+ const CODEX_TIMEOUT_MS = 180_000;
+ const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
+@@ -288,7 +289,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
+         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
+       const serviceTier =
+         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
+-      const binary = effectiveConfig.binaryPath || "codex";
+       const env = {
+         ...codexAppServerEnvironment(effectiveEnvironment),
+         ...(effectiveConfig.homePath
+@@ -300,6 +300,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
+             }
+           : {}),
+       };
++      const binary = yield* resolveCodexDesktopBinary(effectiveConfig.binaryPath || "codex", env);
+       const enabledMcpServers = yield* listEnabledMcpServers({
+         binary,
+         cwd,

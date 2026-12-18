@@ -62,7 +62,10 @@
     "apps/web/src/keybindings.test.ts",
     "apps/web/src/state/server.test.ts",
     "packages/shared/src/keybindings.test.ts",
-    "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts"
+    "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts",
+    "apps/server/src/provider/Drivers/CodexDesktopExecutable.test.ts",
+    "apps/server/src/provider/CodexProvider.test.ts",
+    "apps/server/src/textGeneration/CodexTextGeneration.test.ts"
   ],
   "typecheck": [
     "apps/server",

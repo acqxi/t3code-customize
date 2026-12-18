@@ -58,7 +58,10 @@
     "apps/server/src/keybindings.test.ts",
     "apps/web/src/components/settings/KeybindingsSettings.logic.test.ts",
     "apps/web/src/shortcuts/builtinShortcuts.test.ts",
-    "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts"
+    "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts",
+    "apps/server/src/provider/Drivers/CodexDesktopExecutable.test.ts",
+    "apps/server/src/provider/CodexProvider.test.ts",
+    "apps/server/src/textGeneration/CodexTextGeneration.test.ts"
   ],
   "typecheck": [
     "apps/server",

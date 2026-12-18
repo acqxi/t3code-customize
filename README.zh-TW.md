@@ -20,6 +20,8 @@
 - **Antigravity 跨機器同一帳號**：兩台機器登入同一個 Google 帳號的 Antigravity，在 **Usage → Limits** 和 Thread details 只顯示一列，跟 Codex、Claude 帳號一樣。帳號以 agy 登入檔裡 email 的雜湊值辨識；只讀 email，不讀 token。
 - **Ctrl+Enter 只做一件事，快捷鍵可以用按鍵反查**：Windows 和 Linux 上，閒置時按 Ctrl+Enter 就是一般送出；「送出並跳下一個 thread」改用 Ctrl+Alt+Shift+Enter，「送出第一則排隊訊息」只在 composer 裡吃 Ctrl+Enter，側邊 thread 列和留言框保有自己的 Ctrl+Enter。舊的快捷鍵設定檔若把新預設排到最前面，會一次性排回原位；你改過的規則不動，原版也照樣讀得了。**Settings → Keybindings** 新增**錄製按鍵**：按下組合鍵就列出所有綁在它上面的功能，標出各自在什麼情境勝出，App 內建的快捷鍵也列出來；只在部分情境才重疊的也會標示。0.1.13 和 0.1.14 沒有這些 Ctrl+Enter 預設，所以只帶排序修復和反查；0.1.12 沒有。
 - **macOS 上用 Claude Desktop 裝的最新版 Claude CLI**：Claude 執行檔路徑維持預設時，每次啟動新的 Claude 程序，都會從 Claude Desktop 裝的各份 Claude Code CLI 裡挑版本最新的那份，不管它放在哪個位置。Desktop 還在寫入的那份會跳過；在 Settings 手動指定的路徑照原樣使用；沒有 Desktop 的 CLI 時，照原本的方式找 Claude。這份 CLI 還沒登入的話，從 T3 登入 Claude Code 即可。
+- **Windows 上用 Codex app 內附的 Codex**：從 Microsoft Store 安裝的 Codex app 不會把 `codex` 加進 PATH，而且每次 app 更新，資料夾都會換一個。Codex 執行檔路徑維持 `codex` 但 PATH 上找不到時，或路徑指向已被更新移除的 Codex app 資料夾時，T3 會改用目前安裝的最新版 Codex app 內附的 CLI。PATH 上找得到 `codex`，或設定成其他路徑時，照原本的方式使用。
+- **Limits 裡跨 T3 Code 版本仍算同一個帳號**：只要有一台機器同時回報某帳號的 email 和憑證指紋，其他只回報這個指紋的機器（例如還在舊版 T3 Code 的機器）就會併進同一列，不會多出第二個帳號。
 - **Sub threads 清單**：Thread details 會列出這個對話串的代理開啟、而且你可以直接對話的 sub threads，包含其他已連線機器上的（例如經由主機橋接的 Windows）。只列出曾經或正在要求你核准、回答的，正在等你的排最前面；其他只是自己跑完任務的，收合在 **Never asked you** 底下。以前它們和代理混在 **Lineage** 裡，閒置的常常看不到。在 Thread details 選單隱藏這一區，它們就會回到 Lineage。
 - **核准卡顯示命令**：Antigravity 要求核准時，會顯示它要執行的命令，不再只有「Ran command」。代理沒有送出命令時，核准卡會直接說明。哪些動作需要核准不變。
 - **客製版控制項**：視窗標題與 **Settings > About** 會標示「(Customized)」；**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟；WSL 後端會顯示 runtime 安裝與啟動進行到哪一步。
@@ -294,6 +296,8 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0023 | Antigravity 跨機器同一帳號：額度帶上 agy 登入檔裡 email 的雜湊值 | server |
 | 0024 | 快捷鍵：Windows/Linux 閒置時 Ctrl+Enter 只送出、遷移過來的設定維持預設順序、標出條件重疊，Settings → Keybindings 可錄製按鍵反查（含內建快捷鍵）；Ctrl+Enter 預設只改 0.1.15，0.1.12 沒有 | web, server, shared |
 | 0025 | Claude（macOS）：預設執行檔改用 Claude Desktop 安裝的最新版 CLI | server |
+| 0026 | Codex（Windows）：PATH 上沒有 `codex`，或設定的 Codex app 資料夾已不存在時，改用已安裝 Codex app 內附的 CLI | server |
+| 0027 | 用量額度：只回報帳號憑證指紋的機器，併入該指紋所屬 email 的那一列 | shared |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 
