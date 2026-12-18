@@ -645,7 +645,8 @@ def rebase_in_progress():
 
 
 def has_commit(ref):
-    return git('cat-file', '-e', ref + '^{commit}', check=False, capture=False).returncode == 0
+    # Quiet: a commit that is not here yet is fetched next, not an error to show.
+    return git('rev-parse', '--quiet', '--verify', ref + '^{commit}', check=False).strip() != ''
 
 
 def ensure_commit(commit, version, log):
@@ -1156,6 +1157,8 @@ def build(args):
     app_job = DATA / 'work' / job.name if WINDOWS_FROM_WSL else job
     app_job.mkdir(parents=True, exist_ok=True)
     with (logs / (job.name + '.log')).open('w', encoding='utf-8') as log:
+        global BUILD_LOG
+        BUILD_LOG = log.name
         say('Log: ' + log.name)
         step('Reading your T3 Code...')
         # On macOS the signed app is read in place and never copied or changed.
@@ -1617,12 +1620,56 @@ def main():
         handler(args)
 
 
+BUILD_LOG = None
+LAST_ERROR = 'last-error.txt'
+
+
+def record_failure(text):
+    """Keep why a run failed: after an update its console window can close before anyone reads it.
+    The copy in DATA is the one the Windows launcher shows; it removes it before each rebuild."""
+    if BUILD_LOG:
+        text += f'\nLog: {BUILD_LOG}'
+        try:
+            with open(BUILD_LOG, 'a', encoding='utf-8') as log:
+                log.write(f'\n{NAME} stopped: {text}\n')
+        except OSError:
+            pass
+    stamped = time.strftime('%Y-%m-%d %H:%M:%S ') + ' '.join(sys.argv[1:]) + '\n' + text + '\n'
+    for folder in {CACHE / 'logs', DATA}:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / LAST_ERROR).write_text(stamped, encoding='utf-8')
+        except OSError:
+            pass
+
+
+def hold_console():
+    """After an update the tool runs in a console window that closes when it exits."""
+    if '--after-update' not in sys.argv or not sys.stdin.isatty():
+        return
+    print('\nPress Enter to open stock T3 Code. This window closes by itself in 2 minutes.', file=sys.stderr)
+    try:
+        import select
+        select.select([sys.stdin], [], [], 120)
+    except (OSError, ValueError):
+        pass
+
+
+def fail(text, code):
+    print(f'\n{text}', file=sys.stderr)
+    record_failure(text)
+    hold_console()
+    sys.exit(code)
+
+
 if __name__ == '__main__':
     try:
         main()
     except (Stop, PlatformError, OSError, wsl.WslError) as stop:
-        print(f'\n{stop}', file=sys.stderr)
-        sys.exit(3 if isinstance(stop, NeedsFix) else 1)
+        fail(str(stop), 3 if isinstance(stop, NeedsFix) else 1)
     except KeyboardInterrupt:
         print('\nStopped. Your T3 Code is untouched.', file=sys.stderr)
         sys.exit(130)
+    except Exception:
+        import traceback
+        fail(traceback.format_exc().rstrip(), 1)

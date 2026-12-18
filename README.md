@@ -198,9 +198,12 @@ In T3 Code (Customized), when it offers the update:
    The dialog says that the customization is rebuilt afterwards.
 2. T3 Code closes, the official installer runs and a console window rebuilds the
    customization (a few minutes). Leave that window open; closing it opens stock T3 Code.
-3. T3 Code (Customized) opens by itself on the new version. If the rebuild fails, a notice
-   says so and stock T3 Code opens with your data; run `t3code-customize` in the WSL distro
-   to see why.
+3. T3 Code (Customized) opens by itself on the new version. If the rebuild fails, the console
+   window stays open for two minutes with the error, a notice repeats it and stock T3 Code
+   opens with your data. The error is also saved in `last-error.txt` next to the launcher and
+   at the end of the build log. Run `t3code-customize` in the WSL distro to try again.
+   Starting a Windows program from WSL can fail for a moment when WSL is short of memory;
+   the tool tries such calls again before it gives up.
 
 If you updated stock T3 Code instead, close it and open **T3 Code (Customized)** from the
 Start menu: it asks whether to rebuild now.

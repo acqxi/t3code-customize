@@ -186,6 +186,58 @@ class PowerShellTests(unittest.TestCase):
                     wsl.windows_copy_tree('/mnt/c/a', '/mnt/c/b')
 
 
+    def test_windows_programs_are_retried_while_wsl_cannot_start_them(self):
+        class Result:
+            def __init__(self, code, stderr=''):
+                self.returncode, self.stdout, self.stderr = code, 'out', stderr
+        busy = Result(1, '<3>WSL (12) ERROR: UtilBindVsockAnyPort:307: socket failed 12')
+        slept = []
+        with patch.object(wsl.subprocess, 'run', side_effect=[busy, OSError(12, 'no memory'), Result(0)]) as run:
+            self.assertEqual(wsl.run_windows(['powershell.exe'], sleep=slept.append).returncode, 0)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(slept, [2, 5])
+        # An ordinary failure is the command's own answer and is not run again.
+        with patch.object(wsl.subprocess, 'run', return_value=Result(1, 'Copy-Item: access denied')) as run:
+            self.assertEqual(wsl.run_windows(['powershell.exe'], sleep=slept.append).returncode, 1)
+        self.assertEqual(run.call_count, 1)
+        # Bytes output is read the same way, and the last try is returned as it is.
+        with patch.object(wsl.subprocess, 'run', return_value=Result(1, busy.stderr.encode())) as run:
+            self.assertEqual(wsl.run_windows(['powershell.exe'], sleep=lambda _: None).returncode, 1)
+        self.assertEqual(run.call_count, 4)
+        with patch.object(wsl.subprocess, 'run', side_effect=OSError(12, 'no memory')):
+            with self.assertRaises(wsl.WslError) as raised:
+                wsl.run_windows(['/mnt/c/x/powershell.exe'], sleep=lambda _: None)
+        self.assertIn('powershell.exe', str(raised.exception))
+
+    def test_windows_hash_falls_back_to_reading_the_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'server.asar'
+            path.write_bytes(b'archive')
+            expected = hashlib.sha256(b'archive').hexdigest()
+            with patch.object(wsl, 'to_windows_path', return_value='C:\\x'), \
+                    patch.object(wsl, 'run_powershell', side_effect=wsl.WslError('interop')):
+                self.assertEqual(wsl.windows_sha256(path), expected)
+            with patch.object(wsl, 'to_windows_path', return_value='C:\\x'), \
+                    patch.object(wsl, 'run_powershell', return_value='\r\n'):
+                self.assertEqual(wsl.windows_sha256(path), expected)
+            with patch.object(wsl, 'to_windows_path', return_value='C:\\x'), \
+                    patch.object(wsl, 'run_powershell', return_value=expected.upper() + '\r\n') as ps:
+                self.assertEqual(wsl.windows_sha256(path), expected)
+            ps.assert_called_once()
+            with patch.object(wsl, 'to_windows_path', return_value='C:\\x'), \
+                    patch.object(wsl, 'run_powershell', side_effect=wsl.WslError('interop')):
+                with self.assertRaises(wsl.WslError):
+                    wsl.windows_sha256(Path(folder) / 'missing')
+
+    def test_launcher_shows_why_a_rebuild_failed(self):
+        script = wsl.LAUNCH_PS1
+        removed = script.index("Remove-Item -LiteralPath $errorFile")
+        self.assertLess(removed, script.index('Start-Process -FilePath $rebuild.exe'))
+        self.assertIn("Join-Path $here 'last-error.txt'", script)
+        self.assertIn('Get-Content -Raw -LiteralPath $errorFile', script)
+        self.assertIn('if ($launch.failed) { 120 }', script)
+        self.assertEqual(customize.LAST_ERROR, 'last-error.txt')
+
 import importlib.machinery  # noqa: E402
 import importlib.util  # noqa: E402
 
@@ -426,3 +478,32 @@ class ReleaseTests(unittest.TestCase):
             old = customize.recipe_hash()
         with patch.object(customize, 'patch_version', return_value='1.0.1'):
             self.assertNotEqual(customize.recipe_hash(), old)
+
+
+
+class FailureRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def test_a_failed_run_is_kept_for_the_launcher_and_the_log(self):
+        data, cache = self.tmp / 'data', self.tmp / 'cache'
+        log = self.tmp / 'build.log'
+        log.write_text('earlier output\n')
+        with patch.object(customize, 'DATA', data), patch.object(customize, 'CACHE', cache), \
+                patch.object(customize, 'BUILD_LOG', str(log)), \
+                patch.object(customize.sys, 'argv', ['t3code-customize', 'build', '--after-update']):
+            customize.record_failure('Staging server.asar failed.')
+        for saved in (data / 'last-error.txt', cache / 'logs/last-error.txt'):
+            text = saved.read_text()
+            self.assertIn('build --after-update', text)
+            self.assertIn('Staging server.asar failed.', text)
+            self.assertIn(f'Log: {log}', text)
+        self.assertIn('stopped: Staging server.asar failed.', log.read_text())
+        self.assertTrue(log.read_text().startswith('earlier output'))
+
+    def test_missing_commit_check_is_quiet(self):
+        with patch.object(customize, 'git', return_value='') as git:
+            self.assertFalse(customize.has_commit('64fe9a63cd58'))
+        self.assertEqual(git.call_args.args, ('rev-parse', '--quiet', '--verify', '64fe9a63cd58^{commit}'))
+        with patch.object(customize, 'git', return_value='64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff\n'):
+            self.assertTrue(customize.has_commit('64fe9a63cd58'))

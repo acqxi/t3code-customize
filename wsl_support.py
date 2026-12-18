@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 
 
 class WslError(Exception):
@@ -63,6 +64,35 @@ def powershell(interop='/proc/sys/fs/binfmt_misc/WSLInterop'):
     raise WslError('Windows PowerShell is not reachable from WSL (is Windows interop enabled?).')
 
 
+# Starting a Windows program from WSL opens a new Hyper-V socket. Under memory pressure WSL
+# sometimes cannot allocate one ("page allocation failure" in dmesg) and the start fails with a
+# "<3>WSL (pid) ERROR: ..." line, while the same call works seconds later. The calls that go
+# through here copy, hash, read or remove files, so running one again is safe.
+INTEROP_FAILURE = re.compile(r'<\d>WSL \(\d+\)|vsock', re.I)
+INTEROP_RETRY_DELAYS = (2, 5, 10)
+
+
+def interop_failed(result):
+    stderr = result.stderr
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode('utf-8', 'replace')
+    return bool(result.returncode) and bool(INTEROP_FAILURE.search(stderr or ''))
+
+
+def run_windows(args, sleep=time.sleep, **kwargs):
+    """subprocess.run for a Windows program, tried again while WSL cannot start it."""
+    for delay in (*INTEROP_RETRY_DELAYS, None):
+        try:
+            result = subprocess.run(args, **kwargs)
+        except OSError as error:
+            if delay is None:
+                raise WslError(f'WSL could not start {PurePosixPath(args[0]).name}: {error}') from error
+        else:
+            if delay is None or not interop_failed(result):
+                return result
+        sleep(delay)
+
+
 def encode_command(script):
     return base64.b64encode(script.encode('utf-16le')).decode('ascii')
 
@@ -71,9 +101,9 @@ def run_powershell(script, check=True):
     """Run a script in Windows PowerShell and return its stdout. Never builds a shell string."""
     # A Linux working directory becomes a UNC path PowerShell warns about; Windows' own drive is quiet.
     cwd = '/mnt/c' if os.path.isdir('/mnt/c') else None
-    result = subprocess.run([powershell(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                             '-EncodedCommand', encode_command("$ProgressPreference='SilentlyContinue';" + script)],
-                            cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    result = run_windows([powershell(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                          '-EncodedCommand', encode_command("$ProgressPreference='SilentlyContinue';" + script)],
+                         cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
     if check and result.returncode:
         raise WslError('Windows PowerShell failed: ' + (result.stderr.strip() or result.stdout.strip())[-2000:])
     return result.stdout
@@ -210,8 +240,8 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pass = @($args)
 $afterUpdate = $false
 $marker = Join-Path $here 'after-update'
-function Notify($text) {
-  try { (New-Object -ComObject WScript.Shell).Popup($text, 12, 'T3 Code (Customized)', 64) | Out-Null } catch {}
+function Notify($text, $seconds = 12) {
+  try { (New-Object -ComObject WScript.Shell).Popup($text, $seconds, 'T3 Code (Customized)', 64) | Out-Null } catch {}
 }
 # The app's Restart button and its updater start this script and quit; wait for the app
 # so the running-instance check below does not see it.
@@ -290,6 +320,9 @@ if ($launch.updated -and $rebuild -and @(Get-Running $launch.state).Count -eq 0)
     # wsl.exe does not recognize its options in quotes.
     $quoted = @($rebuild.args | ForEach-Object { if ($_ -match '^[A-Za-z0-9_./:-]+$') { $_ } else { '"' + $_ + '"' } })
     $code = 1
+    # The tool writes why a rebuild failed here, since its console window may close unread.
+    $errorFile = Join-Path $here 'last-error.txt'
+    Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue
     try {
       # Not -Wait: that also waits for WSL's background processes.
       $process = Start-Process -FilePath $rebuild.exe -ArgumentList $quoted -WindowStyle Normal -PassThru
@@ -299,7 +332,13 @@ if ($launch.updated -and $rebuild -and @(Get-Running $launch.state).Count -eq 0)
     } catch {}
     $launch = Resolve-Target
     if ($launch.target -eq $launch.state.stockExe -and $launch.notice) {
-      $launch.notice = 'T3 Code was updated, but the customization was not rebuilt (exit ' + $code + '). Opening stock T3 Code. Run t3code-customize in WSL to see why and try again.'
+      $why = ''
+      try { $why = (Get-Content -Raw -LiteralPath $errorFile).Trim() } catch {}
+      if ($why.Length -gt 600) { $why = $why.Substring(0, 600) + ' ...' }
+      $launch.notice = 'T3 Code was updated, but the customization was not rebuilt (exit ' + $code + '). Opening stock T3 Code.'
+      if ($why) { $launch.notice += "`n`n" + $why + "`n`nSaved in " + $errorFile + '.' }
+      $launch.notice += "`n`nRun t3code-customize in WSL to try again."
+      $launch.failed = $true
     }
   }
   $mutex.ReleaseMutex()
@@ -322,7 +361,7 @@ if ($running.Count -gt 0) {
     exit 1
   }
 }
-if ($notice) { Notify $notice }
+if ($notice) { Notify $notice $(if ($launch.failed) { 120 } else { 12 }) }
 if ($target -ne $state.stockExe) {
   $env:T3CODE_CUSTOMIZE_RELAUNCH = Join-Path $here 'launch.ps1'
   if ($state.rebuild) { $env:T3CODE_CUSTOMIZE_REBUILD = 'true' }
@@ -521,8 +560,8 @@ def write_runtime_hash(path, digest):
 def windows_copy_tree(source, destination):
     script = ('robocopy ' + ps_string(to_windows_path(source)) + ' ' + ps_string(to_windows_path(destination)) +
               ' /E /COPY:DAT /DCOPY:DAT /SL /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null; exit $LASTEXITCODE')
-    result = subprocess.run([powershell(), '-NoProfile', '-NonInteractive', '-EncodedCommand', encode_command(script)],
-                            cwd='/mnt/c', capture_output=True, text=True, errors='replace')
+    result = run_windows([powershell(), '-NoProfile', '-NonInteractive', '-EncodedCommand', encode_command(script)],
+                         cwd='/mnt/c', capture_output=True, text=True, errors='replace')
     # robocopy: 0-7 are success (bit flags for copied/extra/mismatched); 8 and up are failures.
     if result.returncode >= 8:
         raise WslError(f'Windows could not copy {source} to {destination} (robocopy {result.returncode}).')
@@ -544,9 +583,18 @@ def windows_remove_tree(path):
 
 
 def windows_sha256(path):
-    """SHA-256 of a file on the Windows drive, computed by Windows (reading it through /mnt/c is slow)."""
-    out = run_powershell('(Get-FileHash -Algorithm SHA256 -LiteralPath ' + ps_string(to_windows_path(path)) + ').Hash')
-    digest = out.strip().splitlines()[-1].strip().lower() if out.strip() else ''
-    if len(digest) != 64:
-        raise WslError('Windows could not hash ' + str(path))
-    return digest
+    """SHA-256 of a file on the Windows drive, computed by Windows (reading it through /mnt/c is slow).
+
+    When Windows cannot be reached, the file is read through /mnt/c instead: slower, same check."""
+    try:
+        out = run_powershell('(Get-FileHash -Algorithm SHA256 -LiteralPath ' + ps_string(to_windows_path(path)) + ').Hash')
+        digest = out.strip().splitlines()[-1].strip().lower() if out.strip() else ''
+        if len(digest) == 64:
+            return digest
+        failure = WslError('Windows could not hash ' + str(path))
+    except WslError as error:
+        failure = error
+    try:
+        return file_digest(path)
+    except OSError:
+        raise failure from None

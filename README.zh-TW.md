@@ -139,7 +139,7 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 
 1. 在側欄的更新按鈕或 **Settings > About** 下載，再按 **Install**。確認視窗會說明更新後會重新建置客製版。
 2. T3 Code 會關閉，執行官方安裝程式，再開一個主控台視窗重新建置（需要幾分鐘）。不要關掉那個視窗，關掉就會開啟原版。
-3. 完成後會自動開啟新版的 T3 Code (Customized)。重新建置失敗時會跳出說明並開啟原版，資料都還在；在 WSL 發行版執行 `t3code-customize` 可以看到原因。
+3. 完成後會自動開啟新版的 T3 Code (Customized)。重新建置失敗時，主控台視窗會停留兩分鐘顯示錯誤，接著跳出同樣內容的說明並開啟原版，資料都還在。錯誤也會存到 launcher 旁的 `last-error.txt` 和建置日誌結尾。在 WSL 發行版執行 `t3code-customize` 可以再試一次。WSL 記憶體不足時，從 WSL 啟動 Windows 程式可能暫時失敗，工具會先重試幾次才放棄。
 
 如果是在原版裡更新的，關閉它，再從「開始」功能表開啟 **T3 Code (Customized)**，它會詢問是否現在重新建置。
 
