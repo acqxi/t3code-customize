@@ -44,11 +44,12 @@ There are two versions, and they are independent:
 a version such as `1.0.1-alpha.1` is still being tried out.
 
 Each supported T3 Code version has its own set in `patches/<T3 Code version>/`; the tool
-reads your installed T3 Code's upstream commit and picks the matching one. The newest three
+reads your installed T3 Code's upstream commit and picks the matching one. The newest five
 stable releases are kept up to date. An older release, such as 0.1.12, gets its set from the newest release tag that still has it (`release-1.2.0` for 0.1.12).
 
 | T3 Code | Patch set | Differences |
 | --- | --- | --- |
+| 0.1.17 | `patches/0.1.17` | Omits 0020 and 0021 as in 0.1.16, plus 0023. T3 Code now matches Antigravity limits to the active account across machines (pingdotgg/t3code#55404). 0008 keeps collapsible limit groups in Thread details, 0017 waits for update preparation before handoff, and 0024 keeps shortcut search in any order. |
 | 0.1.16 | `patches/0.1.16` | Leaves out 0020 and 0021, as 0.1.14 does. This release shows Antigravity's command on approval cards itself, so 0016 adds only the note for a command the agent did not send. Its new **Show usage consumed** setting also turns the composer and Thread details rows from 0008 to used. |
 | 0.1.15 | `patches/0.1.15` | Leaves out 0020 and 0021, as 0.1.14 does. |
 | 0.1.14 | `patches/0.1.14` | Leaves out 0020 and 0021: this release ships both (pingdotgg/t3code#47750, #47811), as `upstream.txt` in the set lists. |
@@ -168,7 +169,7 @@ T3 Code can show several (its Environments map lists them, for example two PCs t
 have their own WSL distro), and each has its own T3 Code version, checkout and build.
 
 Look at the T3 Code version in **Settings > About** and at the patch sets under
-[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13** to **0.1.16**).
+[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13** to **0.1.17**).
 
 | Installed T3 Code | Case |
 | --- | --- |
@@ -374,14 +375,14 @@ build on earlier ones.
 | 0005 | Performance metrics: the turn timing contract and tracker for Claude, Codex and ACP | contracts, provider-core, adapters |
 | 0006 | Performance metrics under the composer, under each reply and in the detail grid | web |
 | 0007 | Stats for nerds settings in Appearance, where stats show, **Turn performance** in Thread details | web settings, Thread details |
-| 0008 | Usage limits of every provider in the composer and Thread details, shown as left or used | web |
+| 0008 | Usage limits of every provider in the composer and Thread details, shown as left or used, with collapsible groups on 0.1.17 | web |
 | 0009 | Last turn, whole thread and per-model views of the performance grid | web |
 | 0010 | Performance columns in the Usage dashboard's model breakdown | server, web |
 | 0011 | "(Customized)" title marker | desktop, web |
 | 0012 | Restart group in **Settings > About** | desktop, web |
 | 0013 | WSL runtime status in Connections and on the Environments map | desktop, web |
 | 0014 | WSL host bridge: helper, native link path and Desktop supervisor | server, desktop, shared |
-| 0015 | WSL host bridge controls in Connections and on the Environments map | web |
+| 0015 | WSL host bridge controls in Connections and on the Environments map | web, client-runtime (0.1.17) |
 | 0016 | Approval cards show the command the agent asks to run; remove it once upstream fixes [#39824](https://github.com/pingdotgg/t3code/issues/39824) | provider-acp, Antigravity adapter, web |
 | 0017 | Official updates from the customized build: what opens afterwards, and the handoff that rebuilds first on Windows with WSL | desktop, web |
 | 0018 | Mentioned machines and link cards use an existing link, such as the WSL host bridge | server, web, client-runtime |
@@ -389,8 +390,8 @@ build on earlier ones.
 | 0020 | Antigravity limits from the agy CLI's `/usage`, which Google supports, instead of Google's internal APIs, which 0.1.12 reads and 0.1.13 stopped reading; 0.1.14 shows them again and leaves it out | server, shared |
 | 0021 | Codex threads start, resume and fork at the selected reasoning effort; Codex ignores a turn's effort above the one its thread loaded with. 0.1.14 ships the fix and leaves it out | server |
 | 0022 | Credits next to the limits: the Codex credit balance, Claude extra usage spent against its monthly cap and the Antigravity AI credit balance (`agy -p "/credits"`, accepted only when it spent no turn); not in 0.1.12 | web, server, contracts, provider-core, shared |
-| 0023 | One Antigravity account across machines: the limits carry a hash of the signed-in email from agy's sign-in file | server |
-| 0024 | Keybindings: an idle Ctrl+Enter only sends on Windows and Linux, migrated keybinding files keep the defaults' order, conditional overlaps are flagged, and Settings → Keybindings finds shortcuts by recording keys, built-in ones included; Ctrl+Enter defaults only on 0.1.15, not in 0.1.12 | web, server, shared |
+| 0023 | One Antigravity account across machines: the limits carry a hash of the signed-in email from agy's sign-in file. 0.1.17 matches the active login itself and omits this patch | server |
+| 0024 | Keybindings: an idle Ctrl+Enter only sends on Windows and Linux, migrated keybinding files keep the defaults' order, conditional overlaps are flagged, and Settings → Keybindings finds shortcuts by recording keys, built-in ones included; Ctrl+Enter defaults from 0.1.15, not in 0.1.12 | web, server, shared |
 | 0025 | Claude on macOS: the default binary is the newest CLI that Claude Desktop installed | server |
 | 0026 | Codex on Windows: run the CLI inside the installed Codex app when `codex` is not on PATH or the configured app folder is gone | server |
 | 0027 | Usage limits: a machine that reports only an account's credential joins the row of the email that credential belongs to | shared |

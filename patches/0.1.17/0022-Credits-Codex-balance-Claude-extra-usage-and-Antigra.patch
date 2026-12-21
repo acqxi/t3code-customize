@@ -1,0 +1,1708 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:54:32 +0800
+Subject: [PATCH] Credits: Codex balance, Claude extra usage and Antigravity
+ credits
+
+Read credits with the same private credential copy as usage and recheck the active login before publishing.
+---
+ .../provider/antigravityUsageLimits.test.ts   | 167 +++++++++++++++++-
+ .../src/provider/antigravityUsageLimits.ts    | 153 ++++++++++++----
+ .../src/provider/claudeUsageLimits.test.ts    |  89 ++++++++++
+ apps/server/src/provider/claudeUsageLimits.ts |  79 ++++++++-
+ .../src/provider/codexUsageLimits.test.ts     |  51 ++++++
+ apps/server/src/provider/codexUsageLimits.ts  |  39 +++-
+ apps/server/src/usage/cliproxyApi.ts          |   1 +
+ .../components/chat/ComposerUsageLimits.tsx   |   4 +
+ .../components/chat/ThreadDetailsUsage.tsx    |  25 +++
+ .../usage/ProviderCreditsDisplay.tsx          |  50 ++++++
+ .../components/usage/UsageLimitsPooled.tsx    |  15 ++
+ .../components/usage/providerCredits.test.ts  |  39 ++++
+ .../src/components/usage/providerCredits.ts   |  50 ++++++
+ apps/web/src/i18n/translations/de.json        |   4 +
+ apps/web/src/i18n/translations/en.json        |   4 +
+ apps/web/src/i18n/translations/es.json        |   4 +
+ apps/web/src/i18n/translations/fr.json        |   4 +
+ apps/web/src/i18n/translations/ja.json        |   4 +
+ apps/web/src/i18n/translations/ko.json        |   4 +
+ apps/web/src/i18n/translations/pl.json        |   4 +
+ apps/web/src/i18n/translations/pt-BR.json     |   4 +
+ apps/web/src/i18n/translations/ru.json        |   4 +
+ apps/web/src/i18n/translations/sv.json        |   4 +
+ apps/web/src/i18n/translations/zh.json        |   4 +
+ packages/contracts/src/providerUsageLimits.ts |  22 ++-
+ .../src/server/managedProvider.ts             |  19 +-
+ .../src/server/usageLimits.test.ts            |  41 +++++
+ .../provider-core/src/server/usageLimits.ts   |  30 +++-
+ packages/shared/src/usageLimits.test.ts       |  33 ++++
+ packages/shared/src/usageLimits.ts            |   3 +
+ 30 files changed, 889 insertions(+), 65 deletions(-)
+ create mode 100644 apps/web/src/components/usage/ProviderCreditsDisplay.tsx
+ create mode 100644 apps/web/src/components/usage/providerCredits.test.ts
+ create mode 100644 apps/web/src/components/usage/providerCredits.ts
+
+diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
+index efa6780c2c..1d3d8fa65b 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.test.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.test.ts
+@@ -7,7 +7,13 @@ import * as Layer from "effect/Layer";
+ import * as Path from "effect/Path";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ 
+-import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
++import * as TestClock from "effect/testing/TestClock";
++
++import {
++  antigravityCreditsOutputToCredits,
++  antigravityCreditsSpentTurn,
++  makeAntigravityUsageProbe,
++} from "./antigravityUsageLimits.ts";
+ 
+ // Recorded from `agy usage --json` 1.5.22 (descriptions trimmed).
+ const USAGE_OUTPUT = {
+@@ -60,7 +66,21 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+ 
+ const writeLoginLog = `echo 'I1213 18:43:30.899282       1 server_oauth.go:314] applyAuthResult: email=person@x.com, authMethod=consumer, quotaProject=' > "$2"`;
+ 
+-const probeWith = Effect.fn("probeWith")(function* (input: {
++// Shape of `agy -p "/credits" --output-format json` from the 1.5 CLI.
++const CREDITS_OUTPUT = {
++  conversation_id: "",
++  status: "SUCCESS",
++  response: "Remaining credits\t1250\n",
++  duration_seconds: 0,
++  num_turns: 0,
++  usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
++  command: {
++    name: "credits",
++    data: { remaining_credits: 1250, upgrade_uri: "https://example.test" },
++  },
++};
++
++const makeProbe = Effect.fn("makeProbe")(function* (input: {
+   readonly script: string;
+   readonly version?: string | null;
+   readonly signedIn?: boolean;
+@@ -97,13 +117,16 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
+   return { ...usage, profileDirectory };
+ });
+ 
++const probeWith = (input: Parameters<typeof makeProbe>[0]) =>
++  makeProbe(input).pipe(Effect.flatMap((usage) => usage.probe));
++
+ // The fake agy is a POSIX shell script.
+ describe("Antigravity usage limits", () => {
+   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
+     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+-        const usage = yield* probeWith({
++        const usage = yield* makeProbe({
+           script: [
+             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+             `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
+@@ -154,7 +177,7 @@ describe("Antigravity usage limits", () => {
+     it.effect("discards an in-flight reading when an email-less token is replaced", () =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+-        const usage = yield* probeWith({
++        const usage = yield* makeProbe({
+           script: [
+             'if grep -q instance-token "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; then',
+             '  echo replacement > "$(dirname "$0")/profile/antigravity-acp/antigravity-oauth-token"',
+@@ -173,7 +196,7 @@ describe("Antigravity usage limits", () => {
+     it.effect("requires sign-in without probing the user's home when no profile token exists", () =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+-        const usage = yield* probeWith({
++        const usage = yield* makeProbe({
+           signedIn: false,
+           script: "exit 9",
+         });
+@@ -249,7 +272,7 @@ describe("Antigravity usage limits", () => {
+     it.effect("uses the active unified sign-in even when the old account is still on disk", () =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+-        const usage = yield* probeWith({
++        const usage = yield* makeProbe({
+           unified: true,
+           version: "1.5.30",
+           script: [
+@@ -264,6 +287,86 @@ describe("Antigravity usage limits", () => {
+         expect(yield* usage.accountEmail).toBe("active@example.com");
+       }).pipe(Effect.scoped),
+     );
++    it.effect("reads Google AI credits with a turn-free `/credits` after the limits", () =>
++      Effect.gen(function* () {
++        if (yield* HostProcess.isWindows) return;
++        const limits = yield* probeWith({
++          script: [
++            `if [ "$1" = "--log-file" ]; then shift 2; fi`,
++            `if [ "$1 $2" = "usage --json" ]; then printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}; exit 0; fi`,
++            `[ "$1 $2 $3 $4" = "-p /credits --output-format json" ] || exit 9`,
++            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
++            `printf '%s' ${shellQuote(JSON.stringify(CREDITS_OUTPUT))}`,
++          ].join("\n"),
++        });
++        expect(limits.unavailable).toBeUndefined();
++        expect(limits.windows).toHaveLength(3);
++        expect(limits.credits).toEqual({ unit: "credits", balance: 1250 });
++      }).pipe(Effect.scoped),
++    );
++
++    it.effect("stops asking for credits once `/credits` runs a turn, and keeps the limits", () =>
++      Effect.gen(function* () {
++        if (yield* HostProcess.isWindows) return;
++        const fs = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const calls = path.join(yield* fs.makeTempDirectoryScoped(), "calls");
++        const turn = { ...CREDITS_OUTPUT, num_turns: 1, command: undefined };
++        const usage = yield* makeProbe({
++          script: [
++            `if [ "$1" = "--log-file" ]; then shift 2; fi`,
++            `echo "$1 $2" >> ${shellQuote(calls)}`,
++            `if [ "$1 $2" = "usage --json" ]; then printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}; exit 0; fi`,
++            `printf '%s' ${shellQuote(JSON.stringify(turn))}`,
++          ].join("\n"),
++        });
++        const first = yield* usage.probe;
++        const second = yield* usage.probe;
++        for (const limits of [first, second]) {
++          expect(limits.unavailable).toBeUndefined();
++          expect(limits.windows).toHaveLength(3);
++          expect(limits.credits).toBeUndefined();
++        }
++        expect((yield* fs.readFileString(calls)).trim().split("\n")).toEqual([
++          "usage --json",
++          "-p /credits",
++          "usage --json",
++        ]);
++      }).pipe(Effect.scoped),
++    );
++
++    it.effect("retries `/credits` an hour after an ordinary failure", () =>
++      Effect.gen(function* () {
++        if (yield* HostProcess.isWindows) return;
++        const fs = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const dir = yield* fs.makeTempDirectoryScoped();
++        const calls = path.join(dir, "calls");
++        const failed = path.join(dir, "failed");
++        const usage = yield* makeProbe({
++          script: [
++            `if [ "$1" = "--log-file" ]; then shift 2; fi`,
++            `echo "$1 $2" >> ${shellQuote(calls)}`,
++            `if [ "$1 $2" = "usage --json" ]; then printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}; exit 0; fi`,
++            `if [ ! -e ${shellQuote(failed)} ]; then : > ${shellQuote(failed)}; echo 'network unreachable' >&2; exit 1; fi`,
++            `printf '%s' ${shellQuote(JSON.stringify(CREDITS_OUTPUT))}`,
++          ].join("\n"),
++        });
++        expect((yield* usage.probe).credits).toBeUndefined();
++        expect((yield* usage.probe).credits).toBeUndefined();
++        yield* TestClock.adjust("61 minutes");
++        const later = yield* usage.probe;
++        expect(later.windows).toHaveLength(3);
++        expect(later.credits).toEqual({ unit: "credits", balance: 1250 });
++        expect((yield* fs.readFileString(calls)).trim().split("\n")).toEqual([
++          "usage --json",
++          "-p /credits",
++          "usage --json",
++          "usage --json",
++          "-p /credits",
++        ]);
++      }).pipe(Effect.scoped),
++    );
+ 
+     it.effect("groups Gemini 5-hour and weekly ahead of Claude and GPT windows", () =>
+       Effect.gen(function* () {
+@@ -298,7 +401,7 @@ describe("Antigravity usage limits", () => {
+             },
+           },
+         };
+-        const usage = yield* probeWith({
++        const usage = yield* makeProbe({
+           script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+         });
+         const limits = yield* usage.probe;
+@@ -342,7 +445,7 @@ describe("Antigravity usage limits", () => {
+     ])("reports $name as unavailable", ({ script, version, expected }) =>
+       Effect.gen(function* () {
+         if (yield* HostProcess.isWindows) return;
+-        const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
++        const usage = yield* makeProbe({ script, ...(version === undefined ? {} : { version }) });
+         const limits = yield* usage.probe;
+         expect(limits.windows).toEqual([]);
+         expect(limits.unavailable).toMatchObject(expected);
+@@ -391,3 +494,51 @@ describe("Antigravity usage limits", () => {
+     );
+   });
+ });
++
++describe("antigravityCreditsSpentTurn", () => {
++  it("tells a spent turn from an ordinary failure", () => {
++    expect(antigravityCreditsSpentTurn(JSON.stringify({ ...CREDITS_OUTPUT, num_turns: 1 }))).toBe(
++      true,
++    );
++    expect(
++      antigravityCreditsSpentTurn(
++        JSON.stringify({ num_turns: 0, usage: { total_tokens: 812 }, response: "Here is…" }),
++      ),
++    ).toBe(true);
++    expect(antigravityCreditsSpentTurn(JSON.stringify(CREDITS_OUTPUT))).toBe(false);
++    expect(
++      antigravityCreditsSpentTurn(
++        JSON.stringify({ ...CREDITS_OUTPUT, status: "ERROR", usage: { total_tokens: 3 } }),
++      ),
++    ).toBe(false);
++    expect(antigravityCreditsSpentTurn("")).toBe(false);
++    expect(antigravityCreditsSpentTurn("Error: network unreachable")).toBe(false);
++  });
++});
++
++describe("antigravityCreditsOutputToCredits", () => {
++  it("reads the balance only from a turn-free /credits answer", () => {
++    expect(antigravityCreditsOutputToCredits(JSON.stringify(CREDITS_OUTPUT))).toEqual({
++      unit: "credits",
++      balance: 1250,
++    });
++    expect(
++      antigravityCreditsOutputToCredits(
++        JSON.stringify({
++          ...CREDITS_OUTPUT,
++          command: { name: "credits", data: { remaining_credits: 0 } },
++        }),
++      ),
++    ).toEqual({ unit: "credits", balance: 0 });
++    for (const output of [
++      { ...CREDITS_OUTPUT, num_turns: 1 },
++      { ...CREDITS_OUTPUT, status: "ERROR" },
++      { ...CREDITS_OUTPUT, command: { name: "usage", data: { remaining_credits: 3 } } },
++      { ...CREDITS_OUTPUT, command: { name: "credits", data: {} } },
++      { ...CREDITS_OUTPUT, command: { name: "credits", data: { remaining_credits: -1 } } },
++    ]) {
++      expect(antigravityCreditsOutputToCredits(JSON.stringify(output))).toBeUndefined();
++    }
++    expect(antigravityCreditsOutputToCredits("The model answered in prose.")).toBeUndefined();
++  });
++});
+diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/src/provider/antigravityUsageLimits.ts
+index 5f5df47fc2..8c9efb2251 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.ts
+@@ -1,6 +1,7 @@
+ import {
+   ProviderDriverKind,
+   type AntigravitySettings,
++  type ServerProviderCredits,
+   type ServerProviderUsageLimits,
+   type ServerProviderUsageWindow,
+ } from "@t3tools/contracts";
+@@ -9,6 +10,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
+ import { resolveSpawnCommand } from "@t3tools/shared/shell";
+ import { sortUsageWindows } from "@t3tools/shared/usageLimits";
+ import * as Digest from "effect/crypto/Digest";
++import * as Clock from "effect/Clock";
+ import * as DateTime from "effect/DateTime";
+ import * as Effect from "effect/Effect";
+ import * as Hex from "effect/encoding/Hex";
+@@ -68,6 +70,52 @@ const decodeTokenEmail = Schema.decodeUnknownOption(
+   Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+ );
+ 
++/**
++ * `/credits` under `-p` is a read-only slash command: agy answers it without an agent turn or
++ * quota. A turn count above zero means agy took the text as a prompt instead.
++ */
++export const ANTIGRAVITY_CREDITS_ARGS = ["-p", "/credits", "--output-format", "json"] as const;
++
++const CreditsOutput = Schema.Struct({
++  status: Schema.Literal("SUCCESS"),
++  num_turns: Schema.Literal(0),
++  command: Schema.Struct({
++    name: Schema.Literal("credits"),
++    data: Schema.Struct({ remaining_credits: Schema.Number }),
++  }),
++});
++const decodeCreditsOutput = Schema.decodeUnknownOption(Schema.fromJsonString(CreditsOutput));
++
++/** Google AI credits left, or nothing when the output is not a turn-free `/credits` answer. */
++export function antigravityCreditsOutputToCredits(
++  stdout: string,
++): ServerProviderCredits | undefined {
++  const decoded = Option.getOrUndefined(decodeCreditsOutput(stdout.trim()));
++  const balance = decoded?.command.data.remaining_credits;
++  return balance !== undefined && Number.isFinite(balance) && balance >= 0
++    ? { unit: "credits", balance }
++    : undefined;
++}
++
++const CreditsRun = Schema.Struct({
++  num_turns: Schema.optional(Schema.Number),
++  command: Schema.optional(Schema.Struct({ name: Schema.optional(Schema.String) })),
++  usage: Schema.optional(Schema.Struct({ total_tokens: Schema.optional(Schema.Number) })),
++});
++const decodeCreditsRun = Schema.decodeUnknownOption(Schema.fromJsonString(CreditsRun));
++
++/** True when agy took `/credits` as a prompt and spent a turn or tokens on it. */
++export function antigravityCreditsSpentTurn(stdout: string): boolean {
++  const run = Option.getOrUndefined(decodeCreditsRun(stdout.trim()));
++  if (run === undefined) return false;
++  const turns = run.num_turns ?? 0;
++  if (turns > 0) return true;
++  return run.command?.name !== "credits" && (run.usage?.total_tokens ?? 0) > 0;
++}
++
++/** After an ordinary failure, `/credits` waits this long before it is asked again. */
++const CREDITS_RETRY_MS = 60 * 60_000;
++
+ const WINDOWS: Record<
+   string,
+   { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
+@@ -185,6 +233,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     })
+     .pipe(Effect.ignore);
+ 
++  // Set for the life of this probe once `/credits` spends a turn; a failure only backs off.
++  let creditsOff = false;
++  let creditsRetryAtMs = 0;
++
+   const read = Effect.gen(function* () {
+     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+     // API-key and Agent Platform sign-ins have no account quota.
+@@ -225,37 +277,43 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     const stored = yield* tokenIdentity(copy);
+     const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
+     const args = ["--log-file", logFile, "usage", "--json"];
+-    const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
+-    const child = yield* spawner.spawn(
+-      ChildProcess.make(resolved.command, resolved.args, {
+-        cwd: usageHome,
+-        env,
+-        extendEnv: false,
+-        shell: resolved.shell,
+-        stdin: "ignore",
+-      }),
+-    );
+-    const [stdout, stderr, exitCode] = yield* Effect.all(
+-      [
+-        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+-        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+-        child.exitCode,
+-      ],
+-      { concurrency: "unbounded" },
+-    );
+-
+-    // The CLI used a private copy. A session may have replaced the original while it ran,
+-    // even when neither credential carries an email.
+-    if (
+-      (yield* activeToken) !== token ||
+-      (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint
+-    ) {
+-      lastRead = undefined;
+-      return yield* Effect.fail("credentialChanged" as const);
+-    }
++    const run = Effect.fn("antigravityUsage.run")(function* (args: ReadonlyArray<string>) {
++      const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
++      const child = yield* spawner.spawn(
++        ChildProcess.make(resolved.command, resolved.args, {
++          cwd: usageHome,
++          env,
++          extendEnv: false,
++          shell: resolved.shell,
++          stdin: "ignore",
++        }),
++      );
++      const [stdout, stderr, exitCode] = yield* Effect.all(
++        [
++          collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
++          collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
++          child.exitCode,
++        ],
++        { concurrency: "unbounded" },
++      );
++      return { stdout: stdout.text, stderr: stderr.text, exitCode: Number(exitCode) };
++    }, Effect.scoped);
++    const { stdout, stderr, exitCode } = yield* run(args).pipe(Effect.timeout(PROBE_TIMEOUT_MS));
++    const validate = Effect.fnUntraced(function* () {
++      // The CLI used a private copy. A session may have replaced the original while it ran,
++      // even when neither credential carries an email.
++      if (
++        (yield* activeToken) !== token ||
++        (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint
++      ) {
++        lastRead = undefined;
++        return yield* Effect.fail("credentialChanged" as const);
++      }
++    });
++    yield* validate();
+     if (Number(exitCode) === 0) {
+-      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
+-      if (!limits.windows.length) return limits;
++      const reading = antigravityUsageOutputToLimits(stdout, checkedAt);
++      if (!reading.windows.length) return reading;
+ 
+       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
+       const log = yield* collectUint8StreamText({
+@@ -265,10 +323,32 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+         log?.text.match(
+           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
+         )?.[1] ?? stored.email;
++      const limits = { ...reading, cliEmail: email };
++      const nowMs = yield* Clock.currentTimeMillis;
++      if (limits.unavailable || creditsOff || nowMs < creditsRetryAtMs) {
++        lastRead = { token, fingerprint: stored.fingerprint, email };
++        return limits;
++      }
++      const result = yield* run(ANTIGRAVITY_CREDITS_ARGS).pipe(
++        Effect.timeout("15 seconds"),
++        Effect.orElseSucceed(() => undefined),
++      );
++      yield* validate();
+       lastRead = { token, fingerprint: stored.fingerprint, email };
+-      return { ...limits, cliEmail: email };
++      const credits =
++        result?.exitCode === 0 ? antigravityCreditsOutputToCredits(result.stdout) : undefined;
++      if (credits) return { ...limits, credits };
++      if (result !== undefined && antigravityCreditsSpentTurn(result.stdout)) {
++        // A spent turn means agy took the text as a prompt; asking again would cost quota.
++        creditsOff = true;
++        yield* Effect.logWarning("Antigravity credits read stopped: agy ran /credits as a prompt.");
++      } else {
++        creditsRetryAtMs = nowMs + CREDITS_RETRY_MS;
++        yield* Effect.logWarning("Antigravity credits read failed; retrying in an hour.");
++      }
++      return limits;
+     }
+-    if (/please sign in/i.test(stderr.text)) {
++    if (/please sign in/i.test(stderr)) {
+       lastRead = undefined;
+       return makeUnavailableUsageLimits({
+         checkedAt,
+@@ -277,16 +357,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+       });
+     }
+     // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
+-    if (/unexpected argument "usage"/.test(stderr.text)) {
++    if (/unexpected argument "usage"/.test(stderr)) {
+       return makeUnavailableUsageLimits({
+         checkedAt,
+         reason: "unsupported",
+         message: UPDATE_MESSAGE,
+       });
+     }
+-    return yield* Effect.logWarning("Antigravity usage read failed.", {
+-      exitCode: Number(exitCode),
+-    }).pipe(
++    return yield* Effect.logWarning("Antigravity usage read failed.", { exitCode }).pipe(
+       Effect.as(
+         makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
+       ),
+@@ -297,7 +375,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     probe: read.pipe(
+       Effect.scoped,
+       Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
+-      Effect.timeout(PROBE_TIMEOUT_MS),
++      // 30 seconds for the usage read, then at most 15 for credits.
++      Effect.timeout("45 seconds"),
+       Effect.catch(() =>
+         Effect.map(DateTime.now, (now) =>
+           makeUnavailableUsageLimits({
+diff --git a/apps/server/src/provider/claudeUsageLimits.test.ts b/apps/server/src/provider/claudeUsageLimits.test.ts
+index d714356ea2..2e52343bce 100644
+--- a/apps/server/src/provider/claudeUsageLimits.test.ts
++++ b/apps/server/src/provider/claudeUsageLimits.test.ts
+@@ -1,6 +1,7 @@
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  claudeExtraUsageCredits,
+   claudeOAuthUsageToLimits,
+   claudeRateLimitEventToUpdate,
+   claudeUsageResponseToLimits,
+@@ -106,6 +107,7 @@ describe("claudeUsageResponseToLimits", () => {
+       {
+         checkedAt,
+         windows: [monthlyWindow],
++        credits: { unit: "USD", exponent: 2, used: 4_631, limit: 50_000, period: "monthly" },
+       },
+     );
+     const response = {
+@@ -313,3 +315,90 @@ describe("claudeOAuthUsageToLimits", () => {
+     ]);
+   });
+ });
++
++describe("claudeExtraUsageCredits", () => {
++  it("reads this month's extra usage in minor units of its currency", () => {
++    expect(
++      claudeExtraUsageCredits({
++        extra_usage: {
++          is_enabled: true,
++          monthly_limit: 5000,
++          used_credits: 1234,
++          utilization: 24.68,
++          currency: "usd",
++        },
++      }),
++    ).toEqual({ unit: "USD", exponent: 2, used: 1234, limit: 5000, period: "monthly" });
++    expect(
++      claudeExtraUsageCredits({
++        extra_usage: {
++          is_enabled: true,
++          monthly_limit: null,
++          used_credits: 300,
++          utilization: null,
++          currency: "JPY",
++        },
++      }),
++    ).toEqual({ unit: "JPY", exponent: 0, used: 300, period: "monthly" });
++  });
++
++  it("assumes USD without a currency and shows spend that a disabled budget recorded", () => {
++    expect(
++      claudeExtraUsageCredits({
++        extra_usage: {
++          is_enabled: false,
++          monthly_limit: 2000,
++          used_credits: 2000,
++          utilization: 100,
++        },
++      }),
++    ).toEqual({ unit: "USD", exponent: 2, used: 2000, limit: 2000, period: "monthly" });
++    expect(
++      claudeExtraUsageCredits({
++        extra_usage: { is_enabled: false, monthly_limit: null, used_credits: 0, utilization: null },
++      }),
++    ).toBeUndefined();
++    expect(claudeExtraUsageCredits({ extra_usage: null })).toBeUndefined();
++    expect(
++      claudeExtraUsageCredits({
++        extra_usage: { is_enabled: true, monthly_limit: 10, used_credits: 1, currency: "NOPE!" },
++      }),
++    ).toBeUndefined();
++  });
++
++  it("prefers a consistent spend budget", () => {
++    const money = (amount_minor: number) => ({ amount_minor, currency: "EUR", exponent: 2 });
++    expect(
++      claudeExtraUsageCredits({
++        spend: { enabled: true, used: money(150), limit: money(10000) },
++        extra_usage: { is_enabled: true, monthly_limit: 1, used_credits: 1, utilization: 100 },
++      }),
++    ).toEqual({ unit: "EUR", exponent: 2, used: 150, limit: 10000, period: "monthly" });
++  });
++
++  it("puts the credits on both the get_usage and the OAuth readings", () => {
++    const extra_usage = {
++      is_enabled: true,
++      monthly_limit: 5000,
++      used_credits: 100,
++      utilization: 2,
++    };
++    const expected = { unit: "USD", exponent: 2, used: 100, limit: 5000, period: "monthly" };
++    expect(
++      claudeUsageResponseToLimits({
++        checkedAt,
++        response: {
++          rate_limits_available: true,
++          rate_limits: { five_hour: { utilization: 1, resets_at: null }, extra_usage },
++        },
++      }).limits.credits,
++    ).toEqual(expected);
++    expect(
++      claudeOAuthUsageToLimits({
++        checkedAt,
++        names: noNames,
++        response: { five_hour: { utilization: 1, resets_at: null }, extra_usage },
++      })?.credits,
++    ).toEqual(expected);
++  });
++});
+diff --git a/apps/server/src/provider/claudeUsageLimits.ts b/apps/server/src/provider/claudeUsageLimits.ts
+index 0c16bd9de7..d8ea85cb64 100644
+--- a/apps/server/src/provider/claudeUsageLimits.ts
++++ b/apps/server/src/provider/claudeUsageLimits.ts
+@@ -1,6 +1,7 @@
+ import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+ import type {
+   ProviderUsageLimitsUpdate,
++  ServerProviderCredits,
+   ServerProviderUsageLimits,
+   ServerProviderUsageWindow,
+ } from "@t3tools/contracts";
+@@ -41,6 +42,70 @@ const decodeSpendBudget = Schema.decodeUnknownOption(
+   Schema.Struct({ enabled: Schema.Boolean, used: SpendMoney, limit: SpendMoney }),
+ );
+ 
++const ExtraUsage = Schema.Struct({
++  is_enabled: Schema.Boolean,
++  monthly_limit: Schema.optional(Schema.NullOr(Schema.Number)),
++  used_credits: Schema.optional(Schema.NullOr(Schema.Number)),
++  currency: Schema.optional(Schema.NullOr(Schema.String)),
++  decimal_places: Schema.optional(
++    Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
++  ),
++});
++const decodeExtraUsage = Schema.decodeUnknownOption(ExtraUsage);
++
++const isAmount = (value: number | null | undefined): value is number =>
++  typeof value === "number" && Number.isFinite(value) && value >= 0;
++
++/** Minor-unit digits of a currency, such as 2 for USD and 0 for JPY. */
++function currencyExponent(currency: string): number | undefined {
++  try {
++    return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions()
++      .maximumFractionDigits;
++  } catch {
++    return undefined;
++  }
++}
++
++/**
++ * This month's extra usage in minor units, preferring a consistent spend budget. A disabled one
++ * still shows what it spent, since Claude turns it off once it cannot cover sends. Without a
++ * currency it is USD; `decimal_places`, when present, gives the minor-unit digits.
++ */
++export function claudeExtraUsageCredits(rateLimits: object): ServerProviderCredits | undefined {
++  const raw = rateLimits as { readonly spend?: unknown; readonly extra_usage?: unknown };
++  const spend = Option.getOrUndefined(decodeSpendBudget(raw.spend));
++  if (
++    spend &&
++    spend.used.currency.trim().length > 0 &&
++    spend.used.currency.trim() === spend.limit.currency.trim() &&
++    spend.used.exponent === spend.limit.exponent &&
++    (spend.enabled || spend.used.amount_minor > 0)
++  ) {
++    return {
++      unit: spend.used.currency.trim().toUpperCase(),
++      exponent: spend.used.exponent,
++      used: spend.used.amount_minor,
++      limit: spend.limit.amount_minor,
++      period: "monthly",
++    };
++  }
++  const extra = Option.getOrUndefined(decodeExtraUsage(raw.extra_usage));
++  if (!extra) return undefined;
++  const used = isAmount(extra.used_credits) ? extra.used_credits : undefined;
++  if (!extra.is_enabled && !(used !== undefined && used > 0)) return undefined;
++  const unit = extra.currency?.trim().toUpperCase() || "USD";
++  const currencyDigits = currencyExponent(unit);
++  if (currencyDigits === undefined) return undefined;
++  const exponent = extra.decimal_places ?? currencyDigits;
++  return {
++    unit,
++    exponent,
++    used: used ?? 0,
++    ...(isAmount(extra.monthly_limit) ? { limit: extra.monthly_limit } : {}),
++    period: "monthly",
++  };
++}
++
+ export interface ClaudeScopedLimitNames {
+   readonly overageIncluded: string | undefined;
+ }
+@@ -254,10 +319,12 @@ export function claudeUsageResponseToLimits(input: {
+       usedPercent: spendPercent,
+     });
+   }
++  const credits = claudeExtraUsageCredits(response.rate_limits);
+   return {
+     limits: {
+       ...makeUsageLimits({ checkedAt, windows }),
+       ...(extra?.is_enabled && extra.monthly_limit === 0 ? { zeroSpendCap: true } : {}),
++      ...(credits ? { credits } : {}),
+     },
+     names: { overageIncluded },
+   };
+@@ -332,10 +399,14 @@ export function claudeOAuthUsageToLimits(input: {
+       );
+     }
+   }
++  const credits = claudeExtraUsageCredits(response);
+   return windows.length > 0
+-    ? makeUsageLimits({
+-        checkedAt: input.checkedAt,
+-        windows: windows.map((window) => ({ ...window, checkedAt: input.checkedAt })),
+-      })
++    ? {
++        ...makeUsageLimits({
++          checkedAt: input.checkedAt,
++          windows: windows.map((window) => ({ ...window, checkedAt: input.checkedAt })),
++        }),
++        ...(credits ? { credits } : {}),
++      }
+     : undefined;
+ }
+diff --git a/apps/server/src/provider/codexUsageLimits.test.ts b/apps/server/src/provider/codexUsageLimits.test.ts
+index 1aa83cfd91..17b2dff062 100644
+--- a/apps/server/src/provider/codexUsageLimits.test.ts
++++ b/apps/server/src/provider/codexUsageLimits.test.ts
+@@ -4,6 +4,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  codexCreditsToContract,
+   codexMessageResetAt,
+   codexRateLimitsToLimits,
+   codexRateLimitsToUpdate,
+@@ -257,3 +258,53 @@ describe("codexMessageResetAt", () => {
+     }
+   });
+ });
++
++describe("Codex credits", () => {
++  it("reads a balance, unlimited credits, and no credits", () => {
++    expect(
++      codexCreditsToContract({ hasCredits: true, unlimited: false, balance: "1234.5600000000" }),
++    ).toEqual({ unit: "credits", balance: 1234.56 });
++    expect(codexCreditsToContract({ hasCredits: false, unlimited: true, balance: null })).toEqual({
++      unit: "credits",
++      unlimited: true,
++    });
++    expect(
++      codexCreditsToContract({ hasCredits: false, unlimited: false, balance: "0" }),
++    ).toBeUndefined();
++    expect(codexCreditsToContract({ hasCredits: true, unlimited: false })).toBeUndefined();
++    for (const balance of [null, "", "abc", "-3"]) {
++      expect(
++        codexCreditsToContract({ hasCredits: true, unlimited: false, balance }),
++      ).toBeUndefined();
++    }
++    expect(codexCreditsToContract(null)).toBeUndefined();
++  });
++
++  it("carries the main allowance's credits into the limits", () => {
++    const limits = codexRateLimitsToLimits({
++      checkedAt,
++      snapshot: {
++        limitId: "codex",
++        primary: { usedPercent: 10, windowDurationMins: 300 },
++        credits: { hasCredits: true, unlimited: false, balance: "500" },
++      },
++    });
++    expect(limits.credits).toEqual({ unit: "credits", balance: 500 });
++  });
++
++  it("sends credits in an update only when they change, and merges them like other fields", () => {
++    const previous = {
++      limitId: "codex",
++      primary: { usedPercent: 10, windowDurationMins: 300 },
++      credits: { hasCredits: true, unlimited: false, balance: "500" },
++    };
++    expect(codexRateLimitsToUpdate(previous, previous)).toBeUndefined();
++    const spent = { ...previous, credits: { hasCredits: true, unlimited: false, balance: "480" } };
++    expect(codexRateLimitsToUpdate(spent, previous)).toEqual({
++      windows: [],
++      credits: { unit: "credits", balance: 480 },
++    });
++    expect(mergeCodexRateLimits(previous, { limitId: "codex" })?.credits).toEqual(previous.credits);
++    expect(mergeCodexRateLimits(previous, spent)?.credits).toEqual(spent.credits);
++  });
++});
+diff --git a/apps/server/src/provider/codexUsageLimits.ts b/apps/server/src/provider/codexUsageLimits.ts
+index b911bdeca7..ea45f36efc 100644
+--- a/apps/server/src/provider/codexUsageLimits.ts
++++ b/apps/server/src/provider/codexUsageLimits.ts
+@@ -1,5 +1,6 @@
+ import type {
+   ProviderUsageLimitsUpdate,
++  ServerProviderCredits,
+   ServerProviderResetCredits,
+   ServerProviderUsageLimits,
+   ServerProviderUsageWindow,
+@@ -8,7 +9,11 @@ import * as DateTime from "effect/DateTime";
+ import * as Option from "effect/Option";
+ import type * as CodexErrors from "effect-codex-app-server/errors";
+ 
+-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
++import {
++  clampPercent,
++  makeUsageLimits,
++  usageCreditsEqual,
++} from "@t3tools/provider-core/server/usageLimits";
+ import { planUsageWindows } from "@t3tools/shared/usageLimits";
+ 
+ interface CodexRateLimitWindow {
+@@ -27,6 +32,12 @@ export interface CodexRateLimitSnapshot {
+     readonly remainingPercent: number;
+     readonly resetsAt: number;
+   } | null;
++  /** ChatGPT credits spent once plan limits run out; `balance` is a decimal string of credits. */
++  readonly credits?: {
++    readonly hasCredits: boolean;
++    readonly unlimited: boolean;
++    readonly balance?: string | null;
++  } | null;
+ }
+ 
+ export interface CodexResetCreditsSummary {
+@@ -101,6 +112,17 @@ function codexRateLimitsToWindows(
+   return windows;
+ }
+ 
++/** An account without credits reports none rather than a zero balance. */
++export function codexCreditsToContract(
++  credits: CodexRateLimitSnapshot["credits"],
++): ServerProviderCredits | undefined {
++  if (!credits) return undefined;
++  if (credits.unlimited) return { unit: "credits", unlimited: true };
++  if (!credits.hasCredits) return undefined;
++  const balance = Number(credits.balance?.trim() || Number.NaN);
++  return Number.isFinite(balance) && balance >= 0 ? { unit: "credits", balance } : undefined;
++}
++
+ function codexResetCreditsToContract(
+   summary: CodexResetCreditsSummary | null | undefined,
+ ): ServerProviderResetCredits | undefined {
+@@ -127,16 +149,16 @@ export function codexRateLimitsToLimits(input: {
+   readonly checkedAt: string;
+ }): ServerProviderUsageLimits {
+   const resetCredits = codexResetCreditsToContract(input.resetCredits);
+-  const windows = codexRateLimitsToWindows(
+-    input.rateLimitsByLimitId?.codex ?? input.snapshot,
+-    "account",
+-  );
++  const snapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
++  const windows = codexRateLimitsToWindows(snapshot, "account");
++  const credits = codexCreditsToContract(snapshot.credits ?? input.snapshot.credits);
+   return {
+     ...makeUsageLimits({
+       checkedAt: input.checkedAt,
+       windows,
+     }),
+     ...(resetCredits ? { resetCredits } : {}),
++    ...(credits ? { credits } : {}),
+   };
+ }
+ 
+@@ -156,7 +178,11 @@ export function codexRateLimitsToUpdate(
+       existing.windowDurationMins !== window.windowDurationMins
+     );
+   });
+-  return windows.length > 0 ? { windows } : undefined;
++  const credits = codexCreditsToContract(snapshot.credits);
++  const creditsChanged =
++    credits !== undefined && !usageCreditsEqual(credits, codexCreditsToContract(previous?.credits));
++  if (windows.length === 0 && !creditsChanged) return undefined;
++  return { windows, ...(creditsChanged ? { credits } : {}) };
+ }
+ 
+ export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
+@@ -190,6 +216,7 @@ export function mergeCodexRateLimits(
+     ...(update.primary !== undefined ? { primary: update.primary } : {}),
+     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
+     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
++    ...(update.credits !== undefined ? { credits: update.credits } : {}),
+   };
+ }
+ 
+diff --git a/apps/server/src/usage/cliproxyApi.ts b/apps/server/src/usage/cliproxyApi.ts
+index a034a43dd2..45679562d2 100644
+--- a/apps/server/src/usage/cliproxyApi.ts
++++ b/apps/server/src/usage/cliproxyApi.ts
+@@ -86,6 +86,7 @@ const ClaudeUsage = Schema.Struct({
+         monthly_limit: Schema.NullOr(Schema.Number),
+         used_credits: Schema.NullOr(Schema.Number),
+         utilization: Schema.NullOr(Schema.Number),
++        currency: Schema.optionalKey(Schema.NullOr(Schema.String)),
+       }),
+     ),
+   ),
+diff --git a/apps/web/src/components/chat/ComposerUsageLimits.tsx b/apps/web/src/components/chat/ComposerUsageLimits.tsx
+index e23b407ea0..e02b593483 100644
+--- a/apps/web/src/components/chat/ComposerUsageLimits.tsx
++++ b/apps/web/src/components/chat/ComposerUsageLimits.tsx
+@@ -11,6 +11,7 @@ import { Button } from "../ui/button";
+ import { providerClients } from "../settings/providerDriverMeta";
+ import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
+ import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
++import { ProviderCreditsLine } from "../usage/ProviderCreditsDisplay";
+ import { ComposerBanner } from "./ComposerBanner";
+ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+ 
+@@ -165,6 +166,9 @@ function UsageLimitsBannerBody({
+                   now={now}
+                 />
+               )}
++              {!notice && account.limits.credits ? (
++                <ProviderCreditsLine credits={account.limits.credits} />
++              ) : null}
+               {externalUsage ? (
+                 <Button
+                   size="sm"
+diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+index 67159e8d1b..550fd371ac 100644
+--- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+@@ -18,6 +18,7 @@ import {
+   type EnvironmentId,
+   type ProviderInstanceId,
+   type ServerProvider,
++  type ServerProviderCredits,
+   type ServerProviderUsageWindow,
+   type UsageLimitSourceSnapshots,
+ } from "@t3tools/contracts";
+@@ -53,6 +54,7 @@ import { providerClients } from "../settings/providerDriverMeta";
+ import { Button } from "../ui/button";
+ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { useProviderCreditsText } from "../usage/ProviderCreditsDisplay";
+ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+ import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
+ import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+@@ -386,6 +388,7 @@ function ProviderLimits({
+           </Collapsible>
+         );
+       })}
++      {limits?.credits ? <CreditsRow credits={limits.credits} /> : null}
+     </div>
+   );
+ }
+@@ -448,6 +451,28 @@ function UnreportedRow({
+   );
+ }
+ 
++/** Paid credits as text: a balance left, or this month's extra usage against its cap. */
++function CreditsRow({ credits }: { readonly credits: ServerProviderCredits }) {
++  const gt = useGT();
++  const text = useProviderCreditsText()(credits);
++  if (text === null) return null;
++  const about =
++    credits.used !== undefined
++      ? gt`Extra usage spent this month, beyond the plan's limits.`
++      : gt`Credits left to spend once the plan's limits run out.`;
++  return (
++    <UsageRow
++      label={gt({ context: "paid credits row label" })`Credits`}
++      fill={null}
++      tone={null}
++      value={text}
++      description={[about]}
++      tooltip={<span className="text-foreground">{about}</span>}
++      opensUsage
++    />
++  );
++}
++
+ /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
+ function UsageAccessRow({
+   environmentId,
+diff --git a/apps/web/src/components/usage/ProviderCreditsDisplay.tsx b/apps/web/src/components/usage/ProviderCreditsDisplay.tsx
+new file mode 100644
+index 0000000000..551d261fa5
+--- /dev/null
++++ b/apps/web/src/components/usage/ProviderCreditsDisplay.tsx
+@@ -0,0 +1,50 @@
++import type { ServerProviderCredits } from "@t3tools/contracts";
++import { useGT } from "gt-react";
++import type { ReactNode } from "react";
++
++import { useFormattingLocale } from "../../i18n/I18nProvider";
++import { providerCreditsFigure } from "./providerCredits";
++
++/** "58,547 credits", "$12.34 / $50.00 this month" or "Unlimited"; null when there is nothing to show. */
++export function useProviderCreditsText(): (credits: ServerProviderCredits) => string | null {
++  const gt = useGT();
++  const locale = useFormattingLocale();
++  return (credits) => {
++    const figure = providerCreditsFigure(credits, locale);
++    if (figure === null) return null;
++    switch (figure.kind) {
++      case "unlimited":
++        return gt({ context: "paid credits with no cap" })`Unlimited`;
++      case "balance":
++        return gt({ context: "paid credits left to spend" })`${{ amount: figure.amount }} credits`;
++      case "spend":
++        return figure.limit === null
++          ? gt({ context: "extra usage spent this month" })`${{ used: figure.used }} this month`
++          : gt({
++              context: "extra usage spent this month against its monthly cap",
++            })`${{ used: figure.used }} / ${{ limit: figure.limit }} this month`;
++    }
++  };
++}
++
++/** One "Credits" line under a provider's limit bars; `detail`, such as the account, follows the label. */
++export function ProviderCreditsLine({
++  credits,
++  detail,
++}: {
++  readonly credits: ServerProviderCredits;
++  readonly detail?: ReactNode;
++}) {
++  const gt = useGT();
++  const text = useProviderCreditsText()(credits);
++  if (text === null) return null;
++  return (
++    <div className="flex min-w-0 items-center gap-3 text-xs">
++      <span className="shrink-0 text-muted-foreground">
++        {gt({ context: "paid credits row label" })`Credits`}
++      </span>
++      {detail ? <span className="min-w-0 truncate text-muted-foreground">{detail}</span> : null}
++      <span className="ms-auto font-medium text-foreground tabular-nums">{text}</span>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+index 53431ca529..81eae815c2 100644
+--- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
++++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+@@ -40,6 +40,7 @@ import { OpenAI } from "../Icons";
+ import { Alert, AlertTitle } from "../ui/alert";
+ import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+ import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
++import { ProviderCreditsLine } from "./ProviderCreditsDisplay";
+ import {
+   collectExternalUsageLinks,
+   collectLimitNotices,
+@@ -765,6 +766,9 @@ function PoolSection({
+   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+   const windows = displayLimitWindows(pool);
+   const m = useMessages();
++  const creditAccounts = pool.accounts.flatMap((account) =>
++    account.limits.credits ? [{ account, credits: account.limits.credits }] : [],
++  );
+   return (
+     <section className="flex flex-col gap-3">
+       <div className="flex items-center gap-1">
+@@ -796,6 +800,17 @@ function PoolSection({
+           />
+         );
+       })}
++      {creditAccounts.length > 0 ? (
++        <div className="flex flex-col gap-1 rounded-lg border border-border/60 px-4 py-3">
++          {creditAccounts.map(({ account, credits }) => (
++            <ProviderCreditsLine
++              key={account.key}
++              credits={credits}
++              detail={pool.accounts.length > 1 ? <AccountName account={account} /> : undefined}
++            />
++          ))}
++        </div>
++      ) : null}
+     </section>
+   );
+ }
+diff --git a/apps/web/src/components/usage/providerCredits.test.ts b/apps/web/src/components/usage/providerCredits.test.ts
+new file mode 100644
+index 0000000000..daafddd633
+--- /dev/null
++++ b/apps/web/src/components/usage/providerCredits.test.ts
+@@ -0,0 +1,39 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { providerCreditsFigure } from "./providerCredits";
++
++describe("providerCreditsFigure", () => {
++  it("shows a credit balance whole once it is large, with the locale's grouping", () => {
++    expect(providerCreditsFigure({ unit: "credits", balance: 58547.438679 }, "en-US")).toEqual({
++      kind: "balance",
++      amount: "58,547",
++    });
++    expect(providerCreditsFigure({ unit: "credits", balance: 12.5 }, "en-US")).toEqual({
++      kind: "balance",
++      amount: "12.5",
++    });
++    expect(providerCreditsFigure({ unit: "credits", balance: 1250 }, "de-DE")).toEqual({
++      kind: "balance",
++      amount: "1.250",
++    });
++  });
++
++  it("shows money spent against a cap from minor units", () => {
++    expect(
++      providerCreditsFigure(
++        { unit: "USD", exponent: 2, used: 1234, limit: 5000, period: "monthly" },
++        "en-US",
++      ),
++    ).toEqual({ kind: "spend", used: "$12.34", limit: "$50.00" });
++    expect(
++      providerCreditsFigure({ unit: "JPY", exponent: 0, used: 300, period: "monthly" }, "en-US"),
++    ).toEqual({ kind: "spend", used: "¥300", limit: null });
++  });
++
++  it("shows unlimited credits and nothing for an empty reading", () => {
++    expect(providerCreditsFigure({ unit: "credits", unlimited: true }, "en-US")).toEqual({
++      kind: "unlimited",
++    });
++    expect(providerCreditsFigure({ unit: "credits" }, "en-US")).toBeNull();
++  });
++});
+diff --git a/apps/web/src/components/usage/providerCredits.ts b/apps/web/src/components/usage/providerCredits.ts
+new file mode 100644
+index 0000000000..d3616c8f0f
+--- /dev/null
++++ b/apps/web/src/components/usage/providerCredits.ts
+@@ -0,0 +1,50 @@
++import type { ServerProviderCredits } from "@t3tools/contracts";
++
++/** What a credits row shows: a balance left, spend this period, or no cap at all. */
++export type ProviderCreditsFigure =
++  | { readonly kind: "unlimited" }
++  | { readonly kind: "balance"; readonly amount: string }
++  | { readonly kind: "spend"; readonly used: string; readonly limit: string | null };
++
++function formatAmount(
++  credits: ServerProviderCredits,
++  value: number,
++  locale: string | undefined,
++): string {
++  if (credits.unit === "credits") {
++    // Large balances read best whole; a small one keeps its cents of a credit.
++    return new Intl.NumberFormat(locale, {
++      maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 2,
++    }).format(value);
++  }
++  const exponent = credits.exponent ?? 0;
++  const major = value / 10 ** exponent;
++  try {
++    return new Intl.NumberFormat(locale, {
++      style: "currency",
++      currency: credits.unit,
++      minimumFractionDigits: exponent,
++      maximumFractionDigits: exponent,
++    }).format(major);
++  } catch {
++    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: exponent }).format(major)} ${credits.unit}`;
++  }
++}
++
++export function providerCreditsFigure(
++  credits: ServerProviderCredits,
++  locale: string | undefined,
++): ProviderCreditsFigure | null {
++  if (credits.unlimited) return { kind: "unlimited" };
++  if (credits.used !== undefined) {
++    return {
++      kind: "spend",
++      used: formatAmount(credits, credits.used, locale),
++      limit: credits.limit === undefined ? null : formatAmount(credits, credits.limit, locale),
++    };
++  }
++  if (credits.balance !== undefined) {
++    return { kind: "balance", amount: formatAmount(credits, credits.balance, locale) };
++  }
++  return null;
++}
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 5953113c3f..4f63e8f4cb 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -10895,6 +10895,9 @@
+   "e284d76bb8a2f715": [["used"], " von ", ["max"], " Tokens"],
+   "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
+   "faee49a94a7f52f7": ["Wird in ", ["duration"], " zurückgesetzt · ", ["time"]],
++  "9f8310a773f489d8": "Diesen Monat ausgegebene Zusatznutzung, über die Limits des Plans hinaus.",
++  "deecc72e1e7732f4": "Credits, die nach Ausschöpfen der Plan-Limits noch ausgegeben werden können.",
++  "d748337517f1c04d": "Credits",
+   "97e259062514b692": [["left"], " % übrig"],
+   "b2623d5adf5b4887": [["label"], ": ", ["left"], " % übrig"],
+   "8e3bdf76bd97ef90": "Angemeldete Konten",
+@@ -22434,6 +22437,7 @@
+   "4e3651869ea68676": "Einrichtungsfortschritt",
+   "e7bc1ae8c3cc7ad1": [["step"], ", Schritt ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", Schritt ", ["number"]],
++  "32878d2ce6c32488": "Unbegrenzt",
+   "8d802467f2a7f93b": "Agenten-Nutzung anzeigen?",
+   "7722abfa18e471c0": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+   "d0eb90f0a42166b7": "Nicht erlauben",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 3b09f44b44..0763d95400 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -10599,6 +10599,9 @@
+   "e284d76bb8a2f715": [["used"], " of ", ["max"], " tokens"],
+   "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
+   "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
++  "9f8310a773f489d8": "Extra usage spent this month, beyond the plan's limits.",
++  "deecc72e1e7732f4": "Credits left to spend once the plan's limits run out.",
++  "d748337517f1c04d": "Credits",
+   "97e259062514b692": [["left"], "% left"],
+   "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
+   "8e3bdf76bd97ef90": "Signed-in accounts",
+@@ -22065,6 +22068,7 @@
+   "4e3651869ea68676": "Setup progress",
+   "e7bc1ae8c3cc7ad1": [["step"], ", step ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", step ", ["number"]],
++  "32878d2ce6c32488": "Unlimited",
+   "8d802467f2a7f93b": "Show agent usage?",
+   "7722abfa18e471c0": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
+   "d0eb90f0a42166b7": "Don't allow",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 52a2a63542..b97521de72 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -10756,6 +10756,9 @@
+   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
+   "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
+   "faee49a94a7f52f7": ["Se restablece en ", ["duration"], " · ", ["time"]],
++  "9f8310a773f489d8": "Uso adicional gastado este mes, por encima de los límites del plan.",
++  "deecc72e1e7732f4": "Créditos disponibles para gastar cuando se agoten los límites del plan.",
++  "d748337517f1c04d": "Créditos",
+   "97e259062514b692": [["left"], " % restante"],
+   "b2623d5adf5b4887": [["label"], ": ", ["left"], " % restante"],
+   "8e3bdf76bd97ef90": "Cuentas con sesión iniciada",
+@@ -22335,6 +22338,7 @@
+   "4e3651869ea68676": "Progreso de la configuración",
+   "e7bc1ae8c3cc7ad1": [["step"], ", paso ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", paso ", ["number"]],
++  "32878d2ce6c32488": "Ilimitado",
+   "8d802467f2a7f93b": "¿Mostrar el uso de los agentes?",
+   "7722abfa18e471c0": "T3 Code lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
+   "d0eb90f0a42166b7": "No permitir",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 14d256ca9a..b52b3fffed 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -10833,6 +10833,9 @@
+   "e284d76bb8a2f715": [["used"], " tokens sur ", ["max"]],
+   "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
+   "faee49a94a7f52f7": ["Réinitialisation dans ", ["duration"], " · ", ["time"]],
++  "9f8310a773f489d8": "Utilisation supplémentaire dépensée ce mois-ci, au-delà des limites du forfait.",
++  "deecc72e1e7732f4": "Crédits restants à dépenser une fois les limites du forfait atteintes.",
++  "d748337517f1c04d": "Crédits",
+   "97e259062514b692": [["left"], " % restant"],
+   "b2623d5adf5b4887": [["label"], " : ", ["left"], " % restant"],
+   "8e3bdf76bd97ef90": "Comptes connectés",
+@@ -22457,6 +22460,7 @@
+   "4e3651869ea68676": "Progression de la configuration",
+   "e7bc1ae8c3cc7ad1": [["step"], ", étape ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", étape ", ["number"]],
++  "32878d2ce6c32488": "Illimité",
+   "8d802467f2a7f93b": "Afficher l’utilisation des agents ?",
+   "7722abfa18e471c0": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
+   "d0eb90f0a42166b7": "Ne pas autoriser",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index bd26aabf33..f4c86adde2 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -10261,6 +10261,9 @@
+   "e284d76bb8a2f715": [["used"], " / ", ["max"], " トークン"],
+   "95937b8d260b6a03": ["期間の残り ", ["timeLeft"], "%"],
+   "faee49a94a7f52f7": [["duration"], " 後にリセット · ", ["time"]],
++  "9f8310a773f489d8": "今月、プランの上限を超えて使った追加利用分。",
++  "deecc72e1e7732f4": "プランの上限に達した後に使えるクレジットの残り。",
++  "d748337517f1c04d": "クレジット",
+   "97e259062514b692": ["残り ", ["left"], "%"],
+   "b2623d5adf5b4887": [["label"], ": 残り ", ["left"], "%"],
+   "8e3bdf76bd97ef90": "サインイン済みのアカウント",
+@@ -21404,6 +21407,7 @@
+   "4e3651869ea68676": "セットアップの進行状況",
+   "e7bc1ae8c3cc7ad1": [["step"], "、ステップ ", ["number"], "、", ["summary"]],
+   "714f828e9d55616b": [["step"], "、ステップ ", ["number"]],
++  "32878d2ce6c32488": "無制限",
+   "8d802467f2a7f93b": "エージェントの使用状況を表示しますか？",
+   "7722abfa18e471c0": "T3 Code はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
+   "d0eb90f0a42166b7": "許可しない",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 510e23a7e4..425154a217 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -10114,6 +10114,9 @@
+   "e284d76bb8a2f715": ["토큰 ", ["max"], "개 중 ", ["used"], "개"],
+   "95937b8d260b6a03": ["기간 ", ["timeLeft"], "% 남음"],
+   "faee49a94a7f52f7": [["duration"], " 후 초기화 · ", ["time"]],
++  "9f8310a773f489d8": "이번 달 플랜 한도를 넘어 사용한 추가 사용량입니다.",
++  "deecc72e1e7732f4": "플랜 한도를 다 쓴 뒤 사용할 수 있는 남은 크레딧입니다.",
++  "d748337517f1c04d": "크레딧",
+   "97e259062514b692": [["left"], "% 남음"],
+   "b2623d5adf5b4887": [["label"], ": ", ["left"], "% 남음"],
+   "8e3bdf76bd97ef90": "로그인된 계정",
+@@ -21241,6 +21244,7 @@
+   "4e3651869ea68676": "설정 진행률",
+   "e7bc1ae8c3cc7ad1": [["step"], ", ", ["number"], "단계, ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", ", ["number"], "단계"],
++  "32878d2ce6c32488": "무제한",
+   "8d802467f2a7f93b": "에이전트 사용량을 표시할까요?",
+   "7722abfa18e471c0": "T3 Code는 시스템 전체에서 각 에이전트의 이 정보를 읽습니다. 허용할 에이전트를 선택하세요.",
+   "d0eb90f0a42166b7": "허용 안 함",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 18744cef80..0fa9efd3c7 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -11776,6 +11776,9 @@
+   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
+   "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
+   "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
++  "9f8310a773f489d8": "Dodatkowe użycie wydane w tym miesiącu ponad limity planu.",
++  "deecc72e1e7732f4": "Kredyty do wykorzystania po wyczerpaniu limitów planu.",
++  "d748337517f1c04d": "Kredyty",
+   "97e259062514b692": ["pozostało ", ["left"], "%"],
+   "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
+   "8e3bdf76bd97ef90": "Zalogowane konta",
+@@ -24029,6 +24032,7 @@
+   "4e3651869ea68676": "Postęp konfiguracji",
+   "e7bc1ae8c3cc7ad1": [["step"], ", krok ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", krok ", ["number"]],
++  "32878d2ce6c32488": "Bez limitu",
+   "8d802467f2a7f93b": "Pokazać użycie agentów?",
+   "7722abfa18e471c0": "T3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
+   "d0eb90f0a42166b7": "Nie zezwalaj",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 8f31bd47d1..cd45772818 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -10796,6 +10796,9 @@
+   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
+   "95937b8d260b6a03": [["timeLeft"], "% da janela restante"],
+   "faee49a94a7f52f7": ["Renova em ", ["duration"], " · ", ["time"]],
++  "9f8310a773f489d8": "Uso extra gasto este mês, além dos limites do plano.",
++  "deecc72e1e7732f4": "Créditos restantes para usar quando os limites do plano acabarem.",
++  "d748337517f1c04d": "Créditos",
+   "97e259062514b692": [["left"], "% restante"],
+   "b2623d5adf5b4887": [["label"], ": ", ["left"], "% restante"],
+   "8e3bdf76bd97ef90": "Contas conectadas",
+@@ -22366,6 +22369,7 @@
+   "4e3651869ea68676": "Progresso da configuração",
+   "e7bc1ae8c3cc7ad1": [["step"], ", etapa ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", etapa ", ["number"]],
++  "32878d2ce6c32488": "Ilimitado",
+   "8d802467f2a7f93b": "Mostrar o uso dos agentes?",
+   "7722abfa18e471c0": "O T3 Code lê isso de cada agente em todo o sistema. Escolha quais agentes permitir.",
+   "d0eb90f0a42166b7": "Não permitir",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 222c37ef8c..52a9137517 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -11695,6 +11695,9 @@
+   "e284d76bb8a2f715": [["used"], " из ", ["max"], " токенов"],
+   "95937b8d260b6a03": ["От окна осталось ", ["timeLeft"], "%"],
+   "faee49a94a7f52f7": ["Сброс через ", ["duration"], " · ", ["time"]],
++  "9f8310a773f489d8": "Дополнительное использование за этот месяц сверх лимитов тарифа.",
++  "deecc72e1e7732f4": "Кредиты, которые можно потратить, когда лимиты тарифа исчерпаны.",
++  "d748337517f1c04d": "Кредиты",
+   "97e259062514b692": ["Осталось ", ["left"], "%"],
+   "b2623d5adf5b4887": [["label"], ": осталось ", ["left"], "%"],
+   "8e3bdf76bd97ef90": "Аккаунты, в которые выполнен вход",
+@@ -23846,6 +23849,7 @@
+   "4e3651869ea68676": "Прогресс настройки",
+   "e7bc1ae8c3cc7ad1": [["step"], ", шаг ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", шаг ", ["number"]],
++  "32878d2ce6c32488": "Без ограничений",
+   "8d802467f2a7f93b": "Показывать использование агентов?",
+   "7722abfa18e471c0": "T3 Code читает это у каждого агента по всей системе. Выберите, каким агентам это разрешить.",
+   "d0eb90f0a42166b7": "Не разрешать",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index ad5fcf9d89..316344c573 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -10721,6 +10721,9 @@
+   "e284d76bb8a2f715": [["used"], " av ", ["max"], " token"],
+   "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
+   "faee49a94a7f52f7": ["Återställs om ", ["duration"], " · ", ["time"]],
++  "9f8310a773f489d8": "Extra användning som spenderats den här månaden, utöver planens gränser.",
++  "deecc72e1e7732f4": "Krediter kvar att använda när planens gränser tar slut.",
++  "d748337517f1c04d": "Krediter",
+   "97e259062514b692": [["left"], " % kvar"],
+   "b2623d5adf5b4887": [["label"], ": ", ["left"], " % kvar"],
+   "8e3bdf76bd97ef90": "Inloggade konton",
+@@ -22222,6 +22225,7 @@
+   "4e3651869ea68676": "Konfigurationsförlopp",
+   "e7bc1ae8c3cc7ad1": [["step"], ", steg ", ["number"], ", ", ["summary"]],
+   "714f828e9d55616b": [["step"], ", steg ", ["number"]],
++  "32878d2ce6c32488": "Obegränsat",
+   "8d802467f2a7f93b": "Visa agenternas användning?",
+   "7722abfa18e471c0": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
+   "d0eb90f0a42166b7": "Tillåt inte",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index de59d2c1dc..b19cc03d71 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -9905,6 +9905,9 @@
+   "e284d76bb8a2f715": [["used"], " / ", ["max"], " token"],
+   "95937b8d260b6a03": ["窗口剩余 ", ["timeLeft"], "%"],
+   "faee49a94a7f52f7": [["duration"], " 后重置 · ", ["time"]],
++  "9f8310a773f489d8": "本月超出套餐限额后花费的额外用量。",
++  "deecc72e1e7732f4": "套餐限额用完后还能使用的点数。",
++  "d748337517f1c04d": "点数",
+   "97e259062514b692": ["剩余 ", ["left"], "%"],
+   "b2623d5adf5b4887": [["label"], "：剩余 ", ["left"], "%"],
+   "8e3bdf76bd97ef90": "已登录的账号",
+@@ -20869,6 +20872,7 @@
+   "4e3651869ea68676": "设置进度",
+   "e7bc1ae8c3cc7ad1": [["step"], "，第 ", ["number"], " 步，", ["summary"]],
+   "714f828e9d55616b": [["step"], "，第 ", ["number"], " 步"],
++  "32878d2ce6c32488": "无限制",
+   "8d802467f2a7f93b": "显示智能体用量吗？",
+   "7722abfa18e471c0": "T3 Code 会在整个系统范围内读取每个智能体的这些内容。请选择允许哪些智能体。",
+   "d0eb90f0a42166b7": "不允许",
+diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
+index eb50e6cfbd..ffbc1519d1 100644
+--- a/packages/contracts/src/providerUsageLimits.ts
++++ b/packages/contracts/src/providerUsageLimits.ts
+@@ -53,6 +53,24 @@ export const ServerProviderResetCredits = Schema.Struct({
+ });
+ export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
+ 
++/**
++ * Paid credits beyond the plan's windows: a balance left to spend, or spend against a cap.
++ * `unit` is "credits" for a provider's own credits, or an ISO 4217 currency for money. Money
++ * amounts are in minor units, so the value is `amount / 10 ** exponent`; credits have no exponent.
++ */
++export const ServerProviderCredits = Schema.Struct({
++  unit: TrimmedNonEmptyString,
++  exponent: Schema.optional(NonNegativeInt),
++  /** Left to spend. */
++  balance: Schema.optional(Schema.Number),
++  /** Spent in the current period, against `limit` when there is one. */
++  used: Schema.optional(Schema.Number),
++  limit: Schema.optional(Schema.Number),
++  period: Schema.optional(Schema.Literals(["monthly"])),
++  unlimited: Schema.optional(Schema.Boolean),
++});
++export type ServerProviderCredits = typeof ServerProviderCredits.Type;
++
+ /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
+ export const ServerProviderUsageLimits = Schema.Struct({
+   checkedAt: IsoDateTime,
+@@ -61,6 +79,7 @@ export const ServerProviderUsageLimits = Schema.Struct({
+   zeroSpendCap: Schema.optional(Schema.Boolean),
+   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
+   resetCredits: Schema.optional(ServerProviderResetCredits),
++  credits: Schema.optional(ServerProviderCredits),
+   externalUsage: Schema.optional(
+     Schema.Struct({
+       label: TrimmedNonEmptyString,
+@@ -78,9 +97,10 @@ export const ServerProviderUsageLimits = Schema.Struct({
+ });
+ export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
+ 
+-/** Partial updates merge windows by id; omitted windows remain unchanged. */
++/** Partial updates merge windows by id; omitted windows and credits remain unchanged. */
+ export const ProviderUsageLimitsUpdate = Schema.Struct({
+   windows: Schema.Array(ServerProviderUsageWindow),
++  credits: Schema.optional(ServerProviderCredits),
+ });
+ export type ProviderUsageLimitsUpdate = typeof ProviderUsageLimitsUpdate.Type;
+ 
+diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
+index 180cb3354a..dca3f3ffa7 100644
+--- a/packages/provider-core/src/server/managedProvider.ts
++++ b/packages/provider-core/src/server/managedProvider.ts
+@@ -28,6 +28,7 @@ import {
+   makeUsageLimits,
+   resolveUsageLimitsAfterProbe,
+   usageProbeTime,
++  usageCreditsEqual,
+   usageWindowEquals,
+ } from "./usageLimits.ts";
+ import type { ManagedServerProvider } from "./snapshot.ts";
+@@ -447,13 +448,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+             ? previous
+             : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
+           : complete
+-            ? makeUsageLimits({
+-                checkedAt: update.checkedAt,
+-                windows: update.windows.map((window) => ({
+-                  ...window,
+-                  checkedAt: window.checkedAt ?? update.checkedAt,
+-                })),
+-              })
++            ? {
++                ...makeUsageLimits({
++                  checkedAt: update.checkedAt,
++                  windows: update.windows.map((window) => ({
++                    ...window,
++                    checkedAt: window.checkedAt ?? update.checkedAt,
++                  })),
++                }),
++                ...(update.credits ? { credits: update.credits } : {}),
++              }
+             : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
+         const { auth } = state.snapshot;
+         const label = update.windows.length > 0 ? update.authLabel : undefined;
+@@ -479,6 +483,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+           previous.unavailable?.reason === usageLimits.unavailable?.reason &&
+           previous.zeroSpendCap === usageLimits.zeroSpendCap &&
+           previous.resetCredits === usageLimits.resetCredits &&
++          usageCreditsEqual(previous.credits, usageLimits.credits) &&
+           previous.windows.length === usageLimits.windows.length &&
+           previous.windows.every((window, index) =>
+             usageWindowEquals(window, usageLimits.windows[index]!),
+diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
+index 10dc158360..23e2807371 100644
+--- a/packages/provider-core/src/server/usageLimits.test.ts
++++ b/packages/provider-core/src/server/usageLimits.test.ts
+@@ -314,3 +314,44 @@ it("records unchanged fetches so delayed events cannot revert newer observations
+     }),
+   ).toBe(observed);
+ });
++
++describe("paid credits", () => {
++  const balance = { unit: "credits", balance: 500 } as const;
++  const later = "2026-09-03T12:05:00.000Z";
++
++  it("keeps credits through sparse updates that omit them and takes new ones", () => {
++    const previous = { checkedAt, windows: [session], credits: balance };
++    const ticked = applyUsageLimitsUpdate({
++      previous,
++      update: { windows: [{ ...session, usedPercent: 50, checkedAt: later }] },
++      checkedAt: later,
++    });
++    expect(ticked?.credits).toEqual(balance);
++    const spent = applyUsageLimitsUpdate({
++      previous,
++      update: { windows: [], credits: { unit: "credits", balance: 480 } },
++      checkedAt: later,
++    });
++    expect(spent?.windows).toEqual(previous.windows);
++    expect(spent?.credits).toEqual({ unit: "credits", balance: 480 });
++    expect(
++      applyUsageLimitsUpdate({
++        previous,
++        update: { windows: [], credits: { unit: "credits", balance: 500 } },
++        checkedAt: later,
++      }),
++    ).toBe(previous);
++  });
++
++  it("takes credits from a current full read, which also drops them when it reports none", () => {
++    const published = { checkedAt, windows: [session], credits: balance };
++    const read = { checkedAt: later, windows: [{ ...session, checkedAt: later }] };
++    expect(
++      resolveUsageLimitsAfterProbe({
++        published,
++        probed: { ...read, credits: { unit: "credits", balance: 20 } },
++      })?.credits,
++    ).toEqual({ unit: "credits", balance: 20 });
++    expect(resolveUsageLimitsAfterProbe({ published, probed: read })?.credits).toBeUndefined();
++  });
++});
+diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
+index 0234754655..848571d2c0 100644
+--- a/packages/provider-core/src/server/usageLimits.ts
++++ b/packages/provider-core/src/server/usageLimits.ts
+@@ -1,6 +1,7 @@
+ import type {
+   ProviderUsageLimitsUpdate,
+   ServerProvider,
++  ServerProviderCredits,
+   ServerProviderUsageLimits,
+   ServerProviderUsageWindow,
+ } from "@t3tools/contracts";
+@@ -172,6 +173,23 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
+   }
+   return reports;
+ }
++export function usageCreditsEqual(
++  a: ServerProviderCredits | undefined,
++  b: ServerProviderCredits | undefined,
++): boolean {
++  return (
++    a === b ||
++    (a !== undefined &&
++      b !== undefined &&
++      a.unit === b.unit &&
++      a.exponent === b.exponent &&
++      a.balance === b.balance &&
++      a.used === b.used &&
++      a.limit === b.limit &&
++      a.period === b.period &&
++      a.unlimited === b.unlimited)
++  );
++}
+ 
+ export function applyUsageLimitsUpdate(input: {
+   readonly previous: ServerProviderUsageLimits | undefined;
+@@ -192,7 +210,14 @@ export function applyUsageLimitsUpdate(input: {
+     previous === undefined || mergeNowMs === undefined
+       ? previous
+       : normalizeUsageLimitsAt(previous, mergeNowMs);
+-  if (update.windows.length === 0) return normalizedPrevious;
++  // Credits ride along with sparse updates; an update without them keeps the last reading.
++  const credits = update.credits ?? normalizedPrevious?.credits;
++  const creditsChanged = !usageCreditsEqual(credits, normalizedPrevious?.credits);
++  if (update.windows.length === 0) {
++    return creditsChanged && normalizedPrevious !== undefined && credits !== undefined
++      ? { ...normalizedPrevious, credits }
++      : normalizedPrevious;
++  }
+   const merged = new Map(normalizedPrevious?.windows.map((window) => [window.id, window] as const));
+   // A reading fetched at the same moment as the published one only wins when
+   // its snapshot is not older than the published snapshot.
+@@ -202,7 +227,7 @@ export function applyUsageLimitsUpdate(input: {
+     updateCheckedAtMs < previousCheckedAtMs;
+   // Retain the newest fetch even when values are unchanged: otherwise a
+   // delayed event could appear newer than the last value we published.
+-  let changed = normalizedPrevious !== previous;
++  let changed = normalizedPrevious !== previous || creditsChanged;
+   for (const window of update.windows) {
+     const existing = merged.get(window.id);
+     const checkedAt = window.checkedAt ?? input.checkedAt;
+@@ -266,6 +291,7 @@ export function applyUsageLimitsUpdate(input: {
+       ? { resetCredits: normalizedPrevious.resetCredits }
+       : {}),
+     ...(normalizedPrevious?.zeroSpendCap ? { zeroSpendCap: true } : {}),
++    ...(credits !== undefined ? { credits } : {}),
+     ...(unavailable !== undefined ? { unavailable } : {}),
+   };
+   const probe = previous && probes.get(previous.windows);
+diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
+index b8bb6dffd3..9e0f85145c 100644
+--- a/packages/shared/src/usageLimits.test.ts
++++ b/packages/shared/src/usageLimits.test.ts
+@@ -311,6 +311,39 @@ describe("pools", () => {
+     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
+   });
+ 
++  it("keeps paid credits when the fresher read of a merged account reports none", () => {
++    const go = provider({
++      driver: ProviderDriverKind.make("opencode"),
++      instanceId: ProviderInstanceId.make("opencode"),
++      usageLimits: {
++        checkedAt,
++        credentialFingerprint: "shared-go-key",
++        windows: [{ ...window, id: "go_rolling", usedPercent: 3 }],
++        credits: { unit: "credits", balance: 75 },
++      },
++    });
++    const fresher = provider({
++      ...go,
++      usageLimits: {
++        checkedAt: "2026-09-03T11:30:00.000Z",
++        credentialFingerprint: "shared-go-key",
++        windows: [{ ...window, id: "go_rolling", usedPercent: 4 }],
++      },
++    });
++    const accounts = collectLimitAccounts(
++      new Map([
++        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [go] } }],
++        [
++          EnvironmentId.make("env-b"),
++          { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [fresher] } },
++        ],
++      ]),
++    );
++    expect(accounts).toHaveLength(1);
++    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(4);
++    expect(accounts[0]?.limits.credits).toEqual({ unit: "credits", balance: 75 });
++  });
++
+   it("merges OpenCode Go limits from machines with the same API key", () => {
+     const go = provider({
+       driver: ProviderDriverKind.make("opencode"),
+diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
+index 7ba9c5ed08..a95a7e5726 100644
+--- a/packages/shared/src/usageLimits.ts
++++ b/packages/shared/src/usageLimits.ts
+@@ -461,6 +461,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
+       ),
+     ];
+     const winner = fresher ? next : previous;
++    // Paid credits follow the fresher read, else whichever read reports them.
++    const paidCredits = winner.limits.credits ?? (fresher ? previous : next).limits.credits;
+     const creditSource = creditSources.get(key);
+     // A hub e-mail names the account better than the driver's default instance name.
+     const hubEmail = [previous, next].some(
+@@ -483,6 +485,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
+         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
+       limits: {
+         ...winner.limits,
++        ...(paidCredits ? { credits: paidCredits } : {}),
+         ...(creditSource?.limits.resetCredits
+           ? { resetCredits: creditSource.limits.resetCredits }
+           : { resetCredits: undefined }),
+-- 
+2.43.0
+
+

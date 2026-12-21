@@ -1,0 +1,1681 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 01:36:00 +0800
+Subject: [PATCH] Stats for nerds: settings, placement and thread details
+
+- Settings: Stats for nerds moves from Chat to Appearance, with its
+  master switch, a "Where stats show" checkbox menu (under each reply,
+  under the composer, in thread details; each backed by its own setting,
+  the last by the thread details item) and one "Metrics" checkbox menu
+  for every metric by full name and short label
+  (statsForNerdsHiddenMetrics), with reset buttons, one-line descriptions
+  and search entries (a metric's name finds the Metrics row).
+- Thread details: a "Turn performance" item (id "performance", off by
+  default, offered while Stats for nerds is on) with the current or last
+  turn's metrics in the same compact grid as the composer popover.
+- New catalog keys in every web locale.
+---
+ apps/web/src/components/ChatView.tsx          |  16 +-
+ .../chat/ThreadDetailsItemsMenu.tsx           |   5 +-
+ .../components/chat/ThreadDetailsPanel.tsx    |  10 +
+ .../src/components/chat/TurnPerformance.tsx   |  56 +++++
+ .../chat/statsForNerdsPlacement.test.ts       |  72 ++++++
+ .../components/chat/statsForNerdsPlacement.ts |  82 +++++++
+ .../chat/threadDetailsItems.test.ts           |  13 ++
+ .../src/components/chat/threadDetailsItems.ts |   7 +
+ .../settings/AppearanceSettingsPanel.tsx      |   3 +
+ .../components/settings/SettingsPanels.tsx    |  36 +--
+ .../settings/StatsForNerdsSettings.tsx        | 218 ++++++++++++++++++
+ .../settings/ThreadDetailsItemsRow.tsx        |  11 +-
+ .../settings/settingsSearch.test.ts           |   8 +
+ .../src/components/settings/settingsSearch.ts |  37 ++-
+ apps/web/src/i18n/translations/de.json        |  18 +-
+ apps/web/src/i18n/translations/en.json        |  18 +-
+ apps/web/src/i18n/translations/es.json        |  18 +-
+ apps/web/src/i18n/translations/fr.json        |  18 +-
+ apps/web/src/i18n/translations/ja.json        |  18 +-
+ apps/web/src/i18n/translations/ko.json        |  18 +-
+ apps/web/src/i18n/translations/pl.json        |  18 +-
+ apps/web/src/i18n/translations/pt-BR.json     |  18 +-
+ apps/web/src/i18n/translations/ru.json        |  18 +-
+ apps/web/src/i18n/translations/sv.json        |  18 +-
+ apps/web/src/i18n/translations/zh.json        |  18 +-
+ 25 files changed, 716 insertions(+), 56 deletions(-)
+ create mode 100644 apps/web/src/components/chat/statsForNerdsPlacement.test.ts
+ create mode 100644 apps/web/src/components/chat/statsForNerdsPlacement.ts
+ create mode 100644 apps/web/src/components/settings/StatsForNerdsSettings.tsx
+
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index b40f78cd34..c3545aebc4 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -423,6 +423,7 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
+ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
+ import { ComposerStats } from "./chat/ComposerStats";
+ import { selectComposerStatsTurns, selectRecordedCompactions } from "./chat/ComposerStats.logic";
++import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
+ import {
+   ComposerTurnPerformance,
+   TurnPerformanceTimelineCtx,
+@@ -1963,11 +1964,13 @@ export default function ChatView(props: ChatViewProps) {
+     const { current, previous } = selectComposerPerformanceTurns(
+       selectComposerStatsTurns(serverProjection),
+     );
+-    const composer = settings.statsForNerdsShowInComposer
+-      ? {
+-          current: current === null ? null : sourceOf(current),
+-          previous: previous === null ? null : sourceOf(previous),
+-        }
++    const latest = {
++      current: current === null ? null : sourceOf(current),
++      previous: previous === null ? null : sourceOf(previous),
++    };
++    const composer = settings.statsForNerdsShowInComposer ? latest : null;
++    const threadDetails = resolveThreadDetailsVisibility(settings).performance
++      ? { threadRef: routeThreadDetailRef, ...latest, hiddenMetrics }
+       : null;
+     const timeline: TurnPerformanceTimelineValue | null = settings.statsForNerdsShowPerReply
+       ? {
+@@ -1981,7 +1984,7 @@ export default function ChatView(props: ChatViewProps) {
+           hiddenMetrics,
+         }
+       : null;
+-    return { composer, timeline, hiddenMetrics };
++    return { composer, timeline, threadDetails, hiddenMetrics };
+   })();
+   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
+     serverProjection,
+@@ -4984,6 +4987,7 @@ export default function ChatView(props: ChatViewProps) {
+                     contextWindow: activeContextWindow,
+                   }}
+                   taskList={detailsTaskList}
++                  performance={turnPerformance?.threadDetails ?? null}
+                 />
+ 
+                 <PullRequestThreadDialogHost
+diff --git a/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx b/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
+index 772f05343b..9d0f13db15 100644
+--- a/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
+@@ -9,16 +9,17 @@ import {
+   isDefaultThreadDetailsOrder,
+   isDefaultThreadDetailsVisibility,
+   resolveThreadDetailsOrder,
++  offeredThreadDetailsItems,
+   resolveThreadDetailsVisibility,
+   RESET_THREAD_DETAILS_ITEMS,
+   setThreadDetailsItem,
+-  THREAD_DETAILS_ITEMS,
+ } from "./threadDetailsItems";
+ 
+ /** Menu body that shows and hides thread details items. The card's context menu and Settings share it. */
+ export function ThreadDetailsItemsMenuItems() {
+   const visibility = useClientSettings(resolveThreadDetailsVisibility);
+   const order = useClientSettings(resolveThreadDetailsOrder);
++  const statsForNerdsEnabled = useClientSettings((settings) => settings.statsForNerdsEnabled);
+   const m = useMessages();
+   return (
+     <>
+@@ -26,7 +27,7 @@ export function ThreadDetailsItemsMenuItems() {
+         <MenuGroupLabel>
+           <T>Show in thread details</T>
+         </MenuGroupLabel>
+-        {THREAD_DETAILS_ITEMS.map((item) => (
++        {offeredThreadDetailsItems(statsForNerdsEnabled).map((item) => (
+           <MenuCheckboxItem
+             key={item.id}
+             checked={visibility[item.id]}
+diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+index d26e4a1bc0..46581a01e9 100644
+--- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+@@ -33,6 +33,10 @@ import {
+ import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+ import type { TaskListPlan } from "../../session-logic";
+ import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
++import {
++  ThreadDetailsTurnPerformance,
++  type ThreadDetailsPerformanceInput,
++} from "./TurnPerformance";
+ import {
+   resolveThreadDetailsOrder,
+   resolveThreadDetailsVisibility,
+@@ -104,6 +108,8 @@ interface ThreadDetailsPanelProps extends Pick<
+   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
+   usage: ThreadDetailsUsageInput;
+   taskList: TaskListPlan | null;
++  /** Stats for nerds turn performance, or null while Stats for nerds is off. */
++  performance?: ThreadDetailsPerformanceInput | null;
+ }
+ 
+ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+@@ -356,6 +362,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+           machineLoad: visible.machineLoad ? (
+             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
+           ) : null,
++          performance:
++            visible.performance && props.performance ? (
++              <ThreadDetailsTurnPerformance {...props.performance} />
++            ) : null,
+         };
+         return (
+           <>
+diff --git a/apps/web/src/components/chat/TurnPerformance.tsx b/apps/web/src/components/chat/TurnPerformance.tsx
+index 4c297f4e64..b7ba9e0314 100644
+--- a/apps/web/src/components/chat/TurnPerformance.tsx
++++ b/apps/web/src/components/chat/TurnPerformance.tsx
+@@ -7,6 +7,7 @@ import { readThreadStreamedTurnItems } from "../../state/entities";
+ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+ import { composerFloatingLayerProps } from "./composerEventScope";
++import { ThreadDetailsSection } from "./ThreadDetailsSection";
+ import {
+   LEGACY_RESPONSE_RATE_LABEL,
+   TURN_PERFORMANCE_METRIC_LABELS,
+@@ -513,6 +514,61 @@ export function ComposerTurnPerformance({
+   );
+ }
+ 
++export interface ThreadDetailsPerformanceInput {
++  readonly threadRef: ScopedThreadRef | null;
++  readonly current: TurnPerformanceSource | null;
++  readonly previous: TurnPerformanceSource | null;
++  readonly hiddenMetrics: ReadonlySet<string>;
++}
++
++/** Thread details: the running turn, else the last completed one, one metric per row. */
++export function ThreadDetailsTurnPerformance({
++  threadRef,
++  current,
++  previous,
++  hiddenMetrics,
++}: ThreadDetailsPerformanceInput) {
++  const source = current ?? previous;
++  if (source === null) return null;
++  const threadKey = threadRef === null ? "" : `${threadRef.environmentId}:${threadRef.threadId}`;
++  return (
++    <ThreadDetailsTurnPerformanceRows
++      key={`${threadKey}:${source.turn.id}`}
++      threadRef={threadRef}
++      source={source}
++      hidden={hiddenMetrics}
++    />
++  );
++}
++
++function ThreadDetailsTurnPerformanceRows({
++  threadRef,
++  source,
++  hidden,
++}: {
++  threadRef: ScopedThreadRef | null;
++  source: TurnPerformanceSource;
++  hidden: ReadonlySet<string>;
++}) {
++  const gt = useGT();
++  const running = isTurnRunning(source.turn);
++  const metrics = useTurnMetrics(threadRef, source, hidden);
++  return (
++    <ThreadDetailsSection
++      headingId="thread-details-performance-heading"
++      title={gt`Turn performance`}
++      showHeading={false}
++    >
++      <div data-thread-details-performance={source.turn.id} className="space-y-1.5 px-2.5">
++        <p className="text-2xs text-muted-foreground">
++          {running ? gt("Current turn") : gt("Last turn", { $context: "previous agent turn" })}
++        </p>
++        <TurnPerformanceGrid source={source} metrics={metrics} live={running} />
++      </div>
++    </ThreadDetailsSection>
++  );
++}
++
+ export interface TurnPerformanceTimelineValue {
+   readonly threadId: ThreadId;
+   /** This thread's own provider turns; items from other threads never resolve. */
+diff --git a/apps/web/src/components/chat/statsForNerdsPlacement.test.ts b/apps/web/src/components/chat/statsForNerdsPlacement.test.ts
+new file mode 100644
+index 0000000000..831319fcf9
+--- /dev/null
++++ b/apps/web/src/components/chat/statsForNerdsPlacement.test.ts
+@@ -0,0 +1,72 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  isDefaultStatsForNerdsPlacements,
++  resetStatsForNerdsPlacements,
++  resolveStatsForNerdsPlacements,
++  setStatsForNerdsPlacement,
++} from "./statsForNerdsPlacement";
++import { resolveThreadDetailsVisibility } from "./threadDetailsItems";
++
++const defaults = { statsForNerdsShowPerReply: true, statsForNerdsShowInComposer: true };
++const base = { ...defaults, threadDetailsItems: {}, threadDetailsUsageEnabled: false };
++
++describe("stats for nerds placements", () => {
++  it("reads the two switches and the thread details item", () => {
++    expect(resolveStatsForNerdsPlacements(base)).toEqual({
++      perReply: true,
++      composer: true,
++      threadDetails: false,
++    });
++    expect(
++      resolveStatsForNerdsPlacements({
++        ...base,
++        statsForNerdsShowInComposer: false,
++        threadDetailsItems: { performance: true },
++      }),
++    ).toEqual({ perReply: true, composer: false, threadDetails: true });
++  });
++
++  it("writes each place to its own setting", () => {
++    expect(setStatsForNerdsPlacement(base, "perReply", false)).toEqual({
++      statsForNerdsShowPerReply: false,
++    });
++    expect(setStatsForNerdsPlacement(base, "composer", false)).toEqual({
++      statsForNerdsShowInComposer: false,
++    });
++    const shown = setStatsForNerdsPlacement(
++      { ...base, threadDetailsItems: { servers: false } },
++      "threadDetails",
++      true,
++    );
++    expect(shown).toEqual({ threadDetailsItems: { servers: false, performance: true } });
++  });
++
++  it("is the thread details card's own item, so the card menu and the placement agree", () => {
++    const patch = setStatsForNerdsPlacement(base, "threadDetails", true);
++    const next = { ...base, ...patch };
++    expect(resolveThreadDetailsVisibility(next).performance).toBe(true);
++    expect(resolveStatsForNerdsPlacements(next).threadDetails).toBe(true);
++    // Back to the default stores nothing.
++    expect(setStatsForNerdsPlacement(next, "threadDetails", false)).toEqual({
++      threadDetailsItems: {},
++    });
++  });
++
++  it("resets every place and keeps other thread details choices", () => {
++    const changed = {
++      statsForNerdsShowPerReply: false,
++      statsForNerdsShowInComposer: false,
++      threadDetailsItems: { performance: true, servers: false },
++      threadDetailsUsageEnabled: false,
++    };
++    expect(
++      isDefaultStatsForNerdsPlacements(resolveStatsForNerdsPlacements(changed), defaults),
++    ).toBe(false);
++    const reset = { ...changed, ...resetStatsForNerdsPlacements(changed, defaults) };
++    expect(reset.threadDetailsItems).toEqual({ servers: false });
++    expect(isDefaultStatsForNerdsPlacements(resolveStatsForNerdsPlacements(reset), defaults)).toBe(
++      true,
++    );
++  });
++});
+diff --git a/apps/web/src/components/chat/statsForNerdsPlacement.ts b/apps/web/src/components/chat/statsForNerdsPlacement.ts
+new file mode 100644
+index 0000000000..f5fba7f8ae
+--- /dev/null
++++ b/apps/web/src/components/chat/statsForNerdsPlacement.ts
+@@ -0,0 +1,82 @@
++import type { ClientSettings } from "@t3tools/contracts";
++import { msg } from "gt-react";
++
++import {
++  resolveThreadDetailsVisibility,
++  setThreadDetailsItem,
++  THREAD_DETAILS_ITEMS,
++} from "./threadDetailsItems";
++
++/**
++ * Where Stats for nerds turn performance shows. Each place keeps its own stored setting: the two
++ * Stats for nerds switches, and the thread details "performance" item, so the card's own menu and
++ * this list can never disagree.
++ */
++export const STATS_FOR_NERDS_PLACEMENTS = [
++  { id: "perReply", label: msg("Under each reply") },
++  { id: "composer", label: msg("Under the composer") },
++  { id: "threadDetails", label: msg("In thread details") },
++] as const;
++
++export type StatsForNerdsPlacement = (typeof STATS_FOR_NERDS_PLACEMENTS)[number]["id"];
++
++type PlacementSettings = Pick<
++  ClientSettings,
++  | "statsForNerdsShowPerReply"
++  | "statsForNerdsShowInComposer"
++  | "threadDetailsItems"
++  | "threadDetailsUsageEnabled"
++>;
++
++const PERFORMANCE_ITEM = THREAD_DETAILS_ITEMS.find((item) => item.id === "performance")!;
++
++export function resolveStatsForNerdsPlacements(
++  settings: PlacementSettings,
++): Readonly<Record<StatsForNerdsPlacement, boolean>> {
++  return {
++    perReply: settings.statsForNerdsShowPerReply,
++    composer: settings.statsForNerdsShowInComposer,
++    threadDetails: resolveThreadDetailsVisibility(settings).performance,
++  };
++}
++
++export function setStatsForNerdsPlacement(
++  settings: PlacementSettings,
++  placement: StatsForNerdsPlacement,
++  visible: boolean,
++): Partial<ClientSettings> {
++  switch (placement) {
++    case "perReply":
++      return { statsForNerdsShowPerReply: visible };
++    case "composer":
++      return { statsForNerdsShowInComposer: visible };
++    case "threadDetails":
++      return { threadDetailsItems: setThreadDetailsItem(settings, PERFORMANCE_ITEM, visible) };
++  }
++}
++
++export function isDefaultStatsForNerdsPlacements(
++  placements: Readonly<Record<StatsForNerdsPlacement, boolean>>,
++  defaults: Pick<ClientSettings, "statsForNerdsShowPerReply" | "statsForNerdsShowInComposer">,
++): boolean {
++  return (
++    placements.perReply === defaults.statsForNerdsShowPerReply &&
++    placements.composer === defaults.statsForNerdsShowInComposer &&
++    placements.threadDetails === PERFORMANCE_ITEM.defaultVisible
++  );
++}
++
++export function resetStatsForNerdsPlacements(
++  settings: PlacementSettings,
++  defaults: Pick<ClientSettings, "statsForNerdsShowPerReply" | "statsForNerdsShowInComposer">,
++): Partial<ClientSettings> {
++  return {
++    statsForNerdsShowPerReply: defaults.statsForNerdsShowPerReply,
++    statsForNerdsShowInComposer: defaults.statsForNerdsShowInComposer,
++    threadDetailsItems: setThreadDetailsItem(
++      settings,
++      PERFORMANCE_ITEM,
++      PERFORMANCE_ITEM.defaultVisible,
++    ),
++  };
++}
+diff --git a/apps/web/src/components/chat/threadDetailsItems.test.ts b/apps/web/src/components/chat/threadDetailsItems.test.ts
+index e22a2f0fff..961659fc81 100644
+--- a/apps/web/src/components/chat/threadDetailsItems.test.ts
++++ b/apps/web/src/components/chat/threadDetailsItems.test.ts
+@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
+ import {
+   moveThreadDetailsBlock,
+   resolveThreadDetailsOrder,
++  offeredThreadDetailsItems,
+   resolveThreadDetailsVisibility,
+   setThreadDetailsItem,
+   THREAD_DETAILS_ITEMS,
+@@ -64,6 +65,7 @@ describe("thread details items", () => {
+       "usage",
+       "context",
+       "machineLoad",
++      "performance",
+       "environment",
+       "workspace",
+       "openIn",
+@@ -92,4 +94,15 @@ describe("thread details items", () => {
+       "environment",
+     ]);
+   });
++
++  it("keeps turn performance off by default and offers it only with Stats for nerds", () => {
++    expect(
++      resolveThreadDetailsVisibility({ threadDetailsItems: {}, threadDetailsUsageEnabled: true })
++        .performance,
++    ).toBe(false);
++    expect(offeredThreadDetailsItems(false).some((item) => item.id === "performance")).toBe(false);
++    expect(offeredThreadDetailsItems(true).map((item) => item.id)).toEqual(
++      THREAD_DETAILS_ITEMS.map((item) => item.id),
++    );
++  });
+ });
+diff --git a/apps/web/src/components/chat/threadDetailsItems.ts b/apps/web/src/components/chat/threadDetailsItems.ts
+index 89aab9d5ce..7108947950 100644
+--- a/apps/web/src/components/chat/threadDetailsItems.ts
++++ b/apps/web/src/components/chat/threadDetailsItems.ts
+@@ -36,6 +36,7 @@ export const THREAD_DETAILS_ITEMS = [
+     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+     defaultVisible: false,
+   },
++  { id: "performance", label: msg("Turn performance"), defaultVisible: false },
+ ] as const;
+ 
+ export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
+@@ -84,6 +85,11 @@ export function setThreadDetailsItem(
+     : next;
+ }
+ 
++/** Turn performance is part of Stats for nerds, so the menus offer it only while that is on. */
++export function offeredThreadDetailsItems(statsForNerdsEnabled: boolean) {
++  return THREAD_DETAILS_ITEMS.filter((item) => item.id !== "performance" || statsForNerdsEnabled);
++}
++
+ export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
+   return THREAD_DETAILS_ITEMS.every((item) => visibility[item.id] === item.defaultVisible);
+ }
+@@ -113,6 +119,7 @@ export const THREAD_DETAILS_BLOCKS = [
+     group: null,
+     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+   },
++  { id: "performance", group: null, label: msg("Turn performance") },
+ ] as const;
+ 
+ export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];
+diff --git a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
+index 76633d97bb..a51e66c03e 100644
+--- a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
++++ b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
+@@ -37,6 +37,7 @@ import { useSearchableSetting } from "./settingsSearch";
+ import { AdvancedSettings } from "./AdvancedSettings";
+ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
+ import { TypographySection } from "./TypographySettings";
++import { StatsForNerdsSettingsSection } from "./StatsForNerdsSettings";
+ import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+ import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+ 
+@@ -554,6 +555,8 @@ export function AppearanceSettingsPanel() {
+         </AdvancedSettings>
+       </SettingsSection>
+ 
++      <StatsForNerdsSettingsSection />
++
+       <TypographySection />
+     </SettingsPageContainer>
+   );
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index bf708643be..236f6b9519 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -599,6 +599,12 @@ export function useSettingsRestore(onRestored?: () => void) {
+     ...(settings.statsForNerdsEnabled !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsEnabled
+       ? [gt`Stats for nerds`]
+       : []),
++    ...(settings.statsForNerdsShowInComposer !==
++      DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowInComposer ||
++    settings.statsForNerdsShowPerReply !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowPerReply
++      ? [gt`Where stats show`]
++      : []),
++    ...(settings.statsForNerdsHiddenMetrics.length > 0 ? [gt`Stats for nerds metrics`] : []),
+     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
+       ? [gt`Open subagents and side chats in`]
+       : []),
+@@ -741,6 +747,9 @@ export function useSettingsRestore(onRestored?: () => void) {
+       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
+       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+       statsForNerdsEnabled: DEFAULT_UNIFIED_SETTINGS.statsForNerdsEnabled,
++      statsForNerdsShowInComposer: DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowInComposer,
++      statsForNerdsShowPerReply: DEFAULT_UNIFIED_SETTINGS.statsForNerdsShowPerReply,
++      statsForNerdsHiddenMetrics: DEFAULT_UNIFIED_SETTINGS.statsForNerdsHiddenMetrics,
+       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
+@@ -1329,33 +1338,6 @@ export function ChatSettingsPanel() {
+             />
+           }
+         />
+-        <SettingsRow
+-          {...setting("stats-for-nerds")}
+-          description={gt(
+-            "Show reported context, main-agent turn tokens, cache rate, and elapsed time below the composer. Available stats depend on the provider.",
+-          )}
+-          resetAction={
+-            settings.statsForNerdsEnabled !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsEnabled ? (
+-              <SettingResetButton
+-                ariaLabel={gt("Reset stats for nerds to default")}
+-                onClick={() =>
+-                  updateSettings({
+-                    statsForNerdsEnabled: DEFAULT_UNIFIED_SETTINGS.statsForNerdsEnabled,
+-                  })
+-                }
+-              />
+-            ) : null
+-          }
+-          control={
+-            <Switch
+-              checked={settings.statsForNerdsEnabled}
+-              onCheckedChange={(checked) =>
+-                updateSettings({ statsForNerdsEnabled: Boolean(checked) })
+-              }
+-              aria-label={gt("Stats for nerds")}
+-            />
+-          }
+-        />
+         <SettingsRow
+           {...setting("send-shortcut")}
+           description={gt`Choose when Enter sends a prompt or inserts a new line`}
+diff --git a/apps/web/src/components/settings/StatsForNerdsSettings.tsx b/apps/web/src/components/settings/StatsForNerdsSettings.tsx
+new file mode 100644
+index 0000000000..3ffe93bef3
+--- /dev/null
++++ b/apps/web/src/components/settings/StatsForNerdsSettings.tsx
+@@ -0,0 +1,218 @@
++import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
++import { T, useGT, useMessages, Var } from "gt-react";
++import { ChevronDownIcon } from "lucide-react";
++
++import {
++  isDefaultStatsForNerdsPlacements,
++  resetStatsForNerdsPlacements,
++  resolveStatsForNerdsPlacements,
++  setStatsForNerdsPlacement,
++  STATS_FOR_NERDS_PLACEMENTS,
++} from "../chat/statsForNerdsPlacement";
++import { TURN_PERFORMANCE_METRIC_LABELS } from "../chat/TurnPerformance.catalog";
++import { TURN_PERFORMANCE_METRIC_IDS, toggleHiddenMetric } from "../chat/TurnPerformance.logic";
++import { Button } from "../ui/button";
++import {
++  Menu,
++  MenuCheckboxItem,
++  MenuGroup,
++  MenuGroupLabel,
++  MenuItem,
++  MenuPopup,
++  MenuSeparator,
++  MenuTrigger,
++} from "../ui/menu";
++import { Switch } from "../ui/switch";
++import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
++import { useSearchableSetting } from "./settingsSearch";
++import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
++
++/** Under each reply, under the composer, in thread details: a checkbox menu like Thread details. */
++function StatsForNerdsPlacementRow() {
++  const gt = useGT();
++  const m = useMessages();
++  const setting = useSearchableSetting();
++  const settings = useScopedSettings();
++  const updateSettings = useUpdateScopedSettings();
++  const placements = resolveStatsForNerdsPlacements(settings);
++  const enabled = STATS_FOR_NERDS_PLACEMENTS.filter((placement) => placements[placement.id]).length;
++  const isDefault = isDefaultStatsForNerdsPlacements(placements, DEFAULT_UNIFIED_SETTINGS);
++  return (
++    <SettingsRow
++      {...setting("stats-for-nerds-placement")}
++      description={gt`Under replies, below the composer, or in thread details.`}
++      resetAction={
++        isDefault ? null : (
++          <SettingResetButton
++            ariaLabel={gt`Reset where stats show to default`}
++            onClick={() =>
++              updateSettings(resetStatsForNerdsPlacements(settings, DEFAULT_UNIFIED_SETTINGS))
++            }
++          />
++        )
++      }
++      control={
++        <Menu>
++          <MenuTrigger
++            render={
++              <Button
++                variant="outline"
++                size="sm"
++                className="w-full justify-between sm:w-40"
++                aria-label={gt`Where stats show: ${{ enabled }} of ${{ total: STATS_FOR_NERDS_PLACEMENTS.length }} on`}
++              />
++            }
++          >
++            <T>
++              <Var>{enabled}</Var> of <Var>{STATS_FOR_NERDS_PLACEMENTS.length}</Var> on
++            </T>
++            <ChevronDownIcon aria-hidden />
++          </MenuTrigger>
++          <MenuPopup align="end">
++            <MenuGroup>
++              <MenuGroupLabel>
++                <T>Show stats</T>
++              </MenuGroupLabel>
++              {STATS_FOR_NERDS_PLACEMENTS.map((placement) => (
++                <MenuCheckboxItem
++                  key={placement.id}
++                  checked={placements[placement.id]}
++                  onCheckedChange={(checked) =>
++                    updateSettings(setStatsForNerdsPlacement(settings, placement.id, checked))
++                  }
++                >
++                  {m(placement.label)}
++                </MenuCheckboxItem>
++              ))}
++            </MenuGroup>
++            <MenuSeparator />
++            <MenuItem
++              disabled={isDefault}
++              onClick={() =>
++                updateSettings(resetStatsForNerdsPlacements(settings, DEFAULT_UNIFIED_SETTINGS))
++              }
++            >
++              <T>Reset to default</T>
++            </MenuItem>
++          </MenuPopup>
++        </Menu>
++      }
++    />
++  );
++}
++
++/** Which turn metrics show, as one checkbox menu instead of a row per metric. */
++function StatsForNerdsMetricsRow() {
++  const gt = useGT();
++  const m = useMessages();
++  const setting = useSearchableSetting();
++  const hidden = useScopedSettings((settings) => settings.statsForNerdsHiddenMetrics);
++  const updateSettings = useUpdateScopedSettings();
++  const shown = TURN_PERFORMANCE_METRIC_IDS.filter((id) => !hidden.includes(id)).length;
++  const total = TURN_PERFORMANCE_METRIC_IDS.length;
++  const reset = () =>
++    updateSettings({
++      statsForNerdsHiddenMetrics: DEFAULT_UNIFIED_SETTINGS.statsForNerdsHiddenMetrics,
++    });
++  return (
++    <SettingsRow
++      {...setting("stats-for-nerds-metrics")}
++      description={gt`Choose which turn metrics show.`}
++      resetAction={
++        hidden.length === 0 ? null : (
++          <SettingResetButton ariaLabel={gt`Reset metrics to default`} onClick={reset} />
++        )
++      }
++      control={
++        <Menu>
++          <MenuTrigger
++            render={
++              <Button
++                variant="outline"
++                size="sm"
++                className="w-full justify-between sm:w-40"
++                aria-label={gt`Metrics: ${{ enabled: shown }} of ${{ total }} on`}
++              />
++            }
++          >
++            <T>
++              <Var>{shown}</Var> of <Var>{total}</Var> on
++            </T>
++            <ChevronDownIcon aria-hidden />
++          </MenuTrigger>
++          <MenuPopup align="end">
++            <MenuGroup>
++              <MenuGroupLabel>
++                <T>Show metrics</T>
++              </MenuGroupLabel>
++              {TURN_PERFORMANCE_METRIC_IDS.map((id) => {
++                const { label, abbr } = TURN_PERFORMANCE_METRIC_LABELS[id];
++                return (
++                  <MenuCheckboxItem
++                    key={id}
++                    checked={!hidden.includes(id)}
++                    onCheckedChange={(checked) =>
++                      updateSettings({
++                        statsForNerdsHiddenMetrics: toggleHiddenMetric(hidden, id, checked),
++                      })
++                    }
++                  >
++                    {m(label)}
++                    <span className="ms-auto ps-3 text-muted-foreground">{m(abbr)}</span>
++                  </MenuCheckboxItem>
++                );
++              })}
++            </MenuGroup>
++            <MenuSeparator />
++            <MenuItem disabled={hidden.length === 0} onClick={reset}>
++              <T>Reset to default</T>
++            </MenuItem>
++          </MenuPopup>
++        </Menu>
++      }
++    />
++  );
++}
++
++export function StatsForNerdsSettingsSection() {
++  const gt = useGT();
++  const setting = useSearchableSetting();
++  const settings = useScopedSettings();
++  const updateSettings = useUpdateScopedSettings();
++
++  return (
++    <SettingsSection id="stats-for-nerds-section" title={gt`Stats for nerds`}>
++      <SettingsRow
++        {...setting("stats-for-nerds")}
++        description={gt`Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.`}
++        resetAction={
++          settings.statsForNerdsEnabled !== DEFAULT_UNIFIED_SETTINGS.statsForNerdsEnabled ? (
++            <SettingResetButton
++              ariaLabel={gt`Reset stats for nerds to default`}
++              onClick={() =>
++                updateSettings({
++                  statsForNerdsEnabled: DEFAULT_UNIFIED_SETTINGS.statsForNerdsEnabled,
++                })
++              }
++            />
++          ) : null
++        }
++        control={
++          <Switch
++            checked={settings.statsForNerdsEnabled}
++            onCheckedChange={(checked) =>
++              updateSettings({ statsForNerdsEnabled: Boolean(checked) })
++            }
++            aria-label={gt`Stats for nerds`}
++          />
++        }
++      />
++      {settings.statsForNerdsEnabled && (
++        <>
++          <StatsForNerdsPlacementRow />
++          <StatsForNerdsMetricsRow />
++        </>
++      )}
++    </SettingsSection>
++  );
++}
+diff --git a/apps/web/src/components/settings/ThreadDetailsItemsRow.tsx b/apps/web/src/components/settings/ThreadDetailsItemsRow.tsx
+index 8da777c3e9..785f58ce17 100644
+--- a/apps/web/src/components/settings/ThreadDetailsItemsRow.tsx
++++ b/apps/web/src/components/settings/ThreadDetailsItemsRow.tsx
+@@ -7,9 +7,9 @@ import {
+   isDefaultThreadDetailsOrder,
+   isDefaultThreadDetailsVisibility,
+   resolveThreadDetailsOrder,
++  offeredThreadDetailsItems,
+   resolveThreadDetailsVisibility,
+   RESET_THREAD_DETAILS_ITEMS,
+-  THREAD_DETAILS_ITEMS,
+ } from "../chat/threadDetailsItems";
+ import { Button } from "../ui/button";
+ import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+@@ -21,7 +21,10 @@ export function ThreadDetailsItemsRow() {
+   const searchableSetting = useSearchableSetting();
+   const visibility = useClientSettings(resolveThreadDetailsVisibility);
+   const order = useClientSettings(resolveThreadDetailsOrder);
+-  const enabled = THREAD_DETAILS_ITEMS.filter((item) => visibility[item.id]).length;
++  const offered = offeredThreadDetailsItems(
++    useClientSettings((settings) => settings.statsForNerdsEnabled),
++  );
++  const enabled = offered.filter((item) => visibility[item.id]).length;
+   return (
+     <SettingsRow
+       {...searchableSetting("thread-details-items")}
+@@ -43,12 +46,12 @@ export function ThreadDetailsItemsRow() {
+                 variant="outline"
+                 size="sm"
+                 className="w-full justify-between sm:w-40"
+-                aria-label={gt`Thread details: ${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`}
++                aria-label={gt`Thread details: ${{ enabled }} of ${{ total: offered.length }} on`}
+               />
+             }
+           >
+             <T>
+-              <Var>{enabled}</Var> of <Var>{THREAD_DETAILS_ITEMS.length}</Var> on
++              <Var>{enabled}</Var> of <Var>{offered.length}</Var> on
+             </T>
+             <ChevronDownIcon aria-hidden />
+           </MenuTrigger>
+diff --git a/apps/web/src/components/settings/settingsSearch.test.ts b/apps/web/src/components/settings/settingsSearch.test.ts
+index b45f2927a0..8a2fa5e32a 100644
+--- a/apps/web/src/components/settings/settingsSearch.test.ts
++++ b/apps/web/src/components/settings/settingsSearch.test.ts
+@@ -206,3 +206,11 @@ describe("searchSettings", () => {
+     }
+   });
+ });
++
++describe("stats for nerds metrics search", () => {
++  it("lands a metric's full name or short label on the one Metrics row", () => {
++    for (const query of ["time to first token", "TTFA", "reasoning tokens"]) {
++      expect(searchSettings(query).map((item) => item.id)).toContain("stats-for-nerds-metrics");
++    }
++  });
++});
+diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
+index 62fb58bb78..ced3d81b24 100644
+--- a/apps/web/src/components/settings/settingsSearch.ts
++++ b/apps/web/src/components/settings/settingsSearch.ts
+@@ -16,6 +16,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
+ import type { MessageResolver } from "../../i18n/messages";
+ import { commandLabel } from "./KeybindingsSettings.logic";
+ import type { ResolvedSettingsScope } from "./settingsScope";
++import { TURN_PERFORMANCE_METRIC_LABELS } from "../chat/TurnPerformance.catalog";
+ 
+ export type SettingsPath =
+   | "/settings/projects"
+@@ -439,6 +440,36 @@ const SETTINGS_SEARCH_ITEMS = [
+       ),
+     ],
+   },
++  {
++    id: "stats-for-nerds",
++    title: msg("Stats for nerds"),
++    to: "/settings/appearance",
++    searchTerms: [
++      msg(
++        "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++      ),
++    ],
++  },
++  {
++    id: "stats-for-nerds-placement",
++    title: msg("Where stats show"),
++    to: "/settings/appearance",
++    searchTerms: [
++      msg(
++        "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++      ),
++    ],
++  },
++  {
++    id: "stats-for-nerds-metrics",
++    title: msg({ context: "stats for nerds: which turn metrics show" })`Metrics`,
++    to: "/settings/appearance",
++    // Each metric's full name and short label, so searching one lands on this row.
++    searchTerms: Object.values(TURN_PERFORMANCE_METRIC_LABELS).flatMap(({ label, abbr }) => [
++      label,
++      mSource(abbr),
++    ]),
++  },
+   {
+     id: "effort-display",
+     title: msg("Effort display"),
+@@ -952,12 +983,6 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/chat",
+     searchTerms: [msg("composer rich text tiptap bold italic markdown styled wysiwyg")],
+   },
+-  {
+-    id: "stats-for-nerds",
+-    title: msg("Stats for nerds"),
+-    to: "/settings/chat",
+-    searchTerms: [msg("context tokens cache elapsed telemetry composer usage")],
+-  },
+   {
+     id: "send-shortcut",
+     title: msg("Send shortcut"),
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index aa0f7d8924..aedb89d44d 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -11577,6 +11577,9 @@
+   "782f53e41d8cb118": "Vollzugriff",
+   "6420d1b544e25bc0": "Befehle und Änderungen ohne Nachfrage erlauben.",
+   "f3e628efe079a3fc": [["organization"], " beschränkt Threads auf ", ["mode"], "."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "Lokaler Checkout oder Worktree",
+   "4a5b2fa42b4f00e5": "Branch und Pull Request",
+   "aa3c0b142e86e0b7": "Änderungen",
+@@ -11860,6 +11863,12 @@
+   "cf08e690c050c0af": "Benutzereingabe konnte nicht übermittelt werden.",
+   "23461ee9ffbb6b52": "Die Frage konnte nicht geschlossen werden.",
+   "d048d81935bf7670": "Dein eingegebener Text wurde zur Seite gelegt",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "66475f8a16207ece": "Reset metrics to default",
+   "ef734a83cd2b189e": "Er kehrt ins Eingabefeld zurück, sobald die Frage beantwortet ist.",
+   "8b16abf8ce40a955": "Repository wird geklont",
+   "12af31d8b5db6957": "Repository nicht geklont",
+@@ -18094,6 +18103,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "Modell für neue Threads in diesem Projekt.",
+   "d7aedaf2fd73c419": "Standardmodell für neue Threads, automatisch ausgewählt. Projekte können es überschreiben.",
+   "da6b32170d640ab8": "Standardmodell für neue Threads. Projekte können es überschreiben.",
+@@ -19306,6 +19316,8 @@
+   "707775b217e0ff0b": "Tastenkürzel zum Senden",
+   "606a5e428d8689d7": "Verhalten bei Folgenachrichten",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Subagenten und Nebenchats öffnen in",
+   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
+   "a9790e6e86fd66cb": "Screenreader-Ansagen",
+@@ -20334,6 +20346,8 @@
+   ],
+   "a9d4380a5bd24f74": "Geschwindigkeit: Server für diesen Benchmark aktualisieren",
+   "3467e5e88e955c00": "Geschwindigkeit: kein Benchmark",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "Geschwindigkeit:",
+     " ",
+@@ -21395,6 +21409,9 @@
+   "43641551d79f7e37": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert",
+   "817c75fd131771b6": "anpassen anzeigen ausblenden panel karte umgebung editor skripte branch pull request git änderungen server automatisierungen herkunft nutzung limits 5 stunden wöchentlich kontingent tokens kontextfenster",
+   "b5c67211f1634ede": "anpassen layout seitenleiste thread zeile karte branch worktree umgebung rechner projekt pull request issues terminals agenten ausblenden verschieben",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
+   "d588ba32a73e7116": "latex tex katex gleichungen formeln markdown",
+   "083607c9731cf2e5": "dev nightly latest kanal artwork badge bezeichnung ausblenden keine",
+@@ -21460,7 +21477,6 @@
+   "569646fa8c570d95": "untereinander nebeneinander geteilt vereinheitlicht inline ansicht",
+   "4a474a930795b92a": "befehlsmenü dollar $ slash /",
+   "6f260bda07e34519": "eingabefeld rich text tiptap fett kursiv markdown formatiert wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter return befehl strg ctrl mehrzeilig prompt neue zeile eingabefeld",
+   "f4746c09bca05263": "warteschlange einreihen umlenken laufende runde senden standardverhalten eingabefeld",
+   "638e14382e89a758": "subagent nebenchat verknüpfter thread klick rechte leiste seitenleiste hauptansicht befehl strg mittelklick",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index f7b001ceed..e20fd60d8d 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -11277,6 +11277,9 @@
+   "782f53e41d8cb118": "Full access",
+   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
+   "f3e628efe079a3fc": [["organization"], " limits threads to ", ["mode"], "."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "Local checkout or worktree",
+   "4a5b2fa42b4f00e5": "Branch and pull request",
+   "aa3c0b142e86e0b7": "Changes",
+@@ -11671,6 +11674,12 @@
+   ],
+   "b585750ca136f35d": "Not linked",
+   "9a17753b519411c1": "You confirm the link on t3.chat.",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "66475f8a16207ece": "Reset metrics to default",
+   "1cfb37b6d2f91c9e": "Unlinking…",
+   "924e0352121dc0b3": "Unlink",
+   "e544353b2d8a5979": "Opening…",
+@@ -17791,6 +17800,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "Model for new threads in this project.",
+   "d7aedaf2fd73c419": "Default model for new threads, selected automatically. Projects can override it.",
+   "da6b32170d640ab8": "Default model for new threads. Projects can override it.",
+@@ -19013,6 +19023,8 @@
+   "707775b217e0ff0b": "Send shortcut",
+   "606a5e428d8689d7": "Follow-up behavior",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Open subagents and side chats in",
+   "9ef3a733ac26bb62": "Tool calls in chat",
+   "a9790e6e86fd66cb": "Screen reader announcements",
+@@ -20037,6 +20049,8 @@
+   ],
+   "a9d4380a5bd24f74": "Speed: update server for this benchmark",
+   "3467e5e88e955c00": "Speed: not benchmarked",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "Speed:",
+     " ",
+@@ -21053,6 +21067,9 @@
+   "43641551d79f7e37": "wide full width inline page render chart dashboard artifact centered",
+   "817c75fd131771b6": "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
+   "b5c67211f1634ede": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "reasoning effort thinking bars graph word label level composer",
+   "d588ba32a73e7116": "latex tex katex equations formulas markdown",
+   "083607c9731cf2e5": "dev nightly latest channel artwork pill label hide none",
+@@ -21118,7 +21135,6 @@
+   "569646fa8c570d95": "stacked split side by side unified inline view",
+   "4a474a930795b92a": "command menu dollar $ slash /",
+   "6f260bda07e34519": "composer rich text tiptap bold italic markdown styled wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter return command ctrl multiline prompt new line composer",
+   "f4746c09bca05263": "queue steer running turn send default behavior composer",
+   "638e14382e89a758": "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 6fab3d189e..fe3cb68359 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -11438,6 +11438,9 @@
+   "782f53e41d8cb118": "Acceso completo",
+   "6420d1b544e25bc0": "Permite comandos y ediciones sin preguntar.",
+   "f3e628efe079a3fc": [["organization"], " limita los hilos a ", ["mode"], "."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "Checkout local o worktree",
+   "4a5b2fa42b4f00e5": "Rama y pull request",
+   "aa3c0b142e86e0b7": "Cambios",
+@@ -11825,6 +11828,12 @@
+     " de este dispositivo?"
+   ],
+   "e4881cc289fa945c": "Esto olvida aquí su emparejamiento, sus credenciales y sus hilos en caché.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "66475f8a16207ece": "Reset metrics to default",
+   "eb464eca3db75e1b": [
+     "Sigue en tu cuenta de T3 Connect y conserva su plaza de host. Dalo de baja en",
+     " ",
+@@ -18006,6 +18015,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "Modelo para los nuevos hilos de este proyecto.",
+   "d7aedaf2fd73c419": "Modelo predeterminado para los nuevos hilos, seleccionado automáticamente. Los proyectos pueden anularlo.",
+   "da6b32170d640ab8": "Modelo predeterminado para los nuevos hilos. Los proyectos pueden anularlo.",
+@@ -19236,6 +19246,8 @@
+   "707775b217e0ff0b": "Atajo de envío",
+   "606a5e428d8689d7": "Comportamiento de los seguimientos",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Abrir subagentes y chats laterales en",
+   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
+   "a9790e6e86fd66cb": "Anuncios del lector de pantalla",
+@@ -20257,6 +20269,8 @@
+   ],
+   "a9d4380a5bd24f74": "Velocidad: actualiza el servidor para este benchmark",
+   "3467e5e88e955c00": "Velocidad: sin evaluar",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "Velocidad:",
+     " ",
+@@ -21302,6 +21316,9 @@
+   "43641551d79f7e37": "ancho ancho completo en línea página renderizar gráfico panel artefacto centrado",
+   "817c75fd131771b6": "personalizar mostrar ocultar panel tarjeta entorno editor scripts rama pull request git cambios servidores automatizaciones linaje uso límites 5 horas semanal cuota tokens ventana de contexto",
+   "b5c67211f1634ede": "personalizar diseño barra lateral hilo fila tarjeta línea rama worktree entorno máquina proyecto pull request incidencias terminales agentes ocultar mover",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "esfuerzo de razonamiento pensamiento barras gráfico palabra etiqueta nivel cuadro mensaje compositor",
+   "d588ba32a73e7116": "latex tex katex ecuaciones fórmulas markdown",
+   "083607c9731cf2e5": "dev nightly latest canal ilustración píldora etiqueta ocultar ninguno",
+@@ -21367,7 +21384,6 @@
+   "569646fa8c570d95": "apilado dividido en paralelo unificado en línea vista",
+   "4a474a930795b92a": "menú de comandos dólar $ barra /",
+   "6f260bda07e34519": "cuadro mensaje compositor texto enriquecido tiptap negrita cursiva markdown con estilo wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter intro comando ctrl multilínea prompt nueva línea cuadro mensaje compositor",
+   "f4746c09bca05263": "cola redirigir turno en ejecución enviar comportamiento predeterminado cuadro mensaje compositor",
+   "638e14382e89a758": "subagente chat lateral hilo vinculado clic panel derecho panel lateral vista principal comando ctrl clic central",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 895698bffa..05a202ffb0 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -11515,6 +11515,9 @@
+   "782f53e41d8cb118": "Accès complet",
+   "6420d1b544e25bc0": "Autoriser les commandes et les modifications sans demander.",
+   "f3e628efe079a3fc": [["organization"], " limite les fils au mode ", ["mode"], "."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "Checkout local ou worktree",
+   "4a5b2fa42b4f00e5": "Branche et pull request",
+   "aa3c0b142e86e0b7": "Modifications",
+@@ -11876,6 +11879,12 @@
+   "994ab7ae7bbd56f2": "Interrompez le tour en cours avant de restaurer des points de contrôle.",
+   "6742616f8bdf1698": ["Fork de ", ["title"]],
+   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "66475f8a16207ece": "Reset metrics to default",
+   "9c6f5ea8d239c0b5": "Le fork a été créé, mais les données de son fil ne sont pas parvenues à ce client. Reconnectez-vous et essayez de l’ouvrir depuis la barre latérale.",
+   "073385b60f0e5c2c": "Les limites d’utilisation ne sont pas disponibles pour ce fournisseur",
+   "4640f697bfdc6447": "approbations",
+@@ -18097,6 +18106,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "Modèle des nouveaux fils de ce projet.",
+   "d7aedaf2fd73c419": "Modèle par défaut des nouveaux fils, sélectionné automatiquement. Les projets peuvent le remplacer.",
+   "da6b32170d640ab8": "Modèle par défaut des nouveaux fils. Les projets peuvent le remplacer.",
+@@ -19337,6 +19347,8 @@
+   "707775b217e0ff0b": "Raccourci d’envoi",
+   "606a5e428d8689d7": "Comportement des relances",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Ouvrir les sous-agents et discussions annexes dans",
+   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
+   "a9790e6e86fd66cb": "Annonces du lecteur d’écran",
+@@ -20361,6 +20373,8 @@
+   ],
+   "a9d4380a5bd24f74": "Vitesse : mettez à jour le serveur pour ce benchmark",
+   "3467e5e88e955c00": "Vitesse : pas de benchmark",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "Vitesse :",
+     " ",
+@@ -21433,6 +21447,9 @@
+   "43641551d79f7e37": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré",
+   "817c75fd131771b6": "personnaliser afficher masquer panneau carte environnement éditeur scripts branche pull request modifications git serveurs automatisations lignée utilisation limites 5 heures hebdomadaire quota jetons fenêtre de contexte",
+   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
+   "d588ba32a73e7116": "latex tex katex équations formules markdown",
+   "083607c9731cf2e5": "dev nightly dernière canal illustration pastille libellé masquer aucun",
+@@ -21498,7 +21515,6 @@
+   "569646fa8c570d95": "empilé scindé côte à côte unifié vue en ligne",
+   "4a474a930795b92a": "commande menu dollar $ slash /",
+   "6f260bda07e34519": "zone de saisie texte enrichi tiptap gras italique markdown stylé wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "entrée retour commande ctrl multiligne prompt nouvelle ligne zone de saisie",
+   "f4746c09bca05263": "file d’attente réorienter tour en cours envoyer comportement par défaut zone de saisie",
+   "638e14382e89a758": "sous-agent discussion annexe fil associé clic panneau droit panneau latéral vue principale commande ctrl clic du milieu",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index c5ec1bab50..ce0a7ee73e 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -10924,6 +10924,9 @@
+   "9fcf43f2644e7fe9": "対応しているプロバイダーは日常的な操作を承認し、それ以外は確認します。",
+   "782f53e41d8cb118": "フルアクセス",
+   "6420d1b544e25bc0": "確認なしでコマンドと編集を許可します。",
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "f3e628efe079a3fc": [
+     ["organization"],
+     " により、スレッドは「",
+@@ -11298,6 +11301,12 @@
+     " をこのデバイスから削除しますか？"
+   ],
+   "e4881cc289fa945c": "ここに保存されているペアリング、資格情報、キャッシュされたスレッドが削除されます。",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "66475f8a16207ece": "Reset metrics to default",
+   "eb464eca3db75e1b": [
+     "T3 Connect アカウントには残り、ホストの枠も使用し続けます。枠を空けるには",
+     " ",
+@@ -17156,6 +17165,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "このプロジェクトの新しいスレッドで使うモデルです。",
+   "d7aedaf2fd73c419": "新しいスレッドのデフォルトモデルで、自動的に選択されます。プロジェクトごとに上書きできます。",
+   "da6b32170d640ab8": "新しいスレッドのデフォルトモデルです。プロジェクトごとに上書きできます。",
+@@ -18353,6 +18363,8 @@
+   "707775b217e0ff0b": "送信ショートカット",
+   "606a5e428d8689d7": "フォローアップの動作",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "サブエージェントとサイドチャットを開く場所",
+   "9ef3a733ac26bb62": "チャット内のツール呼び出し",
+   "a9790e6e86fd66cb": "スクリーンリーダーの読み上げ",
+@@ -19376,6 +19388,8 @@
+   ],
+   "a9d4380a5bd24f74": "速度: このベンチマークにはサーバーの更新が必要です",
+   "3467e5e88e955c00": "速度: ベンチマーク未実施",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "速度:",
+     " ",
+@@ -20415,6 +20429,9 @@
+   "43641551d79f7e37": "幅 全幅 インライン ページ レンダリング グラフ ダッシュボード アーティファクト 中央 wide width",
+   "817c75fd131771b6": "カスタマイズ 表示 非表示 パネル カード 環境 エディター スクリプト ブランチ プルリクエスト Git 変更 サーバー オートメーション 系譜 使用量 上限 5 時間 週間 クォータ トークン コンテキストウィンドウ panel card",
+   "b5c67211f1634ede": "カスタマイズ レイアウト サイドバー スレッド 行 カード ブランチ ワークツリー 環境 マシン プロジェクト プルリクエスト イシュー ターミナル エージェント 非表示 移動",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "推論レベル 思考 バー グラフ 単語 ラベル レベル 入力欄 reasoning effort",
+   "d588ba32a73e7116": "LaTeX TeX KaTeX 数式 方程式 Markdown latex math",
+   "083607c9731cf2e5": "dev nightly latest チャンネル アートワーク ピル ラベル 非表示 なし channel",
+@@ -20480,7 +20497,6 @@
+   "569646fa8c570d95": "縦並び 分割 左右 統合 インライン 表示 stacked split unified",
+   "4a474a930795b92a": "コマンドメニュー ドル $ スラッシュ / command menu",
+   "6f260bda07e34519": "入力欄 リッチテキスト Tiptap 太字 斜体 Markdown スタイル WYSIWYG rich text",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "Enter Return Command Ctrl 複数行 プロンプト 改行 入力欄 shortcut",
+   "f4746c09bca05263": "キュー 軌道修正 実行中 ターン 送信 デフォルト 動作 入力欄 queue steer",
+   "638e14382e89a758": "サブエージェント サイドチャット リンクされたスレッド クリック 右パネル サイドパネル メインビュー コマンド ctrl 中クリック",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index e188b1aea0..4f69c862fd 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -10778,6 +10778,9 @@
+   "782f53e41d8cb118": "전체 액세스",
+   "6420d1b544e25bc0": "확인 없이 명령과 편집을 허용합니다.",
+   "f3e628efe079a3fc": [["organization"], "에서 스레드를 ", ["mode"], " 모드로 제한합니다."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "로컬 체크아웃 또는 워크트리",
+   "4a5b2fa42b4f00e5": "브랜치 및 풀 리퀘스트",
+   "aa3c0b142e86e0b7": "변경 사항",
+@@ -11215,6 +11218,12 @@
+     "(터널 추가)"
+   ],
+   "c62b030942233a2e": "T3 Chat 연결 정보를 불러올 수 없습니다",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "66475f8a16207ece": "Reset metrics to default",
+   "2b1386a3500f4e07": "이 T3 Connect 서버는 T3 Chat 연결을 지원하지 않습니다.",
+   "ac298836b1483a1a": [
+     {
+@@ -17044,6 +17053,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "이 프로젝트의 새 스레드에 사용할 모델입니다.",
+   "d7aedaf2fd73c419": "자동으로 선택되는 새 스레드의 기본 모델입니다. 프로젝트별로 재정의할 수 있습니다.",
+   "da6b32170d640ab8": "새 스레드의 기본 모델입니다. 프로젝트별로 재정의할 수 있습니다.",
+@@ -18230,6 +18240,8 @@
+   "707775b217e0ff0b": "보내기 단축키",
+   "606a5e428d8689d7": "후속 메시지 동작",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "서브에이전트와 사이드 채팅을 여는 위치",
+   "9ef3a733ac26bb62": "채팅의 도구 호출",
+   "a9790e6e86fd66cb": "화면 낭독기 알림",
+@@ -19247,6 +19259,8 @@
+   ],
+   "a9d4380a5bd24f74": "속도: 이 벤치마크를 보려면 서버 업데이트 필요",
+   "3467e5e88e955c00": "속도: 벤치마크 안 됨",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "속도:",
+     " ",
+@@ -20267,6 +20281,9 @@
+   "43641551d79f7e37": "넓게 전체 너비 인라인 페이지 렌더링 차트 대시보드 아티팩트 가운데",
+   "817c75fd131771b6": "사용자 지정 표시 숨기기 패널 카드 환경 편집기 스크립트 브랜치 풀 리퀘스트 git 변경 사항 서버 자동화 계보 사용량 한도 5시간 주간 할당량 토큰 컨텍스트 창",
+   "b5c67211f1634ede": "사용자 지정 레이아웃 사이드바 스레드 행 카드 줄 브랜치 워크트리 환경 머신 프로젝트 풀 리퀘스트 이슈 터미널 에이전트 숨기기 이동",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "추론 수준 생각 막대 그래프 단어 레이블 수준 입력창",
+   "d588ba32a73e7116": "latex tex katex 수식 공식 마크다운",
+   "083607c9731cf2e5": "dev nightly latest 채널 아트워크 알약 레이블 숨기기 없음",
+@@ -20332,7 +20349,6 @@
+   "569646fa8c570d95": "세로 분할 나란히 통합 인라인 보기",
+   "4a474a930795b92a": "명령 메뉴 달러 $ 슬래시 /",
+   "6f260bda07e34519": "입력창 서식 있는 텍스트 tiptap 굵게 기울임 마크다운 스타일 wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter return command ctrl 여러 줄 프롬프트 새 줄 입력창",
+   "f4746c09bca05263": "대기열 방향 조정 실행 중 턴 보내기 기본 동작 입력창",
+   "638e14382e89a758": "서브에이전트 사이드 채팅 연결된 스레드 클릭 오른쪽 패널 사이드 패널 메인 보기 커맨드 ctrl 가운데 클릭",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index aaa35bedff..0b9aca1e20 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -12484,6 +12484,9 @@
+   "782f53e41d8cb118": "Pełny dostęp",
+   "6420d1b544e25bc0": "Zezwalaj na polecenia i edycje bez pytań.",
+   "f3e628efe079a3fc": [["organization"], " ogranicza wątki do trybu ", ["mode"], "."],
++  "89a4a0ebc630b036": "Pod każdą odpowiedzią",
++  "4807e67465b2bb7f": "Pod polem wiadomości",
++  "c96ad65be97388e1": "W szczegółach wątku",
+   "d7cb45af5c78b157": "Lokalny checkout lub worktree",
+   "4a5b2fa42b4f00e5": "Gałąź i pull request",
+   "aa3c0b142e86e0b7": "Zmiany",
+@@ -12666,6 +12669,12 @@
+   "2fc7da2ccaeffac9": "Wiadomość mogła nie zostać wysłana",
+   "28846ef77c2a6f87": "Wiadomość nie została wysłana",
+   "8ffd6203ffaceda4": "Twoja nowa wersja robocza została zachowana. Skopiuj nieudaną wiadomość, aby wysłać ją ponownie.",
++  "765c14b93ed5d7ff": "Wybierz, które metryki tury są widoczne.",
++  "9f0a67d085473ab8": "Szybkość tury, opóźnienie, tokeny, kontekst i limity użycia; ≈ oznacza szacunki.",
++  "557d35ba5f4f0c0a": "Przywróć domyślne statystyki dla nerdów",
++  "77aeb1520122e429": "Pokaż statystyki",
++  "8ea44c7f1633179e": "Pokaż metryki",
++  "66475f8a16207ece": "Przywróć domyślne metryki",
+   "c069c56a37d2e044": "Twoja nowa wersja robocza została zachowana.",
+   "39ca71ea767d048c": "Clipboard API jest niedostępne podczas kopiowania nieudanej wiadomości.",
+   "9c010b165435c01c": "Nie udało się skopiować nieudanej wiadomości do schowka.",
+@@ -19478,6 +19487,7 @@
+   "269e92723e157dc1": "Tempo",
+   "06d5d0188b8bb86f": "Częściowe: zmierzone z niepełnych danych.",
+   "4489aebaf629d8fb": "≈ oznacza szacunek; przygaszona wartość nie jest zgłaszana. Najedź, kliknij lub dotknij wartości, aby zobaczyć jej pełną nazwę i sposób pomiaru.",
++  "959e0776ebf312b9": "Wydajność tury",
+   "3ff3dc70aa94787d": "Model nowych wątków w tym projekcie.",
+   "d7aedaf2fd73c419": "Domyślny model nowych wątków, wybierany automatycznie. Projekty mogą go nadpisać.",
+   "da6b32170d640ab8": "Domyślny model nowych wątków. Projekty mogą go nadpisać.",
+@@ -20726,6 +20736,8 @@
+   "707775b217e0ff0b": "Skrót wysyłania",
+   "606a5e428d8689d7": "Zachowanie kontynuacji",
+   "70b0d0c6011f54fa": "Statystyki dla nerdów",
++  "195dc6abfd7cc1a4": "Gdzie pokazywać statystyki",
++  "20c8fc377ad634c7": "Metryki statystyk dla nerdów",
+   "a31a6194d7041928": "Otwieraj subagentów i rozmowy boczne w",
+   "9ef3a733ac26bb62": "Wywołania narzędzi w czacie",
+   "a9790e6e86fd66cb": "Komunikaty czytnika ekranu",
+@@ -21757,6 +21769,8 @@
+   ],
+   "a9d4380a5bd24f74": "Szybkość: zaktualizuj serwer dla tego benchmarku",
+   "3467e5e88e955c00": "Szybkość: bez benchmarku",
++  "6606289ff05289bf": "Pod odpowiedziami, pod polem wiadomości lub w szczegółach wątku.",
++  "1f541fad31428f83": "Przywróć domyślne miejsca pokazywania statystyk",
+   "b15c2cfb42680659": [
+     "Szybkość:",
+     " ",
+@@ -22865,6 +22879,9 @@
+   "43641551d79f7e37": "szeroko pełna szerokość w linii strona renderowanie wykres kokpit artefakt wyśrodkowany",
+   "817c75fd131771b6": "dostosuj pokaż ukryj panel karta środowisko edytor skrypty gałąź pull request zmiany gita serwery automatyzacje pochodzenie limity użycia 5 godzin tygodniowy limit tokeny okno kontekstowe",
+   "b5c67211f1634ede": "dostosuj układ pasek boczny wątek wiersz karta linia gałąź worktree środowisko maszyna projekt pull request zgłoszenia terminale agenci ukryj przenieś",
++  "29280b2444c80e49": "kontekst tokeny cache czas telemetria composer użycie wydajność szybkość tokeny na sekundę tok/s ttft ttfa opóźnienie pierwszy token szczyt średnia czas narzędzi czas tury model wysiłek rozumowania tryb szybki metryki",
++  "fb56b3847fb72cd4": "statystyki dla nerdów composer odpowiedź wiadomość stopka szczegóły wątku panel karta bieżąca poprzednia tura tokeny na sekundę na żywo historia",
++  "f5310a174d56ca16": "Metryki",
+   "a9c3ac6e1ee4a822": "wnioskowanie wysiłek myślenie słupki wykres słowo etykieta poziom composer",
+   "d588ba32a73e7116": "latex tex katex równania wzory markdown",
+   "083607c9731cf2e5": "dev nightly najnowszy kanał grafika znaczek etykieta ukryj brak",
+@@ -22930,7 +22947,6 @@
+   "569646fa8c570d95": "pionowo podziel obok siebie ujednolicony w linii widok",
+   "4a474a930795b92a": "menu komend dolar $ ukośnik /",
+   "6f260bda07e34519": "composer rich text tiptap pogrubienie kursywa markdown stylizowany wysiwyg",
+-  "e1d38df7f3d5c3c3": "kontekst tokeny pamięć podręczna czas telemetria composer użycie",
+   "6aa85bf2d9d5f5e1": "enter return komenda ctrl wielolinijkowy prompt nowa linia composer",
+   "f4746c09bca05263": "kolejka steruj uruchomione tura wyślij domyślne zachowanie composer",
+   "638e14382e89a758": "podagent czat boczny powiązany wątek kliknięcie prawy panel panel boczny widok główny komenda ctrl środkowe kliknięcie",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 42d952331b..3e748e3497 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -11478,6 +11478,9 @@
+   "782f53e41d8cb118": "Acesso total",
+   "6420d1b544e25bc0": "Permite comandos e edições sem perguntar.",
+   "f3e628efe079a3fc": [["organization"], " limita as threads a ", ["mode"], "."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "Checkout local ou worktree",
+   "4a5b2fa42b4f00e5": "Branch e pull request",
+   "aa3c0b142e86e0b7": "Alterações",
+@@ -11825,6 +11828,12 @@
+   "623ede11df14bf5a": ["Concluída ", ["time"]],
+   "8a93e58d6891b837": "Concluída",
+   "6f1c7414253a4eeb": "Reabrindo...",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "66475f8a16207ece": "Reset metrics to default",
+   "728c07da35340d07": "Reabrir",
+   "a94e98bb5f6ae323": "Despertada após o adiamento",
+   "cbf009f1ebed77fd": "Este provedor não permite reverter o histórico da conversa. Inicie uma nova thread.",
+@@ -18044,6 +18053,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "Modelo para novas threads neste projeto.",
+   "d7aedaf2fd73c419": "Modelo padrão para novas threads, selecionado automaticamente. Os projetos podem substituí-lo.",
+   "da6b32170d640ab8": "Modelo padrão para novas threads. Os projetos podem substituí-lo.",
+@@ -19267,6 +19277,8 @@
+   "707775b217e0ff0b": "Atalho de envio",
+   "606a5e428d8689d7": "Comportamento de mensagens de acompanhamento",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Abrir subagentes e chats paralelos em",
+   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
+   "a9790e6e86fd66cb": "Anúncios do leitor de tela",
+@@ -20291,6 +20303,8 @@
+   ],
+   "a9d4380a5bd24f74": "Velocidade: atualize o servidor para este benchmark",
+   "3467e5e88e955c00": "Velocidade: sem benchmark",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "Velocidade:",
+     " ",
+@@ -21341,6 +21355,9 @@
+   "43641551d79f7e37": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
+   "817c75fd131771b6": "personalizar mostrar ocultar painel cartão ambiente editor scripts branch pull request git alterações servidores automações linhagem uso limites 5 horas semanal cota tokens janela de contexto",
+   "b5c67211f1634ede": "personalizar layout barra lateral thread linha cartão branch worktree ambiente máquina projeto pull request issues terminais agentes ocultar mover",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
+   "d588ba32a73e7116": "latex tex katex equações fórmulas markdown",
+   "083607c9731cf2e5": "dev nightly latest canal arte pílula rótulo ocultar nenhum",
+@@ -21406,7 +21423,6 @@
+   "569646fa8c570d95": "empilhado dividido lado a lado unificado inline visualização",
+   "4a474a930795b92a": "menu de comandos cifrão $ barra /",
+   "6f260bda07e34519": "editor de mensagens rich text tiptap negrito itálico markdown estilizado wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter return command ctrl várias linhas prompt nova linha editor de mensagens",
+   "f4746c09bca05263": "fila enfileirar direcionar turno em execução enviar comportamento padrão editor de mensagens",
+   "638e14382e89a758": "subagente chat paralelo thread vinculada clique painel direito painel lateral visualização principal comando ctrl clique do meio",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 98e392669f..1140f84e6e 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -12407,6 +12407,9 @@
+   "782f53e41d8cb118": "Полный доступ",
+   "6420d1b544e25bc0": "Разрешать команды и правки без запросов.",
+   "f3e628efe079a3fc": [["organization"], " ограничивает треды режимом «", ["mode"], "»."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "Локальная копия или рабочее дерево",
+   "4a5b2fa42b4f00e5": "Ветка и пул-реквест",
+   "aa3c0b142e86e0b7": "Изменения",
+@@ -12586,6 +12589,12 @@
+   "c069c56a37d2e044": "Новый черновик сохранён.",
+   "39ca71ea767d048c": "API буфера обмена недоступен при копировании неотправленного сообщения.",
+   "9c010b165435c01c": "Не удалось скопировать неотправленное сообщение в буфер обмена.",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "66475f8a16207ece": "Reset metrics to default",
+   "ae723392915714b5": "Фоновая задача завершилась с ошибкой",
+   "170a65c89426fe11": "Не удалось начать тред",
+   "c88afa0588d3f7a7": "Открыть черновик",
+@@ -19275,6 +19284,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "Модель для новых тредов в этом проекте.",
+   "d7aedaf2fd73c419": "Модель по умолчанию для новых тредов, выбирается автоматически. Проекты могут её переопределить.",
+   "da6b32170d640ab8": "Модель по умолчанию для новых тредов. Проекты могут её переопределить.",
+@@ -20543,6 +20553,8 @@
+   "707775b217e0ff0b": "Сочетание для отправки",
+   "606a5e428d8689d7": "Поведение дополнительных сообщений",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Открывать субагентов и боковые чаты в",
+   "9ef3a733ac26bb62": "Вызовы инструментов в чате",
+   "a9790e6e86fd66cb": "Объявления для экранного диктора",
+@@ -21571,6 +21583,8 @@
+   ],
+   "a9d4380a5bd24f74": "Скорость: обновите сервер для этого бенчмарка",
+   "3467e5e88e955c00": "Скорость: не измерялась",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "Скорость:",
+     " ",
+@@ -22686,6 +22700,9 @@
+   "43641551d79f7e37": "широкий полная ширина встроенная страница рендер график дашборд артефакт по центру",
+   "817c75fd131771b6": "настроить показать скрыть панель карточка окружение редактор скрипты ветка пул-реквест git изменения серверы автоматизации происхождение использование лимиты 5 часов неделя квота токены контекстное окно",
+   "b5c67211f1634ede": "настроить макет боковая панель тред строка карточка ветка worktree окружение машина проект pull request задачи терминалы агенты скрыть переместить",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "усилие рассуждений размышление полосы график слово метка уровень поле ввода",
+   "d588ba32a73e7116": "latex tex katex уравнения формулы markdown",
+   "083607c9731cf2e5": "dev nightly latest канал оформление метка скрыть нет",
+@@ -22751,7 +22768,6 @@
+   "569646fa8c570d95": "стопкой раздельно рядом единый встроенный вид",
+   "4a474a930795b92a": "меню команд доллар $ слеш /",
+   "6f260bda07e34519": "поле ввода форматирование tiptap жирный курсив markdown стили wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter return command ctrl многострочный промпт новая строка поле ввода",
+   "f4746c09bca05263": "очередь корректировка выполняющийся ход отправить поведение по умолчанию поле ввода",
+   "638e14382e89a758": "субагент боковой чат привязанный тред щелчок правая панель боковая панель основное окно command ctrl средняя кнопка",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 58d0c5dfe4..6d62616b9b 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -11403,6 +11403,9 @@
+   "782f53e41d8cb118": "Full åtkomst",
+   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
+   "f3e628efe079a3fc": [["organization"], " begränsar trådar till ", ["mode"], "."],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "Lokal utcheckning eller worktree",
+   "4a5b2fa42b4f00e5": "Gren och pull request",
+   "aa3c0b142e86e0b7": "Ändringar",
+@@ -11742,6 +11745,12 @@
+   "8a93e58d6891b837": "Klar",
+   "6f1c7414253a4eeb": "Markerar som ej klar...",
+   "728c07da35340d07": "Markera som ej klar",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "66475f8a16207ece": "Reset metrics to default",
+   "a94e98bb5f6ae323": "Vaknade från snooze",
+   "cbf009f1ebed77fd": "Den här leverantören stöder inte att konversationshistoriken återställs. Starta en ny tråd i stället.",
+   "9f12d507f01db6a8": ["Återanslut ", ["environment"], " innan du återställer kontrollpunkter."],
+@@ -17902,6 +17911,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "Modell för nya trådar i det här projektet.",
+   "d7aedaf2fd73c419": "Standardmodell för nya trådar, vald automatiskt. Projekt kan åsidosätta den.",
+   "da6b32170d640ab8": "Standardmodell för nya trådar. Projekt kan åsidosätta den.",
+@@ -19127,6 +19137,8 @@
+   "707775b217e0ff0b": "Kortkommando för att skicka",
+   "606a5e428d8689d7": "Beteende för uppföljningar",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "Öppna subagenter och sidochattar i",
+   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
+   "a9790e6e86fd66cb": "Uppläsningar för skärmläsare",
+@@ -20151,6 +20163,8 @@
+   ],
+   "a9d4380a5bd24f74": "Hastighet: uppdatera servern för den här benchmarken",
+   "3467e5e88e955c00": "Hastighet: inte testad",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "Hastighet:",
+     " ",
+@@ -21203,6 +21217,9 @@
+   "43641551d79f7e37": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad",
+   "817c75fd131771b6": "anpassa visa dölj panel kort miljö redigerare skript gren pull request git ändringar servrar automatiseringar härkomst användning gränser 5 timmar vecka kvot token kontextfönster",
+   "b5c67211f1634ede": "anpassa layout sidofält tråd rad kort gren worktree miljö dator projekt pull request ärenden terminaler agenter dölj flytta",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "resonemang ansträngning tänkande staplar diagram ord etikett nivå inmatningsfält",
+   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
+   "083607c9731cf2e5": "dev nightly latest kanal grafik pill etikett dölj ingen",
+@@ -21268,7 +21285,6 @@
+   "569646fa8c570d95": "staplad delad sida vid sida enhetlig inline vy",
+   "4a474a930795b92a": "kommandomeny dollar $ snedstreck /",
+   "6f260bda07e34519": "inmatningsfält formaterad text tiptap fet kursiv markdown formaterad wysiwyg",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter retur command ctrl flera rader prompt ny rad inmatningsfält",
+   "f4746c09bca05263": "kö styr om pågående omgång skicka standardbeteende inmatningsfält",
+   "638e14382e89a758": "subagent sidochatt länkad tråd klick högerpanel sidopanel huvudvy kommando ctrl mittenklick",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 8009c90f04..9c931748c2 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -10562,6 +10562,9 @@
+   "782f53e41d8cb118": "完全访问",
+   "6420d1b544e25bc0": "允许执行命令和编辑，无需确认。",
+   "f3e628efe079a3fc": [["organization"], " 将会话权限限制为 ", ["mode"], "。"],
++  "89a4a0ebc630b036": "Under each reply",
++  "4807e67465b2bb7f": "Under the composer",
++  "c96ad65be97388e1": "In thread details",
+   "d7cb45af5c78b157": "本地检出或工作树",
+   "4a5b2fa42b4f00e5": "分支与 PR",
+   "aa3c0b142e86e0b7": "更改",
+@@ -11020,6 +11023,12 @@
+   "6e9c36110fff2893": "正在加载环境…",
+   "9a436356fa2081b5": "没有 T3 Connect 环境",
+   "a781423e2493c002": "在环境本地的“设置”中关联它，即可通过 T3 Connect 访问。",
++  "765c14b93ed5d7ff": "Choose which turn metrics show.",
++  "9f0a67d085473ab8": "Turn speed, latency, tokens, context and usage limits; ≈ marks estimates.",
++  "557d35ba5f4f0c0a": "Reset stats for nerds to default",
++  "77aeb1520122e429": "Show stats",
++  "8ea44c7f1633179e": "Show metrics",
++  "66475f8a16207ece": "Reset metrics to default",
+   "48beca36dbecf6fa": "无法开始关联",
+   "242daa80a976a113": "无法取消关联 T3 Chat",
+   "afae21a9147c094f": "已添加 T3 Connect 线路",
+@@ -16743,6 +16752,7 @@
+   "269e92723e157dc1": "Rate",
+   "06d5d0188b8bb86f": "Partial: measured from incomplete data.",
+   "4489aebaf629d8fb": "≈ marks an estimate; a dimmed value is not reported. Hover, click or tap a value for its full name and how it was measured.",
++  "959e0776ebf312b9": "Turn performance",
+   "3ff3dc70aa94787d": "此项目新会话使用的模型。",
+   "d7aedaf2fd73c419": "自动选择的新会话默认模型。项目可以覆盖此设置。",
+   "da6b32170d640ab8": "新会话的默认模型。项目可以覆盖此设置。",
+@@ -17919,6 +17929,8 @@
+   "707775b217e0ff0b": "发送快捷键",
+   "606a5e428d8689d7": "追加消息行为",
+   "70b0d0c6011f54fa": "Stats for nerds",
++  "195dc6abfd7cc1a4": "Where stats show",
++  "20c8fc377ad634c7": "Stats for nerds metrics",
+   "a31a6194d7041928": "子智能体和侧聊的打开位置",
+   "9ef3a733ac26bb62": "聊天中的工具调用",
+   "a9790e6e86fd66cb": "屏幕阅读器播报",
+@@ -18938,6 +18950,8 @@
+   ],
+   "a9d4380a5bd24f74": "速度：需更新服务器才能获取此基准测试",
+   "3467e5e88e955c00": "速度：未进行基准测试",
++  "6606289ff05289bf": "Under replies, below the composer, or in thread details.",
++  "1f541fad31428f83": "Reset where stats show to default",
+   "b15c2cfb42680659": [
+     "速度：",
+     " ",
+@@ -19923,6 +19937,9 @@
+   "43641551d79f7e37": "宽 全宽 内嵌 页面 渲染 图表 仪表板 工件 居中",
+   "817c75fd131771b6": "自定义 显示 隐藏 面板 卡片 环境 编辑器 脚本 分支 PR git 更改 服务器 自动化 谱系 用量 限制 5 小时 每周 配额 token 上下文窗口",
+   "b5c67211f1634ede": "自定义 布局 侧边栏 线程 行 卡片 分支 工作树 环境 机器 项目 拉取请求 议题 终端 智能体 隐藏 移动",
++  "29280b2444c80e49": "context tokens cache elapsed telemetry composer usage performance speed tokens per second tok/s ttft ttfa latency first token peak average tool time turn time model reasoning effort fast mode metrics",
++  "fb56b3847fb72cd4": "stats for nerds composer reply message footer thread details panel card current previous turn live tokens per second history",
++  "f5310a174d56ca16": "Metrics",
+   "a9c3ac6e1ee4a822": "推理强度 思考 条形 图表 文字 标签 级别 输入框",
+   "d588ba32a73e7116": "latex tex katex 方程 公式 markdown",
+   "083607c9731cf2e5": "dev nightly latest 渠道 插图 胶囊 标签 隐藏 无",
+@@ -19988,7 +20005,6 @@
+   "569646fa8c570d95": "堆叠 拆分 并排 统一 内联 视图",
+   "4a474a930795b92a": "命令 菜单 美元 $ 斜杠 /",
+   "6f260bda07e34519": "输入框 富文本 tiptap 粗体 斜体 markdown 样式 所见即所得",
+-  "e1d38df7f3d5c3c3": "context tokens cache elapsed telemetry composer usage",
+   "6aa85bf2d9d5f5e1": "enter 回车 command ctrl 多行 提示词 换行 输入框",
+   "f4746c09bca05263": "排队 引导 运行中 轮次 发送 默认行为 输入框",
+   "638e14382e89a758": "子智能体 侧聊 关联会话 单击 右侧面板 侧边面板 主视图 command ctrl 中键单击",
+-- 
+2.43.0
+
+

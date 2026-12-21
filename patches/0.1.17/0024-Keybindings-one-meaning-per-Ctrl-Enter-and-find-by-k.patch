@@ -1,0 +1,3101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 14:37:51 +0800
+Subject: [PATCH] Keybindings: one meaning per Ctrl+Enter, and find by keys
+
+Off a Mac, an idle Ctrl+Enter is a plain send again: send-and-next moves to
+Ctrl+Alt+Shift+Enter (Ctrl+Alt+Enter stays send-and-new-thread). Ctrl+Enter
+steers the queue only from the composer, so thread rows and comment boxes keep
+their own. Startup puts late defaults beside their siblings instead of first,
+swaps stock defaults still exactly as shipped for the new ones, and once moves
+prepended late defaults back in place; edited rules never change, and the file
+stays readable by the stock build. The composer's workaround for the old order
+goes.
+
+The shortcuts page tells conditional overlaps from hard conflicts, counts the
+app's own hard-coded shortcuts (listed read-only), and can record keys to show
+everything bound to a chord in precedence order with where each one wins.
+
+Preserve shortcut token search, unbound commands, raw custom fields and platform migrations.
+---
+ apps/server/src/keybindings.test.ts           | 153 +++++
+ apps/server/src/keybindings.ts                | 266 ++++++--
+ apps/web/src/components/ChatView.tsx          |   8 +-
+ apps/web/src/components/chat/ChatComposer.tsx |  21 +-
+ .../KeybindingsSettings.browser.test.tsx      |  46 +-
+ .../KeybindingsSettings.logic.test.ts         | 183 +++++-
+ .../settings/KeybindingsSettings.logic.ts     | 574 +++++++++++++++++-
+ .../settings/KeybindingsSettings.tsx          | 301 ++++++++-
+ apps/web/src/composer-logic.test.ts           |  13 +-
+ apps/web/src/i18n/translations/de.json        |  27 +
+ apps/web/src/i18n/translations/en.json        |  27 +
+ apps/web/src/i18n/translations/es.json        |  27 +
+ apps/web/src/i18n/translations/fr.json        |  27 +
+ apps/web/src/i18n/translations/ja.json        |  27 +
+ apps/web/src/i18n/translations/ko.json        |  27 +
+ apps/web/src/i18n/translations/pl.json        |  27 +
+ apps/web/src/i18n/translations/pt-BR.json     |  27 +
+ apps/web/src/i18n/translations/ru.json        |  27 +
+ apps/web/src/i18n/translations/sv.json        |  27 +
+ apps/web/src/i18n/translations/zh.json        |  27 +
+ apps/web/src/keybindings.test.ts              |  24 +-
+ .../src/shortcuts/builtinShortcuts.test.ts    |  92 +++
+ apps/web/src/shortcuts/builtinShortcuts.ts    |  87 +++
+ apps/web/src/state/server.test.ts             |   5 +-
+ packages/shared/src/keybindings.test.ts       |   6 +-
+ packages/shared/src/keybindings.ts            |  11 +-
+ 26 files changed, 1961 insertions(+), 126 deletions(-)
+ create mode 100644 apps/web/src/shortcuts/builtinShortcuts.test.ts
+ create mode 100644 apps/web/src/shortcuts/builtinShortcuts.ts
+
+diff --git a/apps/server/src/keybindings.test.ts b/apps/server/src/keybindings.test.ts
+index 2b7e190fda..f165349fd0 100644
+--- a/apps/server/src/keybindings.test.ts
++++ b/apps/server/src/keybindings.test.ts
+@@ -50,6 +50,50 @@ const readKeybindingsConfig = (configPath: string) =>
+     return yield* decodeKeybindingsConfigJson(rawConfig);
+   });
+ 
++// What a stock build wrote before Ctrl+Enter got one meaning per context.
++const LEGACY_SEND_AND_NEXT: KeybindingRule = {
++  key: "mod+enter",
++  command: "composer.sendAndNextThread",
++  when: "composerFocus && !draftThreadRoute && !turnRunning",
++};
++const LEGACY_CTRL_ENTER_STEER: KeybindingRule = {
++  key: "ctrl+enter",
++  command: "thread.steerQueuedMessage",
++  when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
++};
++const STOCK_LATE_MIGRATION_IDS = [
++  "composer.sendBackground:mod+enter",
++  "thread.steerQueuedMessage:ctrl+enter",
++];
++
++const isDefault = (command: string, key: string) => (rule: KeybindingRule) =>
++  rule.command === command && rule.key === key;
++
++/** The defaults as the stock build ships them: legacy send-and-next and Ctrl+Enter steer. */
++const stockDefaults = (): KeybindingRule[] =>
++  SharedKeybindings.DEFAULT_KEYBINDINGS.flatMap((rule) => {
++    if (isDefault("composer.sendAndNextThread", "mod+enter")(rule)) return [LEGACY_SEND_AND_NEXT];
++    if (isDefault("composer.sendAndNextThread", "ctrl+alt+shift+enter")(rule)) return [];
++    if (isDefault("thread.steerQueuedMessage", "ctrl+enter")(rule)) {
++      return [LEGACY_CTRL_ENTER_STEER];
++    }
++    return [rule];
++  });
++
++const ruleText = (rule: KeybindingRule) => `${rule.command} ${rule.key} ${rule.when ?? ""}`;
++
++const migrationsPathFor = (configPath: string) =>
++  Effect.gen(function* () {
++    const path = yield* Path.Path;
++    return path.join(path.dirname(configPath), "keybindings-migrations");
++  });
++
++const writeAppliedMigrations = (configPath: string, ids: readonly string[]) =>
++  Effect.gen(function* () {
++    const fileSystem = yield* FileSystem.FileSystem;
++    yield* fileSystem.writeFileString(yield* migrationsPathFor(configPath), `${ids.join("\n")}\n`);
++  });
++
+ it.layer(NodeServices.layer)("keybindings", (it) => {
+   it.effect("parses shortcuts including plus key", () =>
+     Effect.sync(() => {
+@@ -564,6 +608,115 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
+     }).pipe(Effect.provide(layerKeybindings())),
+   );
+ 
++  it.effect("replaces stock defaults in place, keeps edited rules, and settles once", () =>
++    Effect.gen(function* () {
++      const fileSystem = yield* FileSystem.FileSystem;
++      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
++      yield* writeKeybindingsConfig(keybindingsConfigPath, stockDefaults());
++      yield* writeAppliedMigrations(keybindingsConfigPath, STOCK_LATE_MIGRATION_IDS);
++      const keybindings = yield* Keybindings.Keybindings;
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++
++      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
++      assert.deepEqual(
++        persisted.map(ruleText),
++        SharedKeybindings.DEFAULT_KEYBINDINGS.map(ruleText),
++      );
++      const applied = yield* fileSystem.readFileString(
++        yield* migrationsPathFor(keybindingsConfigPath),
++      );
++      // The stock build's own ids stay, so switching back to it adds nothing.
++      for (const id of STOCK_LATE_MIGRATION_IDS) assert.include(applied.split("\n"), id);
++
++      const settled = yield* fileSystem.readFileString(keybindingsConfigPath);
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++      assert.equal(yield* fileSystem.readFileString(keybindingsConfigPath), settled);
++      // Even with its record gone, a migrated config comes back unchanged.
++      yield* fileSystem.remove(yield* migrationsPathFor(keybindingsConfigPath));
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++      assert.equal(yield* fileSystem.readFileString(keybindingsConfigPath), settled);
++    }).pipe(Effect.provide(layerKeybindings())),
++  );
++
++  it.effect("never rewrites a send-and-next or steer rule the user edited", () =>
++    Effect.gen(function* () {
++      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
++      const editedSendNext = { ...LEGACY_SEND_AND_NEXT, when: "composerFocus && !turnRunning" };
++      const editedSteer = { ...LEGACY_CTRL_ENTER_STEER, when: "composerFocus" };
++      const config = stockDefaults().map((rule) =>
++        rule === LEGACY_SEND_AND_NEXT
++          ? editedSendNext
++          : rule === LEGACY_CTRL_ENTER_STEER
++            ? editedSteer
++            : rule,
++      );
++      // An edited late default sits first, where a stock migration would have put it.
++      const reordered = [editedSteer, ...config.filter((rule) => rule !== editedSteer)];
++      yield* writeKeybindingsConfig(keybindingsConfigPath, reordered);
++      yield* writeAppliedMigrations(keybindingsConfigPath, STOCK_LATE_MIGRATION_IDS);
++      const keybindings = yield* Keybindings.Keybindings;
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++
++      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
++      assert.deepEqual(persisted.map(ruleText), reordered.map(ruleText));
++    }).pipe(Effect.provide(layerKeybindings())),
++  );
++
++  it.effect("moves prepended late defaults back beside their siblings, once", () =>
++    Effect.gen(function* () {
++      const fileSystem = yield* FileSystem.FileSystem;
++      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
++      const stock = stockDefaults();
++      const lateBackground = stock.find(isDefault("composer.sendBackground", "mod+enter"))!;
++      const custom: KeybindingRule = { key: "mod+shift+y", command: "script.custom.run" };
++      // How the stock startup migration left an older config: late defaults first.
++      const misordered = [
++        LEGACY_CTRL_ENTER_STEER,
++        lateBackground,
++        ...stock.filter((rule) => rule !== LEGACY_CTRL_ENTER_STEER && rule !== lateBackground),
++        custom,
++      ];
++      yield* writeKeybindingsConfig(keybindingsConfigPath, misordered);
++      yield* writeAppliedMigrations(keybindingsConfigPath, STOCK_LATE_MIGRATION_IDS);
++      const keybindings = yield* Keybindings.Keybindings;
++
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
++      assert.deepEqual(
++        persisted.map(ruleText),
++        [...SharedKeybindings.DEFAULT_KEYBINDINGS, custom].map(ruleText),
++      );
++
++      const settled = yield* fileSystem.readFileString(keybindingsConfigPath);
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++      assert.equal(yield* fileSystem.readFileString(keybindingsConfigPath), settled);
++      yield* fileSystem.remove(yield* migrationsPathFor(keybindingsConfigPath));
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++      assert.equal(yield* fileSystem.readFileString(keybindingsConfigPath), settled);
++    }).pipe(Effect.provide(layerKeybindings())),
++  );
++
++  it.effect("inserts a pending late default beside its siblings instead of first", () =>
++    Effect.gen(function* () {
++      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
++      const lateBackground = SharedKeybindings.DEFAULT_KEYBINDINGS.find(
++        isDefault("composer.sendBackground", "mod+enter"),
++      )!;
++      yield* writeKeybindingsConfig(
++        keybindingsConfigPath,
++        SharedKeybindings.DEFAULT_KEYBINDINGS.filter((rule) => rule !== lateBackground),
++      );
++      const keybindings = yield* Keybindings.Keybindings;
++      yield* keybindings.syncDefaultKeybindingsOnStartup;
++
++      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
++      assert.deepEqual(
++        persisted.map(ruleText),
++        SharedKeybindings.DEFAULT_KEYBINDINGS.map(ruleText),
++      );
++    }).pipe(Effect.provide(layerKeybindings())),
++  );
++
+   it.effect("refuses to overwrite malformed keybindings config", () =>
+     Effect.gen(function* () {
+       const fs = yield* FileSystem.FileSystem;
+diff --git a/apps/server/src/keybindings.ts b/apps/server/src/keybindings.ts
+index 0361e4b30a..a32f49df21 100644
+--- a/apps/server/src/keybindings.ts
++++ b/apps/server/src/keybindings.ts
+@@ -104,48 +104,174 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
+   return rule;
+ }
+ 
++// Shipped defaults this build changed. A config still holding one exactly as shipped gets the
++// current rules in its place, once; a rule the user edited is theirs and stays.
++const LEGACY_SEND_AND_NEXT_THREAD: KeybindingRule = {
++  key: "mod+enter",
++  command: "composer.sendAndNextThread",
++  when: "composerFocus && !draftThreadRoute && !turnRunning",
++};
++const LEGACY_CTRL_ENTER_STEER: KeybindingRule = {
++  key: "ctrl+enter",
++  command: "thread.steerQueuedMessage",
++  when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
++};
++
+ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
+   readonly id: string;
+-  readonly match: KeybindingRule;
+-  readonly add?: KeybindingRule;
+-  readonly replaceWith?: KeybindingRule;
++  readonly alongside: KeybindingRule;
++  readonly rule: KeybindingRule;
++  /** Earlier shipped forms of `rule`; a config holding one already has this default. */
++  readonly legacy: ReadonlyArray<KeybindingRule>;
+ }> = [
+   {
+-    id: "thread.next:ctrl+tab",
+-    match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
+-    replaceWith: defaultKeybinding("thread.next", "ctrl+tab"),
++    id: "composer.sendBackground:mod+enter",
++    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
++    rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
++    legacy: [],
+   },
+   {
+-    id: "thread.previous:ctrl+shift+tab",
+-    match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+-    replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
++    id: "thread.steerQueuedMessage:ctrl+enter",
++    alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
++    rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
++    legacy: [LEGACY_CTRL_ENTER_STEER],
+   },
++];
++
++const REPLACED_DEFAULT_KEYBINDINGS: ReadonlyArray<{
++  readonly id: string;
++  readonly legacy: KeybindingRule;
++  readonly replacements: ReadonlyArray<KeybindingRule>;
++}> = [
+   {
+-    id: "composer.sendBackground:mod+enter",
+-    match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+-    add: defaultKeybinding("composer.sendBackground", "mod+enter"),
++    id: "thread.next:ctrl+tab",
++    legacy: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
++    replacements: [defaultKeybinding("thread.next", "ctrl+tab")],
+   },
+   {
+-    id: "thread.steerQueuedMessage:ctrl+enter",
+-    match: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+-    add: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
++    id: "thread.previous:ctrl+shift+tab",
++    legacy: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
++    replacements: [defaultKeybinding("thread.previous", "ctrl+shift+tab")],
+   },
+-  // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
+-  // would also outrank the new Mac rule as the shortcut the Usage page shows.
++  ...(["month", "quarter"] as const).map((period, index) => ({
++    id: `usage.period.${period}:mod+alt+${index + 3}`,
++    legacy: {
++      key: `mod+shift+${index + 3}`,
++      command: `usage.period.${period}` as const,
++      when: "usagePageOpen",
++    },
++    replacements: [
++      defaultKeybinding(`usage.period.${period}`, `mod+alt+${index + 3}`),
++      defaultKeybinding(`usage.period.${period}`, `mod+shift+${index + 3}`),
++    ],
++  })),
+   {
+-    id: "usage.period.month:mod+alt+3",
+-    match: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+-    add: defaultKeybinding("usage.period.month", "mod+alt+3"),
+-    replaceWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
++    // Off a Mac, idle Ctrl+Enter is a plain send; send-and-next moves to Ctrl+Alt+Shift+Enter.
++    id: "composer.sendAndNextThread:ctrl+alt+shift+enter",
++    legacy: LEGACY_SEND_AND_NEXT_THREAD,
++    replacements: [
++      defaultKeybinding("composer.sendAndNextThread", "mod+enter"),
++      defaultKeybinding("composer.sendAndNextThread", "ctrl+alt+shift+enter"),
++    ],
+   },
+   {
+-    id: "usage.period.quarter:mod+alt+4",
+-    match: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+-    add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
+-    replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
++    // Ctrl+Enter steers the queue only from the composer, so other focused widgets keep it.
++    id: "thread.steerQueuedMessage:ctrl+enter:composer-only",
++    legacy: LEGACY_CTRL_ENTER_STEER,
++    replacements: [defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter")],
+   },
+ ];
+ 
++/**
++ * Earlier builds prepended late defaults, so in a migrated config they lost to the sibling rules
++ * they were meant to follow (fresh installs resolved Ctrl+Enter the other way round).
++ */
++const LATE_DEFAULT_ORDER_REPAIR_ID = "repair:late-default-order";
++
++/**
++ * Where a default rule belongs in `rules`: right after the nearest earlier default the config still
++ * holds as shipped, else right before the nearest later one. `null` when it holds no sibling.
++ */
++function siblingInsertIndex(
++  rules: ReadonlyArray<KeybindingRule>,
++  rule: KeybindingRule,
++): number | null {
++  const defaultIndex = DEFAULT_KEYBINDINGS.findIndex((entry) => isSameKeybindingRule(entry, rule));
++  if (defaultIndex === -1) return null;
++  const indexOfDefault = (index: number) => {
++    const sibling = DEFAULT_KEYBINDINGS[index];
++    return sibling ? rules.findIndex((entry) => isSameKeybindingRule(entry, sibling)) : -1;
++  };
++  for (let index = defaultIndex - 1; index >= 0; index -= 1) {
++    const found = indexOfDefault(index);
++    if (found !== -1) return found + 1;
++  }
++  for (let index = defaultIndex + 1; index < DEFAULT_KEYBINDINGS.length; index += 1) {
++    const found = indexOfDefault(index);
++    if (found !== -1) return found;
++  }
++  return null;
++}
++
++/** Inserts a default next to its siblings, or first (custom rules then still win) without any. */
++function insertDefaultNextToSiblings(
++  rules: ReadonlyArray<KeybindingRule>,
++  rule: KeybindingRule,
++): KeybindingRule[] {
++  const index = siblingInsertIndex(rules, rule) ?? 0;
++  return [...rules.slice(0, index), rule, ...rules.slice(index)];
++}
++
++/** Swaps rules still exactly as an earlier build shipped them for the current defaults, in place. */
++function replaceLegacyDefaults(
++  rules: ReadonlyArray<KeybindingRule>,
++  replacement: (typeof REPLACED_DEFAULT_KEYBINDINGS)[number],
++): KeybindingRule[] {
++  const index = rules.findIndex((entry) => isSameKeybindingRule(entry, replacement.legacy));
++  if (index === -1) return [...rules];
++  const rest = [...rules.slice(0, index), ...rules.slice(index + 1)];
++  const added = replacement.replacements.filter(
++    (rule) => !rest.some((entry) => isSameKeybindingRule(entry, rule)),
++  );
++  if (replacement.id.startsWith("usage.period.")) {
++    const start = rest.findIndex(
++      (r) => r.command === "usage.period.month" || r.command === "usage.period.quarter",
++    );
++    const mac = added.filter((r) => r.key.includes("+alt+"));
++    const others = added.filter((r) => !mac.includes(r));
++    const next = [...rest.slice(0, index), ...others, ...rest.slice(index)];
++    const pos =
++      start < 0
++        ? index
++        : next.findIndex(
++            (r) =>
++              r.key.startsWith("mod+shift+") &&
++              (r.command === "usage.period.month" || r.command === "usage.period.quarter"),
++          );
++    next.splice(pos < 0 ? index : pos, 0, ...mac);
++    return next;
++  }
++  return [...rest.slice(0, index), ...added, ...rest.slice(index)];
++}
++
++/**
++ * Moves late defaults that are still exactly as shipped back next to their siblings. Rules the
++ * user changed never move, and a config already in order comes back unchanged.
++ */
++function repairLateDefaultOrder(rules: ReadonlyArray<KeybindingRule>): KeybindingRule[] {
++  let repaired = [...rules];
++  for (const { rule } of LATE_DEFAULT_KEYBINDINGS) {
++    const index = repaired.findIndex((entry) => isSameKeybindingRule(entry, rule));
++    if (index === -1) continue;
++    const entry = repaired[index]!;
++    const rest = [...repaired.slice(0, index), ...repaired.slice(index + 1)];
++    const target = siblingInsertIndex(rest, rule);
++    if (target === null || target === index) continue;
++    repaired = [...rest.slice(0, target), entry, ...rest.slice(target)];
++  }
++  return repaired;
++}
++
+ function keybindingShortcutContext(rule: KeybindingRule): string | null {
+   const parsed = parseKeybindingShortcut(rule.key);
+   if (!parsed) return null;
+@@ -514,11 +640,13 @@ const make = Effect.gen(function* () {
+       const configExists = yield* readConfigExists;
+       if (!configExists) {
+         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
+-        if (pendingLateDefaults.length > 0) {
+-          yield* recordAppliedMigrations([
+-            ...appliedMigrationIds,
+-            ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
+-          ]);
++        const freshMigrationIds = [
++          ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
++          ...REPLACED_DEFAULT_KEYBINDINGS.map((replacement) => replacement.id),
++          LATE_DEFAULT_ORDER_REPAIR_ID,
++        ];
++        if (freshMigrationIds.some((id) => !appliedMigrationIds.has(id))) {
++          yield* recordAppliedMigrations([...appliedMigrationIds, ...freshMigrationIds]);
+         }
+         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
+         return;
+@@ -563,19 +691,19 @@ const make = Effect.gen(function* () {
+         }
+         missingDefaults.push(defaultRule);
+       }
+-      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
+-        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+-      );
+-      for (const { add } of matchedDefaults) {
++      const lateDefaultsToInsert: KeybindingRule[] = [];
++      for (const { alongside, rule, legacy } of pendingLateDefaults) {
+         if (
+-          add &&
++          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
+           !customConfig.some(
+             (entry) =>
+-              hasSameShortcutContext(entry, add) ||
+-              isSameKeybindingRule(entry, { ...add, when: "false" }),
++              hasSameShortcutContext(entry, rule) ||
++              isSameKeybindingRule(entry, { ...rule, when: "false" }) ||
++              legacy.some((legacyRule) => isSameKeybindingRule(entry, legacyRule)),
+           )
+         ) {
+-          missingDefaults.push(add);
++          missingDefaults.push(rule);
++          lateDefaultsToInsert.push(rule);
+         }
+       }
+       for (const conflict of shortcutConflictWarnings) {
+@@ -602,9 +730,10 @@ const make = Effect.gen(function* () {
+         }
+       }
+ 
+-      // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
++      // Put missing commands before persisted rules so custom shortcuts win overlapping
++      // conditions. A late default joins its siblings, so it resolves as on a fresh install.
+       const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
+-      const defaultsToAppend = missingDefaults.slice(0, availableSlots);
++      const defaultsToAdd = missingDefaults.slice(0, availableSlots);
+       const skippedDefaults = missingDefaults.slice(availableSlots);
+       if (skippedDefaults.length > 0) {
+         yield* Effect.logWarning("skipping default keybinding backfill at max entries", {
+@@ -613,26 +742,45 @@ const make = Effect.gen(function* () {
+           commands: skippedDefaults.map((rule) => rule.command),
+         });
+       }
+-      const replacements = matchedDefaults.filter(
+-        ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
+-      );
+-      if (defaultsToAppend.length > 0 || replacements.length > 0) {
+-        // With no issues every entry decoded, so the written-back raw entries line up by index.
+-        const updatedConfig = customConfig.map(
+-          (entry, index) =>
+-            replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
+-            runtimeConfig.entries[index],
+-        );
+-        yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
++      let nextConfig: KeybindingRule[] = [
++        ...defaultsToAdd.filter((rule) => !lateDefaultsToInsert.includes(rule)),
++        ...customConfig,
++      ];
++      for (const rule of defaultsToAdd) {
++        if (lateDefaultsToInsert.includes(rule)) {
++          nextConfig = insertDefaultNextToSiblings(nextConfig, rule);
++        }
+       }
+-      const settledLateDefaults = pendingLateDefaults.filter(
+-        (late) => !late.add || !skippedDefaults.includes(late.add),
+-      );
+-      if (settledLateDefaults.length > 0) {
+-        yield* recordAppliedMigrations([
+-          ...appliedMigrationIds,
+-          ...settledLateDefaults.map((late) => late.id),
+-        ]);
++      const settledMigrationIds = pendingLateDefaults
++        .filter((late) => !skippedDefaults.includes(late.rule))
++        .map((late) => late.id);
++      for (const replacement of REPLACED_DEFAULT_KEYBINDINGS) {
++        if (appliedMigrationIds.has(replacement.id)) continue;
++        const replaced = replaceLegacyDefaults(nextConfig, replacement);
++        if (replaced.length > MAX_KEYBINDINGS_COUNT) {
++          yield* Effect.logWarning("skipping default keybinding replacement at max entries", {
++            path: keybindingsConfigPath,
++            maxEntries: MAX_KEYBINDINGS_COUNT,
++            command: replacement.legacy.command,
++          });
++          continue;
++        }
++        nextConfig = replaced;
++        settledMigrationIds.push(replacement.id);
++      }
++      if (!appliedMigrationIds.has(LATE_DEFAULT_ORDER_REPAIR_ID)) {
++        nextConfig = repairLateDefaultOrder(nextConfig);
++        settledMigrationIds.push(LATE_DEFAULT_ORDER_REPAIR_ID);
++      }
++      if (
++        nextConfig.length !== customConfig.length ||
++        nextConfig.some((rule, index) => rule !== customConfig[index])
++      ) {
++        const original = new Map(customConfig.map((rule, i) => [rule, runtimeConfig.entries[i]]));
++        yield* writeConfigAtomically(nextConfig.map((rule) => original.get(rule) ?? rule));
++      }
++      if (settledMigrationIds.length > 0) {
++        yield* recordAppliedMigrations([...appliedMigrationIds, ...settledMigrationIds]);
+       }
+       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
+     }),
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 3878b0c3b8..49462b4878 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -3957,8 +3957,14 @@ export default function ChatView(props: ChatViewProps) {
+         pendingDraftWork.end(draftKey);
+       });
+   });
++  // The queue hint is read beside an empty composer, where the Ctrl+Enter steer applies.
+   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
+-    context: { terminalFocus: false },
++    context: {
++      terminalFocus: false,
++      composerFocus: true,
++      editableFocus: true,
++      composerEmpty: true,
++    },
+   });
+   const steerShortcut =
+     (steerShortcuts[0]?.key === "enter" &&
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 48e8561496..d2139e107d 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -2872,7 +2872,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     options?: {
+       readonly afterDictation?: boolean;
+       readonly fromShortcut?: boolean;
+-      readonly ctrlEnter?: boolean;
+     },
+   ) => {
+     if (voiceInputActive && !options?.afterDictation) {
+@@ -2977,14 +2976,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     }
+     if (
+       options?.fromShortcut &&
+-      // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier,
+-      // and migrated non-Mac configs keep composer Mod+Enter after prepended Ctrl+Enter.
++      // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier.
+       ((submissionIntent === "next" &&
+-        (composerRequiresModifier(settings.sendShortcut, promptRef.current) ||
+-          (options.ctrlEnter === true && !isMacPlatform(navigator.platform)))) ||
+-        (submissionIntent === "alternate" &&
+-          (dispatchMode === "steer" ||
+-            (options.ctrlEnter === true && !isMacPlatform(navigator.platform))))) &&
++        composerRequiresModifier(settings.sendShortcut, promptRef.current)) ||
++        (submissionIntent === "alternate" && dispatchMode === "steer")) &&
+       !activePendingProgress &&
+       !isEditingQueuedMessage &&
+       promptRef.current.trim().length === 0 &&
+@@ -3233,15 +3228,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       readComposerSnapshot,
+       applyPromptReplacement,
+       submitComposer: (submitEvent, mode, intent) =>
+-        submitComposer(submitEvent, mode, intent, {
+-          fromShortcut: true,
+-          ctrlEnter:
+-            event.key === "Enter" &&
+-            event.ctrlKey &&
+-            !event.metaKey &&
+-            !event.shiftKey &&
+-            !event.altKey,
+-        }),
++        submitComposer(submitEvent, mode, intent, { fromShortcut: true }),
+       promptSuggestion: offeredPromptSuggestion,
+       dismissPromptSuggestion,
+     })(key, event, isTaskItem);
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.browser.test.tsx b/apps/web/src/components/settings/KeybindingsSettings.browser.test.tsx
+index 852fd79b20..5dc833242b 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.browser.test.tsx
++++ b/apps/web/src/components/settings/KeybindingsSettings.browser.test.tsx
+@@ -5,7 +5,12 @@ import { expect, it, vi } from "vite-plus/test";
+ import { userEvent } from "vite-plus/test/browser";
+ 
+ import { render } from "../../../test/render";
+-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
++import {
++  compileResolvedKeybindingsConfig,
++  parseKeybindingShortcut,
++} from "@t3tools/shared/keybindings";
++import { formatShortcutLabel } from "../../keybindings";
++import { registerCommands } from "../../shortcuts/dispatcher";
+ import * as atomCommands from "../../state/use-atom-command";
+ 
+ vi.mock(import("../../state/session"), async (original) => ({
+@@ -160,3 +165,42 @@ it("re-enables Save when a When editor closes on an expression it could not pars
+   await expect.element(expression).toHaveValue("terminalFocus");
+   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+ });
++
++it("records keys only to search, without firing their shortcuts, until Escape", async () => {
++  const fired = vi.fn();
++  const keybindings = () =>
++    compileResolvedKeybindingsConfig([
++      { key: "ctrl+enter", command: "thread.steerQueuedMessage" },
++      { key: "mod+b", command: "sidebar.toggle" },
++    ]);
++  const handlers = { "thread.steerQueuedMessage": fired, "sidebar.toggle": fired };
++  const unregisterBubble = registerCommands(handlers, { keybindings });
++  const unregisterCapture = registerCommands(handlers, { keybindings, capture: true });
++  try {
++    await using screen = await render(
++      <RegistryProvider>
++        <KeybindingsSettingsPanel />
++      </RegistryProvider>,
++    );
++    const recordKeys = screen.getByRole("button", { name: "Record keys" });
++    const search = screen.getByRole("searchbox", { name: "Search keybindings" });
++    const ctrlEnter = formatShortcutLabel(parseKeybindingShortcut("ctrl+enter")!);
++
++    await recordKeys.click();
++    await expect.element(recordKeys).toHaveAttribute("aria-pressed", "true");
++    await userEvent.keyboard("{Control>}b{/Control}");
++    await userEvent.keyboard("{Control>}{Enter}{/Control}");
++    await expect.element(search).toHaveValue(ctrlEnter);
++    await expect.element(screen.getByText(`Bound to ${ctrlEnter}`)).toBeVisible();
++    expect(fired).not.toHaveBeenCalled();
++
++    await userEvent.keyboard("{Escape}");
++    await expect.element(recordKeys).toHaveAttribute("aria-pressed", "false");
++    // Leaving recording keeps the chord it found.
++    await expect.element(search).toHaveValue(ctrlEnter);
++    expect(fired).not.toHaveBeenCalled();
++  } finally {
++    unregisterBubble();
++    unregisterCapture();
++  }
++});
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts
+index b3532ca195..c2965add92 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.test.ts
+@@ -3,17 +3,24 @@ import { assert, describe, expect, it } from "vite-plus/test";
+ import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+ import {
+   compileResolvedKeybindingsConfig,
++  DEFAULT_RESOLVED_KEYBINDINGS,
+   parseKeybindingShortcut,
+ } from "@t3tools/shared/keybindings";
+-import { resolveShortcutCommand } from "../../keybindings";
+-import type { MessageResolver } from "../../i18n/messages";
++import { resolveShortcutCommand, shortcutConflictKey } from "../../keybindings";
++import { type MessageResolver } from "../../i18n/messages";
+ 
+ import {
++  buildBuiltinShortcutRows,
+   buildKeybindingRows,
+   buildWhenVariableOptions,
++  filterBuiltinShortcutRows,
+   filterKeybindingRows,
+   keybindingConflictLabels,
++  keybindingConflicts,
+   keybindingFromKeyboardEvent,
++  lookupChord,
++  parseSearchChord,
++  recordSearchKey,
+   parseWhenExpressionDraft,
+   shortcutToKeybindingInput,
+   unknownWhenVariables,
+@@ -327,3 +334,175 @@ describe("KeybindingsSettings.logic", () => {
+     ).toEqual(["Chat: New Local"]);
+   });
+ });
++
++describe("finding a shortcut by its keys", () => {
++  const linux = "Linux x86_64";
++
++  it("reads every common spelling of a chord as the same chord", () => {
++    const chordKey = (query: string, platform: string) => {
++      const chord = parseSearchChord(query, platform);
++      return chord ? shortcutConflictKey(chord, platform) : null;
++    };
++    const ctrlEnter = chordKey("ctrl+enter", linux);
++    expect(ctrlEnter).not.toBeNull();
++    for (const query of ["Ctrl+Enter", "cmd+enter", "\u2318Enter", "mod+enter", "ctrl enter"]) {
++      expect(chordKey(query, linux)).toBe(ctrlEnter);
++    }
++    const commandEnter = chordKey("cmd+enter", "MacIntel");
++    for (const query of ["\u2318Enter", "mod+enter", "Cmd+Return", "\u2318\u21b5"]) {
++      expect(chordKey(query, "MacIntel")).toBe(commandEnter);
++    }
++    // On a Mac, Ctrl is its own key.
++    expect(chordKey("ctrl+enter", "MacIntel")).not.toBe(commandEnter);
++    expect(chordKey("Ctrl++", linux)).toBe(chordKey("mod++", linux));
++    // A plain word is a name search; a bare key is a chord only once recorded.
++    expect(parseSearchChord("enter", linux)).toBeNull();
++    expect(parseSearchChord("Enter", linux, { allowBare: true })?.key).toBe("enter");
++    expect(parseSearchChord("ctrl", linux)).toBeNull();
++  });
++
++  it("lists everything on Ctrl+Enter on Linux in precedence order with where each wins", () => {
++    const rows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, linux);
++    const builtins = buildBuiltinShortcutRows(rows, linux);
++    const query = "ctrl+enter";
++    const entries = lookupChord(
++      filterKeybindingRows(rows, query, undefined, linux),
++      filterBuiltinShortcutRows(builtins, query, linux),
++      parseSearchChord(query, linux)!,
++      linux,
++      "enter",
++    );
++    expect(
++      entries.map((entry) => [
++        entry.kind === "rule" ? entry.row?.command : entry.id,
++        entry.status,
++        entry.shadowedBy,
++      ]),
++    ).toEqual([
++      ["thread.steerQueuedMessage", "wins", []],
++      ["composer.sendAndNextThread", "inactive", []],
++      ["composer.sendBackground", "winsUnless", ["Queue: Send First Queued Message"]],
++      ["composer.sendAlternate", "winsUnless", ["Queue: Send First Queued Message"]],
++      ["builtin.diffComment.submit", "wins", []],
++      ["builtin.pullRequestComment.submit", "wins", []],
++      ["builtin.issueComment.submit", "wins", []],
++      ["builtin.citationComment.saveAndSend", "wins", []],
++      ["builtin.workflowInbox.sendReason", "wins", []],
++      ["builtin.commandPalette.addProject", "wins", []],
++      ["builtin.sidebar.openThread", "wins", []],
++      ["builtin.composer.resumeThread", "shadowed", ["Queue: Send First Queued Message"]],
++      ["builtin.dictation.finishAndSend", "wins", []],
++    ]);
++    expect(entries[1]?.inactiveReason).toBe("platform");
++    // The rules agree with what the matcher resolves for the same key.
++    const ctrlEnter = {
++      key: "Enter",
++      ctrlKey: true,
++      metaKey: false,
++      altKey: false,
++      shiftKey: false,
++    };
++    const resolve = (context: Record<string, boolean>) =>
++      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, { platform: linux, context });
++    expect(resolve({ composerFocus: true, editableFocus: true, composerEmpty: true })).toBe(
++      "thread.steerQueuedMessage",
++    );
++    expect(resolve({ composerFocus: true, editableFocus: true, turnRunning: true })).toBe(
++      "composer.sendAlternate",
++    );
++    expect(resolve({ composerFocus: true, editableFocus: true, draftThreadRoute: true })).toBe(
++      "composer.sendBackground",
++    );
++    expect(resolve({ composerFocus: true, editableFocus: true })).toBeNull();
++    expect(resolve({ editableFocus: false })).toBeNull();
++  });
++
++  it("finds the Send key setting's Ctrl+Shift+Enter forms", () => {
++    const rows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, linux, "mod-enter");
++    const builtins = buildBuiltinShortcutRows(rows, linux);
++    const chord = parseSearchChord("ctrl+shift+enter", linux)!;
++    const lookup = (sendShortcut: "enter" | "mod-enter") =>
++      lookupChord(
++        filterKeybindingRows(rows, "ctrl+shift+enter", undefined, linux),
++        builtins,
++        chord,
++        linux,
++        sendShortcut,
++      ).map((entry) => [entry.row?.command, entry.viaSendSetting, entry.status]);
++    expect(lookup("mod-enter")).toEqual([
++      ["composer.sendAndNextThread", true, "inactive"],
++      ["composer.sendBackground", true, "wins"],
++      ["composer.sendAlternate", true, "wins"],
++      ["thread.steerQueuedMessage", false, "winsUnless"],
++    ]);
++    expect(lookup("enter").map(([, , status]) => status)).toEqual([
++      "inactive",
++      "inactive",
++      "inactive",
++      "wins",
++    ]);
++  });
++
++  it("tells overlapping conditions from hard conflicts and counts built-ins", () => {
++    const rows = buildKeybindingRows(
++      compileResolvedKeybindingsConfig([
++        { command: "terminal.split", key: "mod+d", when: "terminalFocus" },
++        { command: "diff.toggle", key: "mod+d", when: "!terminalFocus" },
++        { command: "chat.new", key: "mod+shift+u", when: "composerFocus" },
++        { command: "chat.newLocal", key: "mod+shift+u", when: "turnRunning" },
++        { command: "chat.find", key: "mod+shift+u", when: "composerFocus" },
++        { command: "thread.pin", key: "mod+shift+u", when: "isMac" },
++        { command: "script.mine.run", key: "mod+enter" },
++      ]),
++      linux,
++    );
++    const byCommand = new Map(rows.map((row) => [row.command, row]));
++    expect(byCommand.get("terminal.split")?.conflicts).toEqual([]);
++    expect(byCommand.get("terminal.split")?.overlaps).toEqual([]);
++    expect(byCommand.get("chat.new")?.conflicts).toEqual(["Chat: Find"]);
++    expect(byCommand.get("chat.new")?.overlaps).toEqual(["Chat: New Local"]);
++    // A Mac-only rule shares nothing with the others on Linux.
++    expect(byCommand.get("thread.pin")?.overlaps).toEqual([]);
++    expect(byCommand.get("chat.newLocal")?.overlaps).not.toContain("Thread: Pin");
++    // A rule with no condition collides outright with every built-in on its chord.
++    expect(byCommand.get("script.mine.run")?.conflicts).toContain("Issue Comment: Submit");
++    expect(
++      keybindingConflicts(rows, { rowId: "new", key: "ctrl+enter", when: "composerFocus" }, linux),
++    ).toEqual({ conflicts: ["Run Script: Mine"], overlaps: ["Composer: Resume Thread"] });
++    const builtins = buildBuiltinShortcutRows(rows, linux);
++    expect(builtins.find((row) => row.id === "builtin.sidebar.openThread")?.conflicts).toEqual([
++      "Run Script: Mine",
++    ]);
++  });
++
++  it("swallows every key while recording and turns presses into a chord", () => {
++    const key = (init: Partial<KeyboardEvent> & { key: string; code: string }) => ({
++      metaKey: false,
++      ctrlKey: false,
++      altKey: false,
++      shiftKey: false,
++      ...init,
++    });
++    expect(recordSearchKey(key({ key: "Enter", code: "Enter", ctrlKey: true }), linux)).toEqual({
++      kind: "chord",
++      query: "Ctrl+Enter",
++    });
++    expect(
++      recordSearchKey(key({ key: "Enter", code: "Enter", metaKey: true }), "MacIntel"),
++    ).toEqual({ kind: "chord", query: "\u2318Enter" });
++    expect(
++      recordSearchKey(key({ key: "Control", code: "ControlLeft", ctrlKey: true }), linux),
++    ).toEqual({ kind: "ignore" });
++    expect(recordSearchKey(key({ key: "Escape", code: "Escape" }), linux)).toEqual({
++      kind: "exit",
++    });
++    expect(
++      recordSearchKey(key({ key: "Escape", code: "Escape", shiftKey: true }), linux).kind,
++    ).toBe("chord");
++    // What it records reads back as the chord it was.
++    const recorded = recordSearchKey(key({ key: "Enter", code: "Enter", ctrlKey: true }), linux);
++    expect(recorded.kind === "chord" && parseSearchChord(recorded.query, linux)).toEqual(
++      parseSearchChord("ctrl+enter", linux),
++    );
++  });
++});
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+index fca13a045b..79798f7de7 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+@@ -29,6 +29,7 @@ import {
+ } from "../../keybindings";
+ import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
+ import { isMacPlatform } from "../../lib/utils";
++import { BUILTIN_SHORTCUTS, type BuiltinShortcut } from "../../shortcuts/builtinShortcuts";
+ import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
+ 
+ // Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
+@@ -68,7 +69,23 @@ export interface KeybindingRow {
+   /** Null for a command that has no shortcut at all. */
+   readonly binding: ResolvedKeybindingRule | null;
+   readonly conflicts: ReadonlyArray<string>;
++  /** Rules for the same chord with a different condition that can hold at the same time. */
++  readonly overlaps: ReadonlyArray<string>;
+   readonly previewLabels: ReadonlyArray<string>;
++  /** Position in the resolved rules; of two rules that both match a key, the later one wins. */
++  readonly order: number;
++}
++
++/** A shortcut a component handles itself; listed read-only. */
++export interface BuiltinShortcutRow {
++  readonly id: string;
++  readonly label: string;
++  readonly keys: ReadonlyArray<string>;
++  readonly shortcuts: ReadonlyArray<KeybindingShortcut>;
++  readonly when: string;
++  readonly whenAst: KeybindingWhenNode | undefined;
++  readonly conflicts: ReadonlyArray<string>;
++  readonly overlaps: ReadonlyArray<string>;
+ }
+ 
+ export type WhenVariableOption = string;
+@@ -236,29 +253,248 @@ function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
+   return always(leftWhen) || always(rightWhen) || leftWhen === rightWhen;
+ }
+ 
+-export function keybindingConflictLabels(
++// Which context keys can be true together. Every `...Focus` key but editableFocus names the one
++// place focus is; these say which of them are editable, so `!editableFocus` rules them out.
++const EDITABLE_FOCUS_KEYS: ReadonlyMap<string, boolean> = new Map([
++  ["composerFocus", true],
++  ["diffCommentFocus", true],
++  ["pullRequestCommentFocus", true],
++  ["issueCommentFocus", true],
++  ["citationCommentFocus", true],
++  ["workflowReasonFocus", true],
++  ["commandPaletteFocus", true],
++  ["sidebarRowFocus", false],
++  ["pageFocus", false],
++]);
++const MAX_ENUMERATED_WHEN_KEYS = 16;
++
++function isPossibleContext(context: Readonly<Record<string, boolean>>): boolean {
++  let focused: string | null = null;
++  for (const [name, value] of Object.entries(context)) {
++    if (!value || name === "editableFocus" || !name.endsWith("Focus")) continue;
++    if (focused !== null) return false;
++    focused = name;
++  }
++  if (focused !== null && "editableFocus" in context) {
++    const editable = EDITABLE_FOCUS_KEYS.get(focused);
++    if (editable !== undefined && editable !== context.editableFocus) return false;
++  }
++  if ("isWeb" in context && "isDesktop" in context && context.isWeb === context.isDesktop) {
++    return false;
++  }
++  // A draft has no turn to run or resume, and a thread offers Resume only while it is not running.
++  if (context.turnRunning && (context.draftThreadRoute || context.threadResumable)) return false;
++  if (context.draftThreadRoute && context.threadResumable) return false;
++  return true;
++}
++
++function evaluateWhen(
++  node: KeybindingWhenNode | undefined,
++  context: Readonly<Record<string, boolean>>,
++): boolean {
++  if (!node) return true;
++  switch (node.type) {
++    case "identifier":
++      if (node.name === "true") return true;
++      if (node.name === "false") return false;
++      return context[node.name] === true;
++    case "not":
++      return !evaluateWhen(node.node, context);
++    case "and":
++      return evaluateWhen(node.left, context) && evaluateWhen(node.right, context);
++    case "or":
++      return evaluateWhen(node.left, context) || evaluateWhen(node.right, context);
++  }
++}
++
++/**
++ * Whether some context on `platform` makes every `hold` condition true and every `fail` condition
++ * false. Context keys are tried both ways, except isMac, which the platform fixes. Too many keys
++ * to try every combination counts as possible.
++ */
++export function whenConditionsCanHold(
++  hold: ReadonlyArray<KeybindingWhenNode | undefined>,
++  fail: ReadonlyArray<KeybindingWhenNode | undefined> = [],
++  platform = navigator.platform,
++): boolean {
++  const identifiers = new Set<string>();
++  for (const node of [...hold, ...fail]) collectWhenIdentifiersFromNode(node, identifiers);
++  identifiers.delete("true");
++  identifiers.delete("false");
++  identifiers.delete("isMac");
++  const keys = [...identifiers];
++  if (keys.length > MAX_ENUMERATED_WHEN_KEYS) return true;
++  const isMac = isMacPlatform(platform);
++  for (let mask = 0; mask < 1 << keys.length; mask += 1) {
++    const context: Record<string, boolean> = { isMac };
++    keys.forEach((key, index) => {
++      context[key] = (mask & (1 << index)) !== 0;
++    });
++    if (!isPossibleContext(context)) continue;
++    if (
++      hold.every((node) => evaluateWhen(node, context)) &&
++      !fail.some((node) => evaluateWhen(node, context))
++    ) {
++      return true;
++    }
++  }
++  return false;
++}
++
++function parseWhenText(when: string): KeybindingWhenNode | undefined {
++  return when.trim().length === 0 ? undefined : (parseKeybindingWhenExpression(when) ?? undefined);
++}
++
++/** One chord a rule or built-in answers to, for conflict and precedence checks. */
++interface ChordClaim {
++  readonly id: string;
++  readonly label: string;
++  readonly chord: string;
++  readonly when: string;
++  readonly whenAst: KeybindingWhenNode | undefined;
++}
++
++function builtinClaims(
++  builtins: ReadonlyArray<BuiltinShortcut>,
++  platform: string,
++  resolve: MessageResolver,
++): ChordClaim[] {
++  return builtins.flatMap((builtin) =>
++    builtin.keys.flatMap((key) => {
++      const shortcut = parseKeybindingShortcut(key);
++      if (!shortcut) return [];
++      return [
++        {
++          id: builtin.id,
++          label: resolve(builtin.label),
++          chord: shortcutConflictKey(shortcut, platform),
++          when: builtin.when,
++          whenAst: parseWhenText(builtin.when),
++        },
++      ];
++    }),
++  );
++}
++
++function classifyClaims(
++  claims: ReadonlyArray<ChordClaim>,
++  input: { readonly id: string; readonly chords: ReadonlyArray<string>; readonly when: string },
++  platform: string,
++): { conflicts: string[]; overlaps: string[] } {
++  const conflicts = new Set<string>();
++  const overlaps = new Set<string>();
++  if (input.when === "false") return { conflicts: [], overlaps: [] };
++  const inputAst = parseWhenText(input.when);
++  // A condition this platform never meets (isMac elsewhere) shares the chord with nothing.
++  if (!whenConditionsCanHold([inputAst], [], platform)) return { conflicts: [], overlaps: [] };
++  for (const claim of claims) {
++    if (claim.id === input.id || !input.chords.includes(claim.chord)) continue;
++    if (claim.when === "false" || !whenConditionsCanHold([claim.whenAst], [], platform)) continue;
++    if (conflictsWithWhen(claim.when, input.when)) conflicts.add(claim.label);
++    else if (whenConditionsCanHold([claim.whenAst, inputAst], [], platform)) {
++      overlaps.add(claim.label);
++    }
++  }
++  for (const label of conflicts) overlaps.delete(label);
++  return { conflicts: [...conflicts].toSorted(), overlaps: [...overlaps].toSorted() };
++}
++
++/** Hard conflicts and conditional overlaps for a rule draft, built-in shortcuts included. */
++export function keybindingConflicts(
+   rows: ReadonlyArray<KeybindingRow>,
+   input: { readonly rowId: string; readonly key: string; readonly when: string },
+   platform = navigator.platform,
+   resolve: MessageResolver = mSource,
+-): ReadonlyArray<string> {
+-  if (input.key.trim().length === 0) return [];
++  builtins: ReadonlyArray<BuiltinShortcut> = BUILTIN_SHORTCUTS,
++): { readonly conflicts: ReadonlyArray<string>; readonly overlaps: ReadonlyArray<string> } {
++  if (input.key.trim().length === 0) return { conflicts: [], overlaps: [] };
+   const shortcut = parseKeybindingShortcut(input.key);
+-  if (!shortcut) return [];
++  if (!shortcut) return { conflicts: [], overlaps: [] };
+   // Compare resolved chords so mod+k and ctrl+k collide where mod is Ctrl.
+-  const conflictKey = shortcutConflictKey(shortcut, platform);
+-  const conflicts: Array<string> = [];
+-  for (const candidate of rows) {
+-    if (
+-      candidate.id !== input.rowId &&
+-      candidate.binding &&
+-      shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
+-      conflictsWithWhen(candidate.when, input.when)
+-    ) {
+-      conflicts.push(commandLabel(candidate.command, resolve));
+-    }
+-  }
+-  return [...new Set(conflicts)].toSorted();
++  const claims: ChordClaim[] = [
++    ...rows
++      .filter(
++        (row): row is KeybindingRow & { binding: ResolvedKeybindingRule } => row.binding !== null,
++      )
++      .map((row) => ({
++        id: row.id,
++        label: commandLabel(row.command, resolve),
++        chord: shortcutConflictKey(row.binding.shortcut, platform),
++        when: row.when,
++        whenAst: row.binding.whenAst,
++      })),
++    ...builtinClaims(builtins, platform, resolve),
++  ];
++  return classifyClaims(
++    claims,
++    { id: input.rowId, chords: [shortcutConflictKey(shortcut, platform)], when: input.when },
++    platform,
++  );
++}
++
++export function keybindingConflictLabels(
++  rows: ReadonlyArray<KeybindingRow>,
++  input: { readonly rowId: string; readonly key: string; readonly when: string },
++  platform = navigator.platform,
++  resolve: MessageResolver = mSource,
++): ReadonlyArray<string> {
++  return keybindingConflicts(rows, input, platform, resolve).conflicts;
++}
++
++/** The read-only rows for shortcuts components handle themselves, with what they collide with. */
++export function buildBuiltinShortcutRows(
++  rows: ReadonlyArray<KeybindingRow>,
++  platform = navigator.platform,
++  resolve: MessageResolver = mSource,
++  builtins: ReadonlyArray<BuiltinShortcut> = BUILTIN_SHORTCUTS,
++): ReadonlyArray<BuiltinShortcutRow> {
++  const claims: ChordClaim[] = [
++    ...rows
++      .filter(
++        (row): row is KeybindingRow & { binding: ResolvedKeybindingRule } => row.binding !== null,
++      )
++      .map((row) => ({
++        id: row.id,
++        label: commandLabel(row.command, resolve),
++        chord: shortcutConflictKey(row.binding.shortcut, platform),
++        when: row.when,
++        whenAst: row.binding.whenAst,
++      })),
++    ...builtinClaims(builtins, platform, resolve),
++  ];
++  return builtins.map((builtin) => {
++    const shortcuts = builtin.keys.flatMap((key) => {
++      const shortcut = parseKeybindingShortcut(key);
++      return shortcut ? [shortcut] : [];
++    });
++    // Ctrl+Enter and Meta+Enter are one chord where Mod is either; show it once.
++    const uniqueShortcuts = shortcuts.filter(
++      (shortcut, index) =>
++        shortcuts.findIndex(
++          (other) =>
++            shortcutConflictKey(other, platform) === shortcutConflictKey(shortcut, platform),
++        ) === index,
++    );
++    const { conflicts, overlaps } = classifyClaims(
++      claims,
++      {
++        id: builtin.id,
++        chords: uniqueShortcuts.map((shortcut) => shortcutConflictKey(shortcut, platform)),
++        when: builtin.when,
++      },
++      platform,
++    );
++    return {
++      id: builtin.id,
++      label: resolve(builtin.label),
++      keys: builtin.keys,
++      shortcuts: uniqueShortcuts,
++      when: builtin.when,
++      whenAst: parseWhenText(builtin.when),
++      conflicts,
++      overlaps,
++    };
++  });
+ }
+ 
+ export interface KeybindingGroup {
+@@ -367,7 +603,9 @@ export function buildKeybindingRows(
+       defaultWhen: whenAstToExpression(defaultBinding?.whenAst),
+       binding,
+       conflicts: [],
++      overlaps: [],
+       previewLabels: [...previewLabels[index]!],
++      order: index,
+     });
+   }
+   // List commands with no shortcut so search finds them and they can be assigned in place.
+@@ -385,6 +623,8 @@ export function buildKeybindingRows(
+       defaultKey: null,
+       defaultWhen: "",
+       binding: null,
++      overlaps: [],
++      order: -1,
+       conflicts: [],
+       previewLabels: [],
+     });
+@@ -392,7 +632,7 @@ export function buildKeybindingRows(
+   const rows = [...rowsById.values()];
+ 
+   const rowsWithConflicts = rows.map((row) => {
+-    const conflicts = keybindingConflictLabels(
++    const { conflicts, overlaps } = keybindingConflicts(
+       rows,
+       {
+         rowId: row.id,
+@@ -402,8 +642,8 @@ export function buildKeybindingRows(
+       platform,
+       resolve,
+     );
+-    return conflicts.length > 0
+-      ? Object.assign({}, row, { conflicts: [...new Set(conflicts)].toSorted() })
++    return conflicts.length > 0 || overlaps.length > 0
++      ? Object.assign({}, row, { conflicts, overlaps })
+       : row;
+   });
+ 
+@@ -458,12 +698,129 @@ function shortcutMatchesQuery(
+   ].map(shortcutSearchToken);
+   return tokens.every((token) => parts.includes(token));
+ }
++const SEARCH_KEY_ALIASES: ReadonlyMap<string, string> = new Map([
++  ["return", "enter"],
++  ["esc", "escape"],
++  ["space", " "],
++  ["spacebar", " "],
++  ["up", "arrowup"],
++  ["down", "arrowdown"],
++  ["left", "arrowleft"],
++  ["right", "arrowright"],
++  ["del", "delete"],
++  ["pgup", "pageup"],
++  ["pgdn", "pagedown"],
++]);
++const NAMED_SEARCH_KEYS = new Set([
++  "enter",
++  "escape",
++  " ",
++  "tab",
++  "backspace",
++  "delete",
++  "home",
++  "end",
++  "pageup",
++  "pagedown",
++  "arrowup",
++  "arrowdown",
++  "arrowleft",
++  "arrowright",
++]);
++
++/**
++ * Reads "ctrl+enter", "cmd+enter", "⌘Enter" or "mod+enter" as a chord. Cmd, ⌘ and Mod mean the
++ * main modifier (Ctrl off a Mac, so all four match there; on a Mac Ctrl stays ⌃). Without
++ * `allowBare` a chord needs a modifier, so a plain word still searches names.
++ */
++export function parseSearchChord(
++  query: string,
++  platform = navigator.platform,
++  options?: { readonly allowBare?: boolean },
++): KeybindingShortcut | null {
++  let text = query.trim().normalize("NFC");
++  if (text.length === 0) return null;
++  // "Ctrl++" and "⌘+" end in the + key itself.
++  const plusKey = /\+\s*\+$|[\u2318\u2303\u2325\u21e7]\+$|^\+$/.test(text);
++  if (plusKey) text = text.slice(0, -1);
++  text = text
++    .replace(/\u2318/g, "+cmd+")
++    .replace(/\u2303/g, "+ctrl+")
++    .replace(/\u2325/g, "+alt+")
++    .replace(/\u21e7/g, "+shift+")
++    .replace(/[\u21b5\u23ce\u21a9]/g, "+enter+")
++    .toLowerCase();
++  const tokens = text.split(/[\s+]+/).filter((token) => token.length > 0);
++  const isMac = isMacPlatform(platform);
++  let key: string | null = plusKey ? "+" : null;
++  let metaKey = false;
++  let ctrlKey = false;
++  let altKey = false;
++  let shiftKey = false;
++  for (const token of tokens) {
++    switch (token) {
++      case "cmd":
++      case "command":
++      case "mod":
++        if (isMac) metaKey = true;
++        else ctrlKey = true;
++        break;
++      case "ctrl":
++      case "control":
++      case "ctl":
++        ctrlKey = true;
++        break;
++      case "meta":
++      case "win":
++      case "super":
++        metaKey = true;
++        break;
++      case "alt":
++      case "option":
++      case "opt":
++        altKey = true;
++        break;
++      case "shift":
++        shiftKey = true;
++        break;
++      default: {
++        if (key !== null) return null;
++        const named = SEARCH_KEY_ALIASES.get(token) ?? token;
++        if (!(named.length === 1 || NAMED_SEARCH_KEYS.has(named) || /^f\d{1,2}$/.test(named))) {
++          return null;
++        }
++        key = named;
++      }
++    }
++  }
++  if (key === null) return null;
++  if (!options?.allowBare && !metaKey && !ctrlKey && !altKey && !shiftKey) return null;
++  return { key, metaKey, ctrlKey, altKey, shiftKey, modKey: false };
++}
++
++/** The chords a rule answers to under each send-key setting, so Mod+Shift+Enter finds it too. */
++function ruleChordVariants(
++  row: KeybindingRow,
++  platform: string,
++): ReadonlyArray<{ shortcut: KeybindingShortcut; viaSendSetting: boolean }> {
++  if (!row.binding) return [];
++  const base = row.binding.shortcut;
++  const variant = shortcutForContext(row.binding, { composerRequiresModifier: true });
++  return variant === base ||
++    shortcutConflictKey(variant, platform) === shortcutConflictKey(base, platform)
++    ? [{ shortcut: base, viaSendSetting: false }]
++    : [
++        { shortcut: base, viaSendSetting: false },
++        { shortcut: variant, viaSendSetting: true },
++      ];
++}
+ 
+ export function filterKeybindingRows(
+   rows: ReadonlyArray<KeybindingRow>,
+   query: string,
+   resolve: MessageResolver = mSource,
+   platform = navigator.platform,
++  options?: { readonly allowBareChord?: boolean },
+ ): ReadonlyArray<KeybindingRow> {
+   const textQuery = foldSearchText(query.trim());
+   if (textQuery.length === 0) return rows;
+@@ -475,6 +832,15 @@ export function filterKeybindingRows(
+     .filter(Boolean)
+     .map(shortcutSearchToken);
+   // A leading +, a doubled separator (cmd++), or a trailing + in ⌘+ denotes the key itself.
++  const chord = parseSearchChord(query, platform, { allowBare: options?.allowBareChord ?? false });
++  if (chord) {
++    const key = shortcutConflictKey(chord, platform);
++    return rows.filter((row) =>
++      ruleChordVariants(row, platform).some(
++        ({ shortcut }) => shortcutConflictKey(shortcut, platform) === key,
++      ),
++    );
++  }
+   if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
+   return rows.filter((row) => {
+     return (
+@@ -491,6 +857,174 @@ export function filterKeybindingRows(
+   });
+ }
+ 
++export function filterBuiltinShortcutRows(
++  rows: ReadonlyArray<BuiltinShortcutRow>,
++  query: string,
++  platform = navigator.platform,
++  options?: { readonly allowBareChord?: boolean },
++): ReadonlyArray<BuiltinShortcutRow> {
++  if (query.trim().length === 0) return rows;
++  const chord = parseSearchChord(query, platform, { allowBare: options?.allowBareChord ?? false });
++  if (chord) {
++    const chordKey = shortcutConflictKey(chord, platform);
++    return rows.filter((row) =>
++      row.shortcuts.some((shortcut) => shortcutConflictKey(shortcut, platform) === chordKey),
++    );
++  }
++  const matches = (text: string) => matchesSearchQuery(text, query);
++  return rows.filter(
++    (row) =>
++      matches(row.id) ||
++      matches(row.label) ||
++      matches(row.when) ||
++      row.keys.some(matches) ||
++      row.shortcuts.some((shortcut) => matches(formatShortcutLabel(shortcut, platform))),
++  );
++}
++
++export type ChordWinStatus =
++  /** Takes the chord whenever its condition holds. */
++  | "wins"
++  /** Takes it when its condition holds and none of `shadowedBy` does. */
++  | "winsUnless"
++  /** Every context it applies in, a higher entry applies too. */
++  | "shadowed"
++  /** Never applies here: unassigned, another platform, or another send-key setting. */
++  | "inactive";
++
++export interface ChordLookupEntry {
++  readonly kind: "rule" | "builtin";
++  readonly id: string;
++  readonly label: string;
++  readonly shortcut: KeybindingShortcut;
++  readonly when: string;
++  /** Matched through the send-key setting's Mod+Shift+Enter form of Mod+Enter. */
++  readonly viaSendSetting: boolean;
++  /** The current send-key setting makes this form apply. */
++  readonly appliesWithSendSetting: boolean;
++  readonly status: ChordWinStatus;
++  readonly inactiveReason?: "unassigned" | "platform" | "sendSetting";
++  readonly shadowedBy: ReadonlyArray<string>;
++  readonly row?: KeybindingRow;
++  readonly builtin?: BuiltinShortcutRow;
++}
++
++/**
++ * Everything bound to a chord, the one that takes the key first listed first: rules from last to
++ * first (the later rule wins), then built-in handlers, which window shortcuts run ahead of. Each
++ * says in which contexts it wins.
++ */
++export function lookupChord(
++  rows: ReadonlyArray<KeybindingRow>,
++  builtinRows: ReadonlyArray<BuiltinShortcutRow>,
++  chord: KeybindingShortcut,
++  platform = navigator.platform,
++  sendShortcut: ClientSettings["sendShortcut"] = "enter",
++  resolve: MessageResolver = mSource,
++): ReadonlyArray<ChordLookupEntry> {
++  const chordKey = shortcutConflictKey(chord, platform);
++  // Multiline sending can use either form; settings have no active composer prompt.
++  const sendModes =
++    sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
++  const candidates: Array<
++    Omit<ChordLookupEntry, "status" | "shadowedBy" | "inactiveReason"> & {
++      readonly whenAst: KeybindingWhenNode | undefined;
++    }
++  > = [];
++  for (const row of rows.toSorted((left, right) => right.order - left.order)) {
++    if (!row.binding) continue;
++    const variants = ruleChordVariants(row, platform);
++    // A rule with a send-key form answers to its own chord only when sending needs no modifier.
++    const contextDependent = variants.length > 1;
++    for (const { shortcut, viaSendSetting } of variants) {
++      if (shortcutConflictKey(shortcut, platform) !== chordKey) continue;
++      candidates.push({
++        kind: "rule",
++        id: row.id,
++        label: commandLabel(row.command, resolve),
++        shortcut,
++        when: row.when,
++        whenAst: row.binding.whenAst,
++        viaSendSetting,
++        appliesWithSendSetting: !contextDependent || sendModes.includes(viaSendSetting),
++        row,
++      });
++    }
++  }
++  for (const builtin of builtinRows) {
++    const shortcut = builtin.shortcuts.find(
++      (candidate) => shortcutConflictKey(candidate, platform) === chordKey,
++    );
++    if (!shortcut) continue;
++    candidates.push({
++      kind: "builtin",
++      id: builtin.id,
++      label: builtin.label,
++      shortcut,
++      when: builtin.when,
++      whenAst: builtin.whenAst,
++      viaSendSetting: false,
++      appliesWithSendSetting: true,
++      builtin,
++    });
++  }
++  const active = candidates.map(
++    (candidate) =>
++      candidate.appliesWithSendSetting &&
++      candidate.when !== "false" &&
++      whenConditionsCanHold([candidate.whenAst], [], platform),
++  );
++  return candidates.map(({ whenAst, ...candidate }, index) => {
++    if (!active[index]) {
++      const inactiveReason = !candidate.appliesWithSendSetting
++        ? "sendSetting"
++        : candidate.when === "false"
++          ? "unassigned"
++          : "platform";
++      return { ...candidate, status: "inactive", inactiveReason, shadowedBy: [] };
++    }
++    const higher = candidates
++      .slice(0, index)
++      .filter(
++        (other, otherIndex) =>
++          active[otherIndex] && whenConditionsCanHold([whenAst, other.whenAst], [], platform),
++      );
++    const shadowedBy = [...new Set(higher.map((other) => other.label))];
++    if (higher.length === 0) return { ...candidate, status: "wins", shadowedBy };
++    const winsSometimes = whenConditionsCanHold(
++      [whenAst],
++      higher.map((other) => other.whenAst),
++      platform,
++    );
++    return { ...candidate, status: winsSometimes ? "winsUnless" : "shadowed", shadowedBy };
++  });
++}
++
++/** What a key press does while the search field records keys: every press is swallowed. */
++export type RecordedSearchKey =
++  | { readonly kind: "exit" }
++  | { readonly kind: "ignore" }
++  | { readonly kind: "chord"; readonly query: string };
++
++export function recordSearchKey(
++  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
++  platform = navigator.platform,
++): RecordedSearchKey {
++  if (
++    event.key === "Escape" &&
++    !event.metaKey &&
++    !event.ctrlKey &&
++    !event.altKey &&
++    !event.shiftKey
++  ) {
++    return { kind: "exit" };
++  }
++  const recorded = keybindingFromKeyboardEvent(event, platform, { layoutCharacter: true });
++  const shortcut = recorded ? parseKeybindingShortcut(recorded) : null;
++  if (!shortcut) return { kind: "ignore" };
++  return { kind: "chord", query: formatShortcutLabel(shortcut, platform) };
++}
++
+ function collectWhenIdentifiersFromNode(
+   node: KeybindingWhenNode | undefined,
+   identifiers: Set<string>,
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.tsx b/apps/web/src/components/settings/KeybindingsSettings.tsx
+index 93bc929a50..82e2bb864e 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.tsx
++++ b/apps/web/src/components/settings/KeybindingsSettings.tsx
+@@ -7,6 +7,8 @@ import {
+   CircleXIcon,
+   EllipsisIcon,
+   FileJsonIcon,
++  InfoIcon,
++  KeyboardIcon,
+   MinusIcon,
+   PlusIcon,
+   SearchIcon,
+@@ -79,7 +81,9 @@ import {
+ import { Toggle } from "../ui/toggle";
+ import { toastManager } from "../ui/toast";
+ import {
++  buildBuiltinShortcutRows,
+   buildKeybindingRows,
++  filterBuiltinShortcutRows,
+   filterKeybindingRows,
+   KEYBINDING_SOURCE_LABELS,
+   buildKeybindingCommandOptions,
+@@ -88,10 +92,15 @@ import {
+   commandMatchesQuery,
+   DEFAULT_WHEN_VARIABLE,
+   isKnownWhenVariable,
+-  keybindingConflictLabels,
++  keybindingConflicts,
+   keybindingFromKeyboardEvent,
++  lookupChord,
++  parseSearchChord,
+   parseWhenExpressionDraft,
+   groupKeybindingRows,
++  recordSearchKey,
++  type BuiltinShortcutRow,
++  type ChordLookupEntry,
+   type KeybindingCommandOption,
+   type KeybindingGroup,
+   type KeybindingRow,
+@@ -122,12 +131,19 @@ function KeybindingsSearchInput({
+   query,
+   onChange,
+   inputRef,
++  recording,
++  onRecordingChange,
++  onRecordedChord,
+ }: {
+   query: string;
+   onChange: (next: string) => void;
+   inputRef: RefObject<HTMLInputElement | null>;
++  recording: boolean;
++  onRecordingChange: (next: boolean) => void;
++  onRecordedChord: (query: string) => void;
+ }) {
+   const gt = useGT();
++  const recordLabel = gt`Record keys`;
+   return (
+     <InputGroup className="min-w-0 basis-full **:[input]:h-9 sm:basis-0 sm:flex-1 sm:**:[input]:h-8">
+       <InputGroupAddon>
+@@ -140,8 +156,20 @@ function KeybindingsSearchInput({
+         role="searchbox"
+         enterKeyHint="search"
+         value={query}
++        // While recording, every key press is a chord to look up: no shortcut fires, and only
++        // Escape leaves recording.
++        data-keybinding-capture={recording ? "" : undefined}
++        readOnly={recording}
+         onChange={(event) => onChange(event.currentTarget.value)}
+         onKeyDown={(event) => {
++          if (recording) {
++            event.preventDefault();
++            event.stopPropagation();
++            const recorded = recordSearchKey(event.nativeEvent, navigator.platform);
++            if (recorded.kind === "exit") onRecordingChange(false);
++            else if (recorded.kind === "chord") onRecordedChord(recorded.query);
++            return;
++          }
+           if (!isBareEscape(event) || event.nativeEvent.isComposing || event.keyCode === 229)
+             return;
+           event.preventDefault();
+@@ -150,10 +178,32 @@ function KeybindingsSearchInput({
+             onChange("");
+           } else event.currentTarget.blur();
+         }}
+-        placeholder={gt`Search keybindings`}
++        placeholder={recording ? gt`Press keys to find what they do` : gt`Search keybindings`}
+         aria-label={gt`Search keybindings`}
++        aria-description={
++          recording ? gt`Recording keys. Press Escape to stop recording.` : undefined
++        }
+         size="sm"
+       />
++      <InputGroupAddon align="inline-end">
++        <SharedTooltipTrigger
++          render={
++            <Toggle
++              pressed={recording}
++              onPressedChange={(pressed) => {
++                onRecordingChange(pressed);
++                inputRef.current?.focus();
++              }}
++              aria-label={recordLabel}
++              variant="default"
++              size="compact"
++            />
++          }
++          label={recording ? gt`Stop recording keys (Escape)` : recordLabel}
++        >
++          <KeyboardIcon aria-hidden className="size-3.5" />
++        </SharedTooltipTrigger>
++      </InputGroupAddon>
+     </InputGroup>
+   );
+ }
+@@ -292,6 +342,39 @@ function KeybindingConflictWarning({ labels }: { labels: ReadonlyArray<string> }
+   );
+ }
+ 
++/** A softer mark than a conflict: the conditions differ but can both hold. */
++function KeybindingOverlapNotice({ labels }: { labels: ReadonlyArray<string> }) {
++  const gt = useGT();
++  if (labels.length === 0) return null;
++  const shown = labels.slice(0, 3).join(", ");
++  const description =
++    labels.length > 3
++      ? gt`Shares this shortcut with ${{ commands: shown }}, and more, when both conditions hold.`
++      : gt`Shares this shortcut with ${{ commands: shown }} when both conditions hold.`;
++  return (
++    <SharedTooltipTrigger
++      render={
++        <span
++          tabIndex={0}
++          aria-label={description}
++          className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24"
++        />
++      }
++      label={
++        <>
++          {description}{" "}
++          <T>
++            The later rule takes the key there. Search the shortcut with Record keys to see which
++            one wins where.
++          </T>
++        </>
++      }
++    >
++      <InfoIcon className="size-3.5" />
++    </SharedTooltipTrigger>
++  );
++}
++
+ function WhenVariableSelect({
+   value,
+   variables,
+@@ -775,7 +858,7 @@ function useKeybindingRowEditor({
+   const { keyDraft, whenDraft, isRecording, isWhenDraftValid } = draft;
+   const whenDraftExpression = whenAstToExpression(whenDraft);
+   const isDirty = keyDraft !== row.key || whenDraftExpression !== row.when;
+-  const conflictLabels = keybindingConflictLabels(
++  const { conflicts: conflictLabels, overlaps: overlapLabels } = keybindingConflicts(
+     allRows,
+     {
+       rowId: row.id,
+@@ -841,6 +924,7 @@ function useKeybindingRowEditor({
+     whenDraftExpression,
+     isDirty,
+     conflictLabels,
++    overlapLabels,
+     setDraft,
+     setKeyDraft,
+     save,
+@@ -864,6 +948,8 @@ type KeybindingRowProps = KeybindingRowActions & {
+   row: KeybindingRow;
+   isSaving: boolean;
+   anchorId?: string | undefined;
++  /** Set when the page lists what one chord does; says where this rule wins. */
++  lookup?: ChordLookupEntry | undefined;
+ };
+ 
+ function KeybindingKeyControl({
+@@ -1117,8 +1203,18 @@ function KeybindingHoverRowMenu(props: {
+ }
+ 
+ const KeybindingSettingsRow = memo(function KeybindingSettingsRow(props: KeybindingRowProps) {
+-  const { row, isSaving, anchorId, allRows, variables, onSave, onReset, onUnassign, onRemove } =
+-    props;
++  const {
++    row,
++    isSaving,
++    anchorId,
++    allRows,
++    variables,
++    onSave,
++    onReset,
++    onUnassign,
++    onRemove,
++    lookup,
++  } = props;
+   const editor = useKeybindingRowEditor({ row, allRows, onSave });
+ 
+   return (
+@@ -1133,9 +1229,11 @@ const KeybindingSettingsRow = memo(function KeybindingSettingsRow(props: Keybind
+           <KeybindingRowWhen row={row} editor={editor} variables={variables} />
+         )
+       }
++      status={lookup ? <ChordLookupStatus entry={lookup} /> : undefined}
+       control={
+         <div className="flex flex-wrap items-center justify-end gap-1.5">
+           <KeybindingConflictWarning labels={editor.conflictLabels} />
++          <KeybindingOverlapNotice labels={editor.overlapLabels} />
+           <KeybindingHoverRowMenu
+             row={row}
+             isSaving={isSaving}
+@@ -1172,7 +1270,7 @@ function useNewKeybindingDraft({
+   });
+   const { keyDraft, whenDraft, isRecording, isWhenDraftValid } = draft;
+   const whenDraftExpression = whenAstToExpression(whenDraft);
+-  const conflictLabels = keybindingConflictLabels(
++  const { conflicts: conflictLabels, overlaps: overlapLabels } = keybindingConflicts(
+     allRows,
+     {
+       rowId: "new",
+@@ -1219,6 +1317,7 @@ function useNewKeybindingDraft({
+     whenDraftExpression,
+     isRecording,
+     conflictLabels,
++    overlapLabels,
+     commandLabelText,
+     canSave,
+     setDraft,
+@@ -1425,6 +1524,7 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
+             className="w-56"
+           />
+           <KeybindingConflictWarning labels={draft.conflictLabels} />
++          <KeybindingOverlapNotice labels={draft.overlapLabels} />
+           <NewKeybindingKeyInput draft={draft} className="w-44" />
+           <Button size="sm" disabled={isSaving || !draft.canSave} onClick={draft.save}>
+             {isSaving ? gt`Saving` : gt({ context: "verb" })`Save`}
+@@ -1460,6 +1560,140 @@ function KeybindingsGroups(props: KeybindingsGroupsProps) {
+   ));
+ }
+ 
++function ChordLookupStatus({ entry }: { entry: ChordLookupEntry }) {
++  const gt = useGT();
++  const others = entry.shadowedBy.slice(0, 3).join(", ");
++  const text =
++    entry.status === "wins"
++      ? gt`Wins whenever its condition holds.`
++      : entry.status === "winsUnless"
++        ? gt`Wins when its condition holds, unless ${{ commands: others }} applies too.`
++        : entry.status === "shadowed"
++          ? gt`Never wins: ${{ commands: others }} takes the key first wherever this applies.`
++          : entry.inactiveReason === "unassigned"
++            ? gt`Unassigned, so it never runs.`
++            : entry.inactiveReason === "sendSetting"
++              ? gt`Applies only with the other Send shortcut setting.`
++              : gt`Never applies on this platform.`;
++  return (
++    <span className="flex flex-wrap items-center gap-1.5">
++      <Badge
++        variant={entry.status === "wins" || entry.status === "winsUnless" ? "info" : "outline"}
++        size="sm"
++      >
++        {entry.status === "wins"
++          ? gt({ context: "keybinding precedence" })`Wins`
++          : entry.status === "winsUnless"
++            ? gt({ context: "keybinding precedence" })`Wins in some contexts`
++            : entry.status === "shadowed"
++              ? gt({ context: "keybinding precedence" })`Shadowed`
++              : gt({ context: "keybinding precedence" })`Inactive`}
++      </Badge>
++      {entry.viaSendSetting ? (
++        <Badge variant="outline" size="sm">
++          {gt`Through the Send shortcut setting`}
++        </Badge>
++      ) : null}
++      <span>{text}</span>
++    </span>
++  );
++}
++
++function BuiltinShortcutSettingsRow({
++  row,
++  lookup,
++}: {
++  row: BuiltinShortcutRow;
++  lookup?: ChordLookupEntry | undefined;
++}) {
++  const gt = useGT();
++  return (
++    <SettingsRow
++      className="rounded-none"
++      title={
++        <span className="flex items-center gap-2">
++          {row.label}
++          <Badge variant="outline" size="sm">
++            {gt({ context: "keybinding source badge" })`Built-in`}
++          </Badge>
++        </span>
++      }
++      description={
++        <span className="flex h-6 items-center gap-1.5">
++          <span className="text-xs leading-none text-muted-foreground/70">
++            {gt({ context: "heading for keybinding conditions" })`When`}
++          </span>
++          <code className="font-mono text-xs">{row.when}</code>
++        </span>
++      }
++      status={lookup ? <ChordLookupStatus entry={lookup} /> : undefined}
++      control={
++        <div className="flex flex-wrap items-center justify-end gap-1.5">
++          <KeybindingConflictWarning labels={row.conflicts} />
++          <KeybindingOverlapNotice labels={row.overlaps} />
++          {(lookup ? [lookup.shortcut] : row.shortcuts).map((shortcut) => (
++            <span
++              key={formatShortcutLabel(shortcut)}
++              className="inline-flex h-8 items-center px-1.5 sm:h-7"
++            >
++              <KeybindingPill shortcut={shortcut} />
++            </span>
++          ))}
++        </div>
++      }
++    />
++  );
++}
++
++function BuiltinShortcutsGroup({ rows }: { rows: ReadonlyArray<BuiltinShortcutRow> }) {
++  const gt = useGT();
++  if (rows.length === 0) return null;
++  return (
++    <SettingsSection
++      id="keybindings-builtin"
++      title={gt`Built-in shortcuts`}
++      description={gt`Handled by the app itself and not editable here. Window shortcuts run first, so a keybinding whose condition also holds takes the key.`}
++    >
++      {rows.map((row) => (
++        <BuiltinShortcutSettingsRow key={row.id} row={row} />
++      ))}
++    </SettingsSection>
++  );
++}
++
++interface ChordLookupSectionProps extends KeybindingRowActions {
++  entries: ReadonlyArray<ChordLookupEntry>;
++  chordLabel: string;
++  savingCommand: KeybindingCommand | null;
++}
++
++/** Everything bound to one chord, the entry that takes the key first at the top. */
++function ChordLookupSection(props: ChordLookupSectionProps) {
++  const { entries, chordLabel, savingCommand, ...rowActions } = props;
++  const gt = useGT();
++  return (
++    <SettingsSection
++      id="keybindings-lookup"
++      title={gt`Bound to ${{ shortcut: chordLabel }}`}
++      description={gt`Ordered by precedence: the first entry whose condition holds takes the key. A command with nothing to do, such as an empty queue, passes it on.`}
++    >
++      {entries.map((entry) =>
++        entry.row ? (
++          <KeybindingSettingsRow
++            key={`${entry.id}\u0000${entry.viaSendSetting}`}
++            row={entry.row}
++            isSaving={savingCommand === entry.row.command}
++            lookup={entry}
++            {...rowActions}
++          />
++        ) : entry.builtin ? (
++          <BuiltinShortcutSettingsRow key={entry.id} row={entry.builtin} lookup={entry} />
++        ) : null,
++      )}
++    </SettingsSection>
++  );
++}
++
+ function KeybindingsGroupsSkeleton() {
+   return (
+     <>
+@@ -1512,9 +1746,12 @@ function useKeybindingCatalog() {
+   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
+   const m = useMessages();
+   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
++  const allRows = buildKeybindingRows(merged, navigator.platform, sendShortcut, m);
+   return {
+     commandOptions: buildKeybindingCommandOptions(merged, m),
+-    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
++    allRows,
++    builtinRows: buildBuiltinShortcutRows(allRows, navigator.platform, m),
++    sendShortcut,
+   };
+ }
+ 
+@@ -1545,7 +1782,14 @@ export function KeybindingsSettingsPanel() {
+     primaryEnvironment?.environmentId ?? null,
+     availableEditors,
+   );
+-  const [query, setQuery] = useState("");
++  const [query, setQueryState] = useState("");
++  const [recordingKeys, setRecordingKeys] = useState(false);
++  // A recorded chord can be a bare key ("Enter"); a typed word still searches names.
++  const [queryIsRecorded, setQueryIsRecorded] = useState(false);
++  const setQuery = (next: string) => {
++    setQueryState(next);
++    setQueryIsRecorded(false);
++  };
+   const searchInputRef = useRef<HTMLInputElement>(null);
+   const [savingCommand, setSavingCommand] = useState<KeybindingCommand | null>(null);
+   const [isAddingBinding, setIsAddingBinding] = useState(false);
+@@ -1557,8 +1801,17 @@ export function KeybindingsSettingsPanel() {
+     if (searchTargetId.startsWith("keybinding-")) setQuery("");
+   }
+   const whenVariables = buildWhenVariableOptions();
+-  const { commandOptions, allRows } = useKeybindingCatalog();
+-  const rows = filterKeybindingRows(allRows, query, m);
++  const { commandOptions, allRows, builtinRows, sendShortcut } = useKeybindingCatalog();
++  const searchChord = parseSearchChord(query, navigator.platform, { allowBare: queryIsRecorded });
++  const rows = filterKeybindingRows(allRows, query, m, navigator.platform, {
++    allowBareChord: queryIsRecorded,
++  });
++  const shownBuiltinRows = filterBuiltinShortcutRows(builtinRows, query, navigator.platform, {
++    allowBareChord: queryIsRecorded,
++  });
++  const chordEntries = searchChord
++    ? lookupChord(rows, shownBuiltinRows, searchChord, navigator.platform, sendShortcut, m)
++    : null;
+   const groups = groupKeybindingRows(rows);
+   // Building every row takes a long frame, so the page opens at once and the list fills in
+   // without blocking input. A search the user types renders the same way.
+@@ -1706,7 +1959,17 @@ export function KeybindingsSettingsPanel() {
+         headerAction={!isElectron ? <BrowserKeybindingNotice /> : null}
+       >
+         <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
+-          <KeybindingsSearchInput query={query} onChange={setQuery} inputRef={searchInputRef} />
++          <KeybindingsSearchInput
++            query={query}
++            onChange={setQuery}
++            inputRef={searchInputRef}
++            recording={recordingKeys}
++            onRecordingChange={setRecordingKeys}
++            onRecordedChord={(next) => {
++              setQueryState(next);
++              setQueryIsRecorded(true);
++            }}
++          />
+           <Button
+             type="button"
+             variant="outline"
+@@ -1763,10 +2026,20 @@ export function KeybindingsSettingsPanel() {
+           </SettingsGroup>
+         ) : null}
+ 
+-        {shownGroups === null ? (
++        {chordEntries && searchChord && chordEntries.length > 0 ? (
++          <ChordLookupSection
++            entries={chordEntries}
++            chordLabel={formatShortcutLabel(searchChord)}
++            savingCommand={savingCommand}
++            {...rowActions}
++          />
++        ) : shownGroups === null ? (
+           <KeybindingsGroupsSkeleton />
+-        ) : shownGroups.length > 0 ? (
+-          <KeybindingsGroups groups={shownGroups} savingCommand={savingCommand} {...rowActions} />
++        ) : shownGroups.length > 0 || shownBuiltinRows.length > 0 ? (
++          <>
++            <KeybindingsGroups groups={shownGroups} savingCommand={savingCommand} {...rowActions} />
++            <BuiltinShortcutsGroup rows={shownBuiltinRows} />
++          </>
+         ) : (
+           <SettingsGroup>
+             <div className="px-4 py-12 text-center text-sm text-muted-foreground">
+diff --git a/apps/web/src/composer-logic.test.ts b/apps/web/src/composer-logic.test.ts
+index 04f9399a72..a7c7c4aad1 100644
+--- a/apps/web/src/composer-logic.test.ts
++++ b/apps/web/src/composer-logic.test.ts
+@@ -58,7 +58,8 @@ describe("composerSubmissionIntentForKey", () => {
+ 
+   it.each([
+     ["enter", "one line", false, "foreground"],
+-    ["enter", "one line", true, "next"],
++    // Off a Mac, idle Ctrl+Enter is a plain send; send-and-next is Ctrl+Alt+Shift+Enter.
++    ["enter", "one line", true, "foreground"],
+     ["mod-enter-multiline", "one line", false, "foreground"],
+     ["mod-enter-multiline", "two\nlines", false, null],
+     ["mod-enter-multiline", "two\nlines", true, "foreground"],
+@@ -159,7 +160,15 @@ describe("composerSubmissionIntentForKey", () => {
+         ctrlKey: platform !== "MacIntel",
+       };
+       const keyboardOpen = { ...input, platform, isSoftwareKeyboardOpen: true };
+-      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe("next");
++      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe(
++        platform === "MacIntel" ? "next" : "foreground",
++      );
++      expect(
++        composerSubmissionIntentForKey({
++          ...keyboardOpen,
++          event: platform === "MacIntel" ? modEnter : { ...modEnter, altKey: true, shiftKey: true },
++        }),
++      ).toBe("next");
+       expect(
+         composerSubmissionIntentForKey({ ...keyboardOpen, isRunning: true, event: modEnter }),
+       ).toBe("alternate");
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 4f63e8f4cb..131df37726 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -9249,6 +9249,15 @@
+   ],
+   "5ac1024352ce36a5": "Inhalt der Einstellungen",
+   "dc06ede61ff5d1cc": "Gerätestandards wiederherstellen",
++  "0dc3d588d3b7df3e": "Diff- und Review-Kommentar: Senden",
++  "6fefbefdd53d87b2": "Pull-Request-Kommentar: Senden",
++  "f272f32a4823ef57": "Issue-Kommentar: Senden",
++  "4ee67bd20e7c627a": "Zitatkommentar: Speichern und senden",
++  "bf1dadf6874bf031": "Workflow-Posteingang: Auswahl mit Begründung senden",
++  "adbc5111b70d85a5": "Befehlspalette: Markiertes Projekt hinzufügen",
++  "ef4bf91ba79ceba8": "Seitenleiste: Fokussierte Thread-Zeile öffnen",
++  "e80482ef41e2a142": "Eingabe: Thread fortsetzen",
++  "7495de6b2393331c": "Diktat: Beenden und senden",
+   "dc82afec0b71a847": [
+     "Verbinde ",
+     {
+@@ -11932,6 +11941,18 @@
+   ],
+   "93da381284a75ab3": ["Deine nicht gespeicherte Änderung in „", ["title"], "“ wurde verworfen."],
+   "0550e4adbe79adcf": "Die Nachricht in der Warteschlange konnte nicht in den Stash verschoben werden",
++  "38645745cf4d64ea": "Nicht zugewiesen, läuft also nie.",
++  "88f80c4a0367ed2c": "Gilt nur mit der anderen Einstellung für das Sende-Tastenkürzel.",
++  "2cfdf2b4ae13a7f6": "Gilt auf dieser Plattform nie.",
++  "08cfc9bb62a4974a": "Gewinnt",
++  "1ff841600954a0fe": "Gewinnt in manchen Kontexten",
++  "f60f62fc006d5ab0": "Verdeckt",
++  "a352c0349c29d124": "Nach Vorrang sortiert: Der erste Eintrag, dessen Bedingung gilt, erhält die Taste. Ein Befehl ohne Aufgabe, etwa bei leerer Warteschlange, gibt sie weiter.",
++  "0c68a5da3b7d249d": "Inaktiv",
++  "7b863a047402e687": "Über die Einstellung für das Sende-Tastenkürzel",
++  "dc8445d1fddd6a79": "Integriert",
++  "3756ddf0762a41cc": "Integrierte Tastenkürzel",
++  "b479a7d3e0d87ce2": "Von der App selbst verarbeitet und hier nicht bearbeitbar. Fenster-Tastenkürzel laufen zuerst, daher erhält ein Tastenkürzel, dessen Bedingung ebenfalls gilt, die Taste.",
+   "534bdbb6c8266fe3": "Identität von Windows wird über die Brücke geprüft und gekoppelt",
+   "87fd8a31238e7c22": "Die Verknüpfung ist nach einem Monat ohne Nutzung abgelaufen. Kopple erneut, um sie weiter zu nutzen.",
+   "07615d0a0587f78f": "Unter-Threads",
+@@ -17726,7 +17747,11 @@
+   "1ff0e38c0910f5b9": ["Thread: Springen: ", ["n"]],
+   "e4578896f73e2944": ["Modellauswahl: Springen: ", ["n"]],
+   "c173c8bbc749f2b9": ["Skript ausführen: ", ["name"]],
++  "3510a4f4d11998dc": "Tasten aufnehmen",
++  "bb4a1d94c462d088": "Tasten drücken, um zu sehen, was sie tun",
+   "1e7d2b8d44b85e9a": "Tastenkürzel durchsuchen",
++  "8b4c35de07621a99": "Tasten werden aufgenommen. Escape beendet die Aufnahme.",
++  "1c6e23fc03c10b3a": "Tastenaufnahme beenden (Escape)",
+   "780aba71ed14255d": ["Unbekannte Bedingung: ", ["condition"]],
+   "a14622ac893492dd": ["Unbekannte Bedingungen: ", ["conditions"]],
+   "70e16db07d20f003": ["Kollidiert mit ", ["command"], "."],
+@@ -17757,6 +17782,7 @@
+   "4db91e06263028d3": "When-Bedingung für neue Tastenzuweisung bearbeiten",
+   "b5efb85b6c107222": "Neues Tastenkürzel abbrechen",
+   "e742dda6f2e965a4": "Neues Tastenkürzel",
++  "a177c00c98679dec": "Gewinnt, wann immer seine Bedingung gilt.",
+   "a6b2496af352c6c2": "Der Browser kann manche Tastenkürzel zuerst abfangen. Die Desktop-App empfängt alle.",
+   "ef443da2fcc2c71f": "Die Tastenkürzel-Datei wurde nicht geöffnet.",
+   "d311efa3f66c37c2": "Tastenkürzel konnte nicht gespeichert werden",
+@@ -17768,6 +17794,7 @@
+   "d2579ef5c9a5da83": "Diese Verbindung kann Tastenkürzel anzeigen, aber nicht ändern.",
+   "64b7e0256ef5677d": "T3 Code erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",
+   "be1f3ea0fa490562": "Wenn beide Bedingungen zutreffen können, gewinnt die zuletzt passende Zuweisung.",
++  "d90eddf03e65b323": "Dort erhält die spätere Regel die Taste. Suche das Tastenkürzel mit „Tasten aufnehmen“, um zu sehen, welcher Eintrag wo gewinnt.",
+   "bc73d7a0c9ccc021": "Korrigiere den Ausdruck oben, um visuell weiterzubearbeiten.",
+   "7189314b73d9fe61": "Nicht zugewiesen",
+   "d188aae2ef2f1815": "Kein Tastenkürzel zugewiesen. Klicke auf „Nicht zugewiesen“, um eines festzulegen.",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 0763d95400..92a4f6d01d 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -9012,6 +9012,15 @@
+   ],
+   "5ac1024352ce36a5": "Settings content",
+   "dc06ede61ff5d1cc": "Restore device defaults",
++  "0dc3d588d3b7df3e": "Diff and Review Comment: Submit",
++  "6fefbefdd53d87b2": "Pull Request Comment: Submit",
++  "f272f32a4823ef57": "Issue Comment: Submit",
++  "4ee67bd20e7c627a": "Citation Comment: Save and Send",
++  "bf1dadf6874bf031": "Workflow Inbox: Send Choice with Reason",
++  "adbc5111b70d85a5": "Command Palette: Add Highlighted Project",
++  "ef4bf91ba79ceba8": "Sidebar: Open Focused Thread Row",
++  "e80482ef41e2a142": "Composer: Resume Thread",
++  "7495de6b2393331c": "Dictation: Finish and Send",
+   "dc82afec0b71a847": [
+     "Reconnect ",
+     {
+@@ -11743,6 +11752,18 @@
+   "534bdbb6c8266fe3": "Checking Windows' identity through the bridge and pairing",
+   "10e48eedc9dad982": "Turn on the WSL backend in Settings > Connections first.",
+   "5e14dfd0cb577f6e": "Waiting for this app to connect to the WSL backend.",
++  "38645745cf4d64ea": "Unassigned, so it never runs.",
++  "88f80c4a0367ed2c": "Applies only with the other Send shortcut setting.",
++  "2cfdf2b4ae13a7f6": "Never applies on this platform.",
++  "08cfc9bb62a4974a": "Wins",
++  "1ff841600954a0fe": "Wins in some contexts",
++  "f60f62fc006d5ab0": "Shadowed",
++  "a352c0349c29d124": "Ordered by precedence: the first entry whose condition holds takes the key. A command with nothing to do, such as an empty queue, passes it on.",
++  "0c68a5da3b7d249d": "Inactive",
++  "7b863a047402e687": "Through the Send shortcut setting",
++  "dc8445d1fddd6a79": "Built-in",
++  "3756ddf0762a41cc": "Built-in shortcuts",
++  "b479a7d3e0d87ce2": "Handled by the app itself and not editable here. Window shortcuts run first, so a keybinding whose condition also holds takes the key.",
+   "c8dff4eb2b31cba3": "Turn on Linked environments in Settings > Labs for the WSL backend first.",
+   "87fd8a31238e7c22": "The link expired after a month unused. Pair again to keep using it.",
+   "07615d0a0587f78f": "Sub threads",
+@@ -17431,7 +17452,11 @@
+   "1ff0e38c0910f5b9": ["Thread: Jump: ", ["n"]],
+   "e4578896f73e2944": ["Model Picker: Jump: ", ["n"]],
+   "c173c8bbc749f2b9": ["Run Script: ", ["name"]],
++  "3510a4f4d11998dc": "Record keys",
++  "bb4a1d94c462d088": "Press keys to find what they do",
+   "1e7d2b8d44b85e9a": "Search keybindings",
++  "8b4c35de07621a99": "Recording keys. Press Escape to stop recording.",
++  "1c6e23fc03c10b3a": "Stop recording keys (Escape)",
+   "780aba71ed14255d": ["Unknown condition: ", ["condition"]],
+   "a14622ac893492dd": ["Unknown conditions: ", ["conditions"]],
+   "70e16db07d20f003": ["Conflicts with ", ["command"], "."],
+@@ -17462,6 +17487,7 @@
+   "4db91e06263028d3": "Edit when clause for new keybinding",
+   "b5efb85b6c107222": "Cancel new keybinding",
+   "e742dda6f2e965a4": "New keybinding",
++  "a177c00c98679dec": "Wins whenever its condition holds.",
+   "a6b2496af352c6c2": "The browser may claim some shortcuts first. The desktop app receives them all.",
+   "ef443da2fcc2c71f": "The keybindings file was not opened.",
+   "d311efa3f66c37c2": "Unable to save keybinding",
+@@ -17473,6 +17499,7 @@
+   "d2579ef5c9a5da83": "This connection can view keybindings but cannot change them.",
+   "64b7e0256ef5677d": "T3 Code does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
+   "be1f3ea0fa490562": "The most recent matching binding wins when both conditions can apply.",
++  "d90eddf03e65b323": "The later rule takes the key there. Search the shortcut with Record keys to see which one wins where.",
+   "bc73d7a0c9ccc021": "Fix the expression above to continue editing visually.",
+   "7189314b73d9fe61": "Unassigned",
+   "d188aae2ef2f1815": "No keyboard shortcut assigned. Click Unassigned to set one.",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index b97521de72..4edadf1745 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -9155,6 +9155,15 @@
+   ],
+   "5ac1024352ce36a5": "Contenido de los ajustes",
+   "dc06ede61ff5d1cc": "Restaurar los valores predeterminados del dispositivo",
++  "0dc3d588d3b7df3e": "Comentario de diff y revisión: Enviar",
++  "6fefbefdd53d87b2": "Comentario de pull request: Enviar",
++  "f272f32a4823ef57": "Comentario de issue: Enviar",
++  "4ee67bd20e7c627a": "Comentario de cita: Guardar y enviar",
++  "bf1dadf6874bf031": "Bandeja de flujos de trabajo: Enviar elección con motivo",
++  "adbc5111b70d85a5": "Paleta de comandos: Añadir proyecto resaltado",
++  "ef4bf91ba79ceba8": "Barra lateral: Abrir fila de hilo enfocada",
++  "e80482ef41e2a142": "Compositor: Reanudar hilo",
++  "7495de6b2393331c": "Dictado: Terminar y enviar",
+   "dc82afec0b71a847": [
+     "Vuelve a conectar ",
+     {
+@@ -11893,6 +11902,18 @@
+   "534bdbb6c8266fe3": "Comprobando la identidad de Windows a través del puente y emparejando",
+   "10e48eedc9dad982": "Primero activa el backend de WSL en Configuración > Conexiones.",
+   "5e14dfd0cb577f6e": "Esperando a que esta app se conecte al backend de WSL.",
++  "38645745cf4d64ea": "Sin asignar, así que nunca se ejecuta.",
++  "88f80c4a0367ed2c": "Solo se aplica con el otro ajuste del atajo de envío.",
++  "2cfdf2b4ae13a7f6": "Nunca se aplica en esta plataforma.",
++  "08cfc9bb62a4974a": "Gana",
++  "1ff841600954a0fe": "Gana en algunos contextos",
++  "f60f62fc006d5ab0": "Oculto",
++  "a352c0349c29d124": "Ordenado por prioridad: la primera entrada cuya condición se cumple recibe la tecla. Un comando sin nada que hacer, como con la cola vacía, la deja pasar.",
++  "0c68a5da3b7d249d": "Inactivo",
++  "7b863a047402e687": "Mediante el ajuste del atajo de envío",
++  "dc8445d1fddd6a79": "Integrado",
++  "3756ddf0762a41cc": "Atajos integrados",
++  "b479a7d3e0d87ce2": "Los gestiona la propia aplicación y no se pueden editar aquí. Los atajos de ventana se ejecutan primero, así que un atajo cuya condición también se cumpla recibe la tecla.",
+   "c8dff4eb2b31cba3": "Primero activa los entornos vinculados en Configuración > Labs para el backend de WSL.",
+   "87fd8a31238e7c22": "El vínculo caducó tras un mes sin uso. Vuelve a emparejar para seguir usándolo.",
+   "07615d0a0587f78f": "Subhilos",
+@@ -17630,7 +17651,11 @@
+   "1ff0e38c0910f5b9": ["Hilo: saltar: ", ["n"]],
+   "e4578896f73e2944": ["Selector de modelos: saltar: ", ["n"]],
+   "c173c8bbc749f2b9": ["Ejecutar script: ", ["name"]],
++  "3510a4f4d11998dc": "Grabar teclas",
++  "bb4a1d94c462d088": "Pulsa teclas para ver qué hacen",
+   "1e7d2b8d44b85e9a": "Buscar atajos de teclado",
++  "8b4c35de07621a99": "Grabando teclas. Pulsa Escape para dejar de grabar.",
++  "1c6e23fc03c10b3a": "Dejar de grabar teclas (Escape)",
+   "780aba71ed14255d": ["Condición desconocida: ", ["condition"]],
+   "a14622ac893492dd": ["Condiciones desconocidas: ", ["conditions"]],
+   "70e16db07d20f003": ["Entra en conflicto con ", ["command"], "."],
+@@ -17661,6 +17686,7 @@
+   "4db91e06263028d3": "Editar la cláusula when del nuevo atajo de teclado",
+   "b5efb85b6c107222": "Cancelar nuevo atajo de teclado",
+   "e742dda6f2e965a4": "Nuevo atajo de teclado",
++  "a177c00c98679dec": "Gana siempre que se cumple su condición.",
+   "a6b2496af352c6c2": "El navegador puede capturar algunos atajos antes. La app de escritorio los recibe todos.",
+   "ef443da2fcc2c71f": "No se abrió el archivo de atajos de teclado.",
+   "d311efa3f66c37c2": "No se pudo guardar el atajo de teclado",
+@@ -17672,6 +17698,7 @@
+   "d2579ef5c9a5da83": "Esta conexión puede ver los atajos de teclado, pero no cambiarlos.",
+   "64b7e0256ef5677d": "T3 Code aún no reconoce esta condición. Se puede guardar, pero puede que no coincida a menos que el runtime la proporcione.",
+   "be1f3ea0fa490562": "Si ambas condiciones pueden aplicarse, gana el atajo coincidente más reciente.",
++  "d90eddf03e65b323": "Allí la regla posterior recibe la tecla. Busca el atajo con Grabar teclas para ver cuál gana en cada caso.",
+   "bc73d7a0c9ccc021": "Corrige la expresión de arriba para seguir editando visualmente.",
+   "7189314b73d9fe61": "Sin asignar",
+   "d188aae2ef2f1815": "No hay atajo de teclado asignado. Haz clic en Sin asignar para definir uno.",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index b52b3fffed..37d635d3ef 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -9217,6 +9217,15 @@
+   ],
+   "5ac1024352ce36a5": "Contenu des paramètres",
+   "dc06ede61ff5d1cc": "Rétablir les valeurs par défaut de l’appareil",
++  "0dc3d588d3b7df3e": "Commentaire de diff et de revue : Envoyer",
++  "6fefbefdd53d87b2": "Commentaire de pull request : Envoyer",
++  "f272f32a4823ef57": "Commentaire d’issue : Envoyer",
++  "4ee67bd20e7c627a": "Commentaire de citation : Enregistrer et envoyer",
++  "bf1dadf6874bf031": "Boîte de réception des workflows : Envoyer le choix avec un motif",
++  "adbc5111b70d85a5": "Palette de commandes : Ajouter le projet en surbrillance",
++  "ef4bf91ba79ceba8": "Barre latérale : Ouvrir la ligne de fil ciblée",
++  "e80482ef41e2a142": "Éditeur : Reprendre le fil",
++  "7495de6b2393331c": "Dictée : Terminer et envoyer",
+   "dc82afec0b71a847": [
+     "Reconnectez ",
+     {
+@@ -11947,6 +11956,18 @@
+   "534bdbb6c8266fe3": "Vérification de l’identité de Windows via le pont et association",
+   "10e48eedc9dad982": "Activez d’abord le backend WSL dans Réglages > Connexions.",
+   "5e14dfd0cb577f6e": "En attente de la connexion de cette application au backend WSL.",
++  "38645745cf4d64ea": "Non attribué, donc jamais exécuté.",
++  "88f80c4a0367ed2c": "S’applique seulement avec l’autre réglage du raccourci d’envoi.",
++  "2cfdf2b4ae13a7f6": "Ne s’applique jamais sur cette plateforme.",
++  "08cfc9bb62a4974a": "L’emporte",
++  "1ff841600954a0fe": "L’emporte dans certains contextes",
++  "a352c0349c29d124": "Trié par priorité : la première entrée dont la condition est remplie reçoit la touche. Une commande sans rien à faire, comme avec une file vide, la laisse passer.",
++  "f60f62fc006d5ab0": "Masqué",
++  "0c68a5da3b7d249d": "Inactif",
++  "7b863a047402e687": "Via le réglage du raccourci d’envoi",
++  "dc8445d1fddd6a79": "Intégré",
++  "3756ddf0762a41cc": "Raccourcis intégrés",
++  "b479a7d3e0d87ce2": "Gérés par l’application elle-même et non modifiables ici. Les raccourcis de fenêtre passent en premier : un raccourci dont la condition est aussi remplie reçoit la touche.",
+   "c8dff4eb2b31cba3": "Activez d’abord les environnements liés dans Réglages > Labs pour le backend WSL.",
+   "6c9ebb10da16d415": "Le backend Windows répond comme un environnement différent de celui associé. Le pont est en pause jusqu’à votre confirmation.",
+   "07615d0a0587f78f": "Sous-fils",
+@@ -17723,7 +17744,11 @@
+   "1ff0e38c0910f5b9": ["Fil : aller à : ", ["n"]],
+   "e4578896f73e2944": ["Sélecteur de modèle : aller à : ", ["n"]],
+   "c173c8bbc749f2b9": ["Lancer le script : ", ["name"]],
++  "3510a4f4d11998dc": "Enregistrer les touches",
++  "bb4a1d94c462d088": "Appuyez sur des touches pour voir ce qu’elles font",
+   "1e7d2b8d44b85e9a": "Rechercher des raccourcis clavier",
++  "8b4c35de07621a99": "Enregistrement des touches. Appuyez sur Échap pour arrêter.",
++  "1c6e23fc03c10b3a": "Arrêter l’enregistrement des touches (Échap)",
+   "780aba71ed14255d": ["Condition inconnue : ", ["condition"]],
+   "a14622ac893492dd": ["Conditions inconnues : ", ["conditions"]],
+   "70e16db07d20f003": ["En conflit avec ", ["command"], "."],
+@@ -17754,6 +17779,7 @@
+   "4db91e06263028d3": "Modifier la clause when du nouveau raccourci clavier",
+   "b5efb85b6c107222": "Annuler le nouveau raccourci clavier",
+   "e742dda6f2e965a4": "Nouveau raccourci clavier",
++  "a177c00c98679dec": "L’emporte dès que sa condition est remplie.",
+   "a6b2496af352c6c2": "Le navigateur peut intercepter certains raccourcis en premier. L’app de bureau les reçoit tous.",
+   "ef443da2fcc2c71f": "Le fichier des raccourcis clavier n’a pas été ouvert.",
+   "d311efa3f66c37c2": "Impossible d’enregistrer le raccourci clavier",
+@@ -17765,6 +17791,7 @@
+   "d2579ef5c9a5da83": "Cette connexion peut afficher les raccourcis clavier mais pas les modifier.",
+   "64b7e0256ef5677d": "T3 Code ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",
+   "be1f3ea0fa490562": "Le raccourci correspondant le plus récent l’emporte quand les deux conditions peuvent s’appliquer.",
++  "d90eddf03e65b323": "Là, la règle la plus récente reçoit la touche. Cherchez le raccourci avec Enregistrer les touches pour voir qui l’emporte où.",
+   "bc73d7a0c9ccc021": "Corrigez l’expression ci-dessus pour continuer l’édition visuelle.",
+   "7189314b73d9fe61": "Non attribué",
+   "d188aae2ef2f1815": "Aucun raccourci clavier attribué. Cliquez sur Non attribué pour en définir un.",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index f4c86adde2..0e2f409f9b 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -8667,6 +8667,15 @@
+   ],
+   "5ac1024352ce36a5": "設定の内容",
+   "dc06ede61ff5d1cc": "デバイスのデフォルトに戻す",
++  "0dc3d588d3b7df3e": "差分とレビューのコメント: 送信",
++  "6fefbefdd53d87b2": "プルリクエストのコメント: 送信",
++  "f272f32a4823ef57": "Issue のコメント: 送信",
++  "4ee67bd20e7c627a": "引用コメント: 保存して送信",
++  "bf1dadf6874bf031": "ワークフローの受信箱: 理由を添えて選択を送信",
++  "adbc5111b70d85a5": "コマンドパレット: ハイライト中のプロジェクトを追加",
++  "ef4bf91ba79ceba8": "サイドバー: フォーカス中のスレッド行を開く",
++  "e80482ef41e2a142": "コンポーザー: スレッドを再開",
++  "7495de6b2393331c": "音声入力: 終了して送信",
+   "dc82afec0b71a847": [
+     "設定を変更するには ",
+     {
+@@ -11366,6 +11375,18 @@
+   "534bdbb6c8266fe3": "ブリッジ経由で Windows の ID を確認し、ペアリングしています",
+   "10e48eedc9dad982": "まず 設定 > Connections で WSL バックエンドをオンにしてください。",
+   "5e14dfd0cb577f6e": "このアプリが WSL バックエンドに接続するのを待っています。",
++  "38645745cf4d64ea": "未割り当てのため実行されません。",
++  "88f80c4a0367ed2c": "もう一方の送信ショートカット設定でのみ有効です。",
++  "2cfdf2b4ae13a7f6": "このプラットフォームでは有効になりません。",
++  "08cfc9bb62a4974a": "優先",
++  "1ff841600954a0fe": "一部の場面で優先",
++  "a352c0349c29d124": "優先順に並んでいます: 条件が成り立つ最初の項目がキーを受け取ります。することがないコマンド (空のキューなど) はキーを次に渡します。",
++  "f60f62fc006d5ab0": "隠れている",
++  "0c68a5da3b7d249d": "無効",
++  "7b863a047402e687": "送信ショートカット設定による",
++  "dc8445d1fddd6a79": "組み込み",
++  "3756ddf0762a41cc": "組み込みのショートカット",
++  "b479a7d3e0d87ce2": "アプリ自体が処理するため、ここでは編集できません。ウィンドウのショートカットが先に実行されるので、条件が同じく成り立つキーボードショートカットが先にキーを受け取ります。",
+   "c8dff4eb2b31cba3": "まず 設定 > Labs で WSL バックエンドのリンクされた環境をオンにしてください。",
+   "6c9ebb10da16d415": "Windows バックエンドが、ペアリングした環境とは別の環境として応答しています。確認するまでブリッジは一時停止します。",
+   "07615d0a0587f78f": "サブスレッド",
+@@ -16796,7 +16817,11 @@
+   "1ff0e38c0910f5b9": ["スレッド: ジャンプ: ", ["n"]],
+   "e4578896f73e2944": ["モデルピッカー: ジャンプ: ", ["n"]],
+   "c173c8bbc749f2b9": ["スクリプトを実行: ", ["name"]],
++  "3510a4f4d11998dc": "キーを記録",
++  "bb4a1d94c462d088": "キーを押して、その動作を調べます",
+   "1e7d2b8d44b85e9a": "キーボードショートカットを検索",
++  "8b4c35de07621a99": "キーを記録中です。Escape で記録を終了します。",
++  "1c6e23fc03c10b3a": "キーの記録を終了 (Escape)",
+   "780aba71ed14255d": ["不明な条件: ", ["condition"]],
+   "a14622ac893492dd": ["不明な条件: ", ["conditions"]],
+   "70e16db07d20f003": [["command"], " と競合しています。"],
+@@ -16827,6 +16852,7 @@
+   "4db91e06263028d3": "新しいキーボードショートカットの when 句を編集",
+   "b5efb85b6c107222": "新しいキーボードショートカットをキャンセル",
+   "e742dda6f2e965a4": "新しいキーボードショートカット",
++  "a177c00c98679dec": "条件が成り立てば常に優先されます。",
+   "a6b2496af352c6c2": "一部のショートカットはブラウザーが先に処理する場合があります。デスクトップアプリではすべて受け取れます。",
+   "ef443da2fcc2c71f": "キーボードショートカットのファイルを開けませんでした。",
+   "d311efa3f66c37c2": "キーボードショートカットを保存できません",
+@@ -16838,6 +16864,7 @@
+   "d2579ef5c9a5da83": "この接続ではキーボードショートカットを表示できますが、変更はできません。",
+   "64b7e0256ef5677d": "T3 Code はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない可能性があります。",
+   "be1f3ea0fa490562": "両方の条件が当てはまる場合は、最後に一致した割り当てが優先されます。",
++  "d90eddf03e65b323": "その場面では後のルールがキーを受け取ります。「キーを記録」でこのショートカットを検索すると、どこで何が優先されるかを確認できます。",
+   "bc73d7a0c9ccc021": "ビジュアル編集を続けるには、上の式を修正してください。",
+   "7189314b73d9fe61": "未割り当て",
+   "d188aae2ef2f1815": "キーボードショートカットが割り当てられていません。設定するには [未割り当て] をクリックしてください。",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 425154a217..0b3bd5ea5c 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -8560,6 +8560,15 @@
+   ],
+   "5ac1024352ce36a5": "설정 내용",
+   "dc06ede61ff5d1cc": "기기 기본값 복원",
++  "0dc3d588d3b7df3e": "차이 및 리뷰 댓글: 제출",
++  "6fefbefdd53d87b2": "풀 리퀘스트 댓글: 제출",
++  "f272f32a4823ef57": "이슈 댓글: 제출",
++  "4ee67bd20e7c627a": "인용 댓글: 저장 후 보내기",
++  "bf1dadf6874bf031": "워크플로 받은 편지함: 이유와 함께 선택 보내기",
++  "adbc5111b70d85a5": "명령 팔레트: 강조된 프로젝트 추가",
++  "ef4bf91ba79ceba8": "사이드바: 포커스된 스레드 행 열기",
++  "e80482ef41e2a142": "작성기: 스레드 재개",
++  "7495de6b2393331c": "받아쓰기: 끝내고 보내기",
+   "dc82afec0b71a847": [
+     "설정을 변경하려면 ",
+     {
+@@ -11276,6 +11285,18 @@
+   "d72c13c30407b66f": "관리형 터널",
+   "534bdbb6c8266fe3": "브리지를 통해 Windows의 ID를 확인하고 페어링하는 중",
+   "10e48eedc9dad982": "먼저 설정 > Connections에서 WSL 백엔드를 켜세요.",
++  "38645745cf4d64ea": "할당되지 않아 실행되지 않습니다.",
++  "88f80c4a0367ed2c": "다른 보내기 단축키 설정에서만 적용됩니다.",
++  "2cfdf2b4ae13a7f6": "이 플랫폼에서는 적용되지 않습니다.",
++  "08cfc9bb62a4974a": "우선",
++  "1ff841600954a0fe": "일부 상황에서 우선",
++  "f60f62fc006d5ab0": "가려짐",
++  "a352c0349c29d124": "우선순위 순서: 조건이 성립하는 첫 항목이 키를 받습니다. 할 일이 없는 명령(예: 빈 대기열)은 키를 다음으로 넘깁니다.",
++  "0c68a5da3b7d249d": "비활성",
++  "7b863a047402e687": "보내기 단축키 설정을 통해",
++  "dc8445d1fddd6a79": "기본 제공",
++  "3756ddf0762a41cc": "기본 제공 단축키",
++  "b479a7d3e0d87ce2": "앱이 직접 처리하므로 여기서 편집할 수 없습니다. 창 단축키가 먼저 실행되므로, 조건이 함께 성립하는 키 바인딩이 먼저 키를 받습니다.",
+   "5e14dfd0cb577f6e": "이 앱이 WSL 백엔드에 연결되기를 기다리는 중입니다.",
+   "87fd8a31238e7c22": "한 달 동안 사용하지 않아 연결이 만료되었습니다. 계속 사용하려면 다시 페어링하세요.",
+   "07615d0a0587f78f": "하위 스레드",
+@@ -16687,7 +16708,11 @@
+   "1ff0e38c0910f5b9": ["스레드: 이동: ", ["n"]],
+   "e4578896f73e2944": ["모델 선택기: 이동: ", ["n"]],
+   "c173c8bbc749f2b9": ["스크립트 실행: ", ["name"]],
++  "3510a4f4d11998dc": "키 기록",
++  "bb4a1d94c462d088": "키를 눌러 어떤 동작인지 찾기",
+   "1e7d2b8d44b85e9a": "단축키 검색",
++  "8b4c35de07621a99": "키를 기록하는 중입니다. 기록을 멈추려면 Escape를 누르세요.",
++  "1c6e23fc03c10b3a": "키 기록 중지 (Escape)",
+   "780aba71ed14255d": ["알 수 없는 조건: ", ["condition"]],
+   "a14622ac893492dd": ["알 수 없는 조건: ", ["conditions"]],
+   "70e16db07d20f003": [["command"], "와(과) 충돌합니다."],
+@@ -16718,6 +16743,7 @@
+   "4db91e06263028d3": "새 단축키의 when 절 편집",
+   "b5efb85b6c107222": "새 단축키 취소",
+   "e742dda6f2e965a4": "새 단축키",
++  "a177c00c98679dec": "조건이 성립하면 항상 우선합니다.",
+   "a6b2496af352c6c2": "브라우저가 일부 단축키를 먼저 가로챌 수 있습니다. 데스크톱 앱은 모든 단축키를 받습니다.",
+   "ef443da2fcc2c71f": "단축키 파일을 열지 못했습니다.",
+   "d311efa3f66c37c2": "단축키를 저장할 수 없습니다",
+@@ -16729,6 +16755,7 @@
+   "d2579ef5c9a5da83": "이 연결로는 단축키를 볼 수 있지만 변경할 수는 없습니다.",
+   "64b7e0256ef5677d": "T3 Code가 아직 이 조건을 인식하지 못합니다. 저장할 수는 있지만 런타임이 제공하지 않으면 일치하지 않을 수 있습니다.",
+   "be1f3ea0fa490562": "두 조건이 모두 적용될 수 있으면 가장 최근에 일치한 바인딩이 우선합니다.",
++  "d90eddf03e65b323": "그 상황에서는 나중 규칙이 키를 받습니다. 키 기록으로 이 단축키를 검색하면 어디서 무엇이 우선하는지 볼 수 있습니다.",
+   "bc73d7a0c9ccc021": "시각적으로 계속 편집하려면 위의 식을 수정하세요.",
+   "7189314b73d9fe61": "할당되지 않음",
+   "d188aae2ef2f1815": "할당된 단축키가 없습니다. 설정하려면 할당되지 않음을 클릭하세요.",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 0fa9efd3c7..547ecb8bde 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -10129,6 +10129,15 @@
+   ],
+   "5ac1024352ce36a5": "Treść ustawień",
+   "dc06ede61ff5d1cc": "Przywróć ustawienia domyślne urządzenia",
++  "0dc3d588d3b7df3e": "Komentarz do różnic i recenzji: Wyślij",
++  "6fefbefdd53d87b2": "Komentarz do pull requesta: Wyślij",
++  "f272f32a4823ef57": "Komentarz do zgłoszenia: Wyślij",
++  "4ee67bd20e7c627a": "Komentarz do cytatu: Zapisz i wyślij",
++  "bf1dadf6874bf031": "Skrzynka przepływów pracy: Wyślij wybór z uzasadnieniem",
++  "adbc5111b70d85a5": "Paleta poleceń: Dodaj wyróżniony projekt",
++  "ef4bf91ba79ceba8": "Pasek boczny: Otwórz zaznaczony wiersz wątku",
++  "e80482ef41e2a142": "Edytor: Wznów wątek",
++  "7495de6b2393331c": "Dyktowanie: Zakończ i wyślij",
+   "dc82afec0b71a847": [
+     "Połącz ponownie ",
+     {
+@@ -12738,6 +12747,18 @@
+   "534bdbb6c8266fe3": "Sprawdzanie tożsamości Windows przez most i parowanie",
+   "10e48eedc9dad982": "Najpierw włącz backend WSL w Ustawienia > Połączenia.",
+   "5e14dfd0cb577f6e": "Czekanie, aż ta aplikacja połączy się z backendem WSL.",
++  "38645745cf4d64ea": "Nieprzypisany, więc nigdy się nie uruchamia.",
++  "88f80c4a0367ed2c": "Obowiązuje tylko przy drugim ustawieniu skrótu wysyłania.",
++  "2cfdf2b4ae13a7f6": "Nigdy nie obowiązuje na tej platformie.",
++  "08cfc9bb62a4974a": "Wygrywa",
++  "1ff841600954a0fe": "Wygrywa w niektórych kontekstach",
++  "f60f62fc006d5ab0": "Przesłonięty",
++  "a352c0349c29d124": "Według pierwszeństwa: klawisz dostaje pierwszy wpis ze spełnionym warunkiem. Polecenie bez zadania, np. przy pustej kolejce, przekazuje go dalej.",
++  "0c68a5da3b7d249d": "Nieaktywny",
++  "7b863a047402e687": "Przez ustawienie skrótu wysyłania",
++  "dc8445d1fddd6a79": "Wbudowany",
++  "3756ddf0762a41cc": "Wbudowane skróty",
++  "b479a7d3e0d87ce2": "Obsługiwane przez samą aplikację i nieedytowalne tutaj. Skróty okna działają pierwsze, więc skrót, którego warunek też jest spełniony, dostaje klawisz.",
+   "c8dff4eb2b31cba3": "Najpierw włącz Powiązane środowiska w Ustawienia > Labs dla backendu WSL.",
+   "87fd8a31238e7c22": "Powiązanie wygasło po miesiącu nieużywania. Sparuj ponownie, aby dalej z niego korzystać.",
+   "07615d0a0587f78f": "Podwątki",
+@@ -19100,7 +19121,11 @@
+   "1ff0e38c0910f5b9": ["Wątek: Przejdź do: ", ["n"]],
+   "e4578896f73e2944": ["Selektor modeli: Przejdź do: ", ["n"]],
+   "c173c8bbc749f2b9": ["Uruchom skrypt: ", ["name"]],
++  "3510a4f4d11998dc": "Nagrywaj klawisze",
++  "bb4a1d94c462d088": "Naciśnij klawisze, aby sprawdzić, co robią",
+   "1e7d2b8d44b85e9a": "Szukaj skrótów klawiszowych",
++  "8b4c35de07621a99": "Nagrywanie klawiszy. Naciśnij Escape, aby przestać.",
++  "1c6e23fc03c10b3a": "Przestań nagrywać klawisze (Escape)",
+   "780aba71ed14255d": ["Nieznany warunek: ", ["condition"]],
+   "a14622ac893492dd": ["Nieznane warunki: ", ["conditions"]],
+   "70e16db07d20f003": ["Konflikt z ", ["command"], "."],
+@@ -19131,6 +19156,7 @@
+   "4db91e06263028d3": "Edytuj klauzulę when dla nowego skrótu klawiszowego",
+   "b5efb85b6c107222": "Anuluj nowy skrót klawiszowy",
+   "e742dda6f2e965a4": "Nowy skrót klawiszowy",
++  "a177c00c98679dec": "Wygrywa zawsze, gdy jego warunek jest spełniony.",
+   "a6b2496af352c6c2": "Niektóre skróty może jako pierwsza przechwycić przeglądarka. Aplikacja pulpikowa odbiera je wszystkie.",
+   "ef443da2fcc2c71f": "Plik skrótów klawiszowych nie został otwarty.",
+   "d311efa3f66c37c2": "Nie udało się zapisać skrótu klawiszowego",
+@@ -19142,6 +19168,7 @@
+   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
+   "64b7e0256ef5677d": "T3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
+   "be1f3ea0fa490562": "Gdy oba warunki mogą wystąpić, wygrywa najnowszy pasujący skrót.",
++  "d90eddf03e65b323": "Tam klawisz dostaje późniejsza reguła. Wyszukaj skrót przez Nagrywaj klawisze, aby zobaczyć, co gdzie wygrywa.",
+   "bc73d7a0c9ccc021": "Popraw powyższe wyrażenie, aby dalej edytować wizualnie.",
+   "7189314b73d9fe61": "Nieprzypisany",
+   "d188aae2ef2f1815": "Brak przypisanego skrótu klawiszowego. Kliknij Nieprzypisany, aby go ustawić.",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index cd45772818..39696f52af 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -9195,6 +9195,15 @@
+   ],
+   "5ac1024352ce36a5": "Conteúdo das configurações",
+   "dc06ede61ff5d1cc": "Restaurar padrões do dispositivo",
++  "0dc3d588d3b7df3e": "Comentário de diff e revisão: Enviar",
++  "6fefbefdd53d87b2": "Comentário de pull request: Enviar",
++  "f272f32a4823ef57": "Comentário de issue: Enviar",
++  "4ee67bd20e7c627a": "Comentário de citação: Salvar e enviar",
++  "bf1dadf6874bf031": "Caixa de entrada de fluxos: Enviar escolha com motivo",
++  "adbc5111b70d85a5": "Paleta de comandos: Adicionar projeto destacado",
++  "ef4bf91ba79ceba8": "Barra lateral: Abrir linha de conversa em foco",
++  "e80482ef41e2a142": "Compositor: Retomar conversa",
++  "7495de6b2393331c": "Ditado: Terminar e enviar",
+   "dc82afec0b71a847": [
+     "Reconecte ",
+     {
+@@ -11897,6 +11906,18 @@
+   "534bdbb6c8266fe3": "Verificando a identidade do Windows pela ponte e pareando",
+   "10e48eedc9dad982": "Primeiro ligue o backend do WSL em Configurações > Conexões.",
+   "5e14dfd0cb577f6e": "Aguardando este app se conectar ao backend do WSL.",
++  "38645745cf4d64ea": "Não atribuído, então nunca é executado.",
++  "88f80c4a0367ed2c": "Só se aplica com a outra configuração do atalho de envio.",
++  "2cfdf2b4ae13a7f6": "Nunca se aplica nesta plataforma.",
++  "08cfc9bb62a4974a": "Vence",
++  "1ff841600954a0fe": "Vence em alguns contextos",
++  "f60f62fc006d5ab0": "Encoberto",
++  "a352c0349c29d124": "Ordenado por precedência: a primeira entrada cuja condição vale recebe a tecla. Um comando sem nada a fazer, como com a fila vazia, a repassa.",
++  "0c68a5da3b7d249d": "Inativo",
++  "7b863a047402e687": "Pela configuração do atalho de envio",
++  "dc8445d1fddd6a79": "Integrado",
++  "3756ddf0762a41cc": "Atalhos integrados",
++  "b479a7d3e0d87ce2": "Tratados pelo próprio app e não editáveis aqui. Os atalhos da janela rodam primeiro, então um atalho cuja condição também vale recebe a tecla.",
+   "c8dff4eb2b31cba3": "Primeiro ligue os ambientes vinculados em Configurações > Labs para o backend do WSL.",
+   "87fd8a31238e7c22": "O vínculo expirou após um mês sem uso. Pareie de novo para continuar usando.",
+   "07615d0a0587f78f": "Subthreads",
+@@ -17674,7 +17695,11 @@
+   "1ff0e38c0910f5b9": ["Thread: ir para: ", ["n"]],
+   "e4578896f73e2944": ["Seletor de modelos: ir para: ", ["n"]],
+   "c173c8bbc749f2b9": ["Executar script: ", ["name"]],
++  "3510a4f4d11998dc": "Gravar teclas",
++  "bb4a1d94c462d088": "Pressione teclas para ver o que elas fazem",
+   "1e7d2b8d44b85e9a": "Pesquisar atalhos de teclado",
++  "8b4c35de07621a99": "Gravando teclas. Pressione Esc para parar.",
++  "1c6e23fc03c10b3a": "Parar de gravar teclas (Esc)",
+   "780aba71ed14255d": ["Condição desconhecida: ", ["condition"]],
+   "a14622ac893492dd": ["Condições desconhecidas: ", ["conditions"]],
+   "70e16db07d20f003": ["Conflita com ", ["command"], "."],
+@@ -17705,6 +17730,7 @@
+   "4db91e06263028d3": "Editar a cláusula when do novo atalho de teclado",
+   "b5efb85b6c107222": "Cancelar novo atalho de teclado",
+   "e742dda6f2e965a4": "Novo atalho de teclado",
++  "a177c00c98679dec": "Vence sempre que sua condição vale.",
+   "a6b2496af352c6c2": "O navegador pode capturar alguns atalhos antes. O app desktop recebe todos.",
+   "ef443da2fcc2c71f": "O arquivo de atalhos de teclado não foi aberto.",
+   "d311efa3f66c37c2": "Não foi possível salvar o atalho de teclado",
+@@ -17716,6 +17742,7 @@
+   "d2579ef5c9a5da83": "Esta conexão pode ver os atalhos de teclado, mas não alterá-los.",
+   "64b7e0256ef5677d": "O T3 Code ainda não reconhece esta condição. Ela pode ser salva, mas talvez não corresponda a menos que o runtime a forneça.",
+   "be1f3ea0fa490562": "O atalho correspondente mais recente vence quando as duas condições se aplicam.",
++  "d90eddf03e65b323": "Ali, a regra posterior recebe a tecla. Pesquise o atalho com Gravar teclas para ver qual vence em cada lugar.",
+   "bc73d7a0c9ccc021": "Corrija a expressão acima para continuar editando visualmente.",
+   "7189314b73d9fe61": "Não atribuído",
+   "d188aae2ef2f1815": "Nenhum atalho de teclado atribuído. Clique em Não atribuído para definir um.",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 52a9137517..13dee7d824 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -10050,6 +10050,15 @@
+   ],
+   "5ac1024352ce36a5": "Содержимое настроек",
+   "dc06ede61ff5d1cc": "Восстановить настройки устройства по умолчанию",
++  "0dc3d588d3b7df3e": "Комментарий к изменениям и ревью: отправить",
++  "6fefbefdd53d87b2": "Комментарий к pull request: отправить",
++  "f272f32a4823ef57": "Комментарий к задаче: отправить",
++  "4ee67bd20e7c627a": "Комментарий к цитате: сохранить и отправить",
++  "bf1dadf6874bf031": "Входящие рабочих процессов: отправить выбор с причиной",
++  "adbc5111b70d85a5": "Палитра команд: добавить выделенный проект",
++  "ef4bf91ba79ceba8": "Боковая панель: открыть строку треда в фокусе",
++  "e80482ef41e2a142": "Редактор: возобновить тред",
++  "7495de6b2393331c": "Диктовка: завершить и отправить",
+   "dc82afec0b71a847": [
+     "Переподключите ",
+     {
+@@ -12659,6 +12668,18 @@
+   "534bdbb6c8266fe3": "Проверка идентичности Windows через мост и сопряжение",
+   "10e48eedc9dad982": "Сначала включите бэкенд WSL в Настройки > Подключения.",
+   "5e14dfd0cb577f6e": "Ожидание подключения этого приложения к бэкенду WSL.",
++  "38645745cf4d64ea": "Не назначено, поэтому никогда не запускается.",
++  "88f80c4a0367ed2c": "Применяется только при другой настройке сочетания отправки.",
++  "2cfdf2b4ae13a7f6": "Никогда не применяется на этой платформе.",
++  "08cfc9bb62a4974a": "Срабатывает",
++  "1ff841600954a0fe": "Срабатывает в некоторых случаях",
++  "f60f62fc006d5ab0": "Перекрыто",
++  "a352c0349c29d124": "По приоритету: клавишу получает первая запись с выполненным условием. Команда, которой нечего делать (например, при пустой очереди), передаёт её дальше.",
++  "0c68a5da3b7d249d": "Неактивно",
++  "7b863a047402e687": "Через настройку сочетания отправки",
++  "dc8445d1fddd6a79": "Встроенное",
++  "3756ddf0762a41cc": "Встроенные сочетания",
++  "b479a7d3e0d87ce2": "Обрабатываются самим приложением и здесь не редактируются. Сочетания окна срабатывают первыми, поэтому сочетание, чьё условие тоже выполнено, получает клавишу.",
+   "c8dff4eb2b31cba3": "Сначала включите связанные окружения в Настройки > Labs для бэкенда WSL.",
+   "87fd8a31238e7c22": "Связь истекла после месяца без использования. Выполните сопряжение снова, чтобы продолжить.",
+   "07615d0a0587f78f": "Вложенные треды",
+@@ -18902,7 +18923,11 @@
+   "1ff0e38c0910f5b9": ["Тред: перейти: ", ["n"]],
+   "e4578896f73e2944": ["Выбор модели: перейти: ", ["n"]],
+   "c173c8bbc749f2b9": ["Запустить скрипт: ", ["name"]],
++  "3510a4f4d11998dc": "Записывать клавиши",
++  "bb4a1d94c462d088": "Нажмите клавиши, чтобы узнать, что они делают",
+   "1e7d2b8d44b85e9a": "Поиск сочетаний клавиш",
++  "8b4c35de07621a99": "Идёт запись клавиш. Нажмите Escape, чтобы остановить.",
++  "1c6e23fc03c10b3a": "Остановить запись клавиш (Escape)",
+   "780aba71ed14255d": ["Неизвестное условие: ", ["condition"]],
+   "a14622ac893492dd": ["Неизвестные условия: ", ["conditions"]],
+   "70e16db07d20f003": ["Конфликтует с ", ["command"], "."],
+@@ -18933,6 +18958,7 @@
+   "4db91e06263028d3": "Изменить условие when для нового сочетания клавиш",
+   "b5efb85b6c107222": "Отменить новое сочетание клавиш",
+   "e742dda6f2e965a4": "Новое сочетание клавиш",
++  "a177c00c98679dec": "Срабатывает всегда, когда выполняется его условие.",
+   "a6b2496af352c6c2": "Браузер может перехватывать некоторые сочетания. Десктопное приложение получает их все.",
+   "ef443da2fcc2c71f": "Файл сочетаний клавиш не открыт.",
+   "d311efa3f66c37c2": "Не удалось сохранить сочетание клавиш",
+@@ -18944,6 +18970,7 @@
+   "d2579ef5c9a5da83": "Это подключение может просматривать сочетания клавиш, но не менять их.",
+   "64b7e0256ef5677d": "T3 Code пока не распознаёт это условие. Его можно сохранить, но оно может не срабатывать, если среда выполнения его не предоставляет.",
+   "be1f3ea0fa490562": "Если подходят оба условия, побеждает последнее подходящее сочетание.",
++  "d90eddf03e65b323": "Там клавишу получает более позднее правило. Найдите сочетание через «Записывать клавиши», чтобы увидеть, что где срабатывает.",
+   "bc73d7a0c9ccc021": "Исправьте выражение выше, чтобы продолжить визуальное редактирование.",
+   "7189314b73d9fe61": "Не назначено",
+   "d188aae2ef2f1815": "Сочетание клавиш не назначено. Нажмите «Не назначено», чтобы задать его.",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 316344c573..2ebad23830 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -9111,6 +9111,15 @@
+   ],
+   "5ac1024352ce36a5": "Inställningsinnehåll",
+   "dc06ede61ff5d1cc": "Återställ enhetens standardvärden",
++  "0dc3d588d3b7df3e": "Diff- och granskningskommentar: Skicka",
++  "6fefbefdd53d87b2": "Pull request-kommentar: Skicka",
++  "f272f32a4823ef57": "Ärendekommentar: Skicka",
++  "4ee67bd20e7c627a": "Citatkommentar: Spara och skicka",
++  "bf1dadf6874bf031": "Arbetsflödesinkorg: Skicka val med motivering",
++  "adbc5111b70d85a5": "Kommandopalett: Lägg till markerat projekt",
++  "ef4bf91ba79ceba8": "Sidofält: Öppna fokuserad trådrad",
++  "e80482ef41e2a142": "Skrivfält: Återuppta tråd",
++  "7495de6b2393331c": "Diktering: Avsluta och skicka",
+   "dc82afec0b71a847": [
+     "Återanslut ",
+     {
+@@ -11814,6 +11823,18 @@
+   "534bdbb6c8266fe3": "Kontrollerar Windows identitet via bryggan och parkopplar",
+   "10e48eedc9dad982": "Slå först på WSL-backenden i Inställningar > Anslutningar.",
+   "5e14dfd0cb577f6e": "Väntar på att den här appen ansluter till WSL-backenden.",
++  "38645745cf4d64ea": "Inte tilldelat, så det körs aldrig.",
++  "88f80c4a0367ed2c": "Gäller bara med den andra inställningen för skicka-kortkommando.",
++  "2cfdf2b4ae13a7f6": "Gäller aldrig på den här plattformen.",
++  "08cfc9bb62a4974a": "Vinner",
++  "1ff841600954a0fe": "Vinner i vissa lägen",
++  "a352c0349c29d124": "Sorterat efter företräde: den första posten vars villkor gäller får tangenten. Ett kommando utan något att göra, som vid tom kö, skickar den vidare.",
++  "f60f62fc006d5ab0": "Skuggad",
++  "0c68a5da3b7d249d": "Inaktiv",
++  "7b863a047402e687": "Via inställningen för skicka-kortkommando",
++  "dc8445d1fddd6a79": "Inbyggt",
++  "3756ddf0762a41cc": "Inbyggda kortkommandon",
++  "b479a7d3e0d87ce2": "Hanteras av appen själv och kan inte redigeras här. Fönstrets kortkommandon körs först, så ett kortkommando vars villkor också gäller får tangenten.",
+   "c8dff4eb2b31cba3": "Slå först på länkade miljöer i Inställningar > Labs för WSL-backenden.",
+   "6c9ebb10da16d415": "Windows-backenden svarar som en annan miljö än den parkopplade. Bryggan är pausad tills du bekräftar.",
+   "07615d0a0587f78f": "Undertrådar",
+@@ -17542,7 +17563,11 @@
+   "1ff0e38c0910f5b9": ["Tråd: hoppa: ", ["n"]],
+   "e4578896f73e2944": ["Modellväljare: hoppa: ", ["n"]],
+   "c173c8bbc749f2b9": ["Kör skript: ", ["name"]],
++  "3510a4f4d11998dc": "Spela in tangenter",
++  "bb4a1d94c462d088": "Tryck på tangenter för att se vad de gör",
+   "1e7d2b8d44b85e9a": "Sök kortkommandon",
++  "8b4c35de07621a99": "Spelar in tangenter. Tryck Escape för att sluta.",
++  "1c6e23fc03c10b3a": "Sluta spela in tangenter (Escape)",
+   "780aba71ed14255d": ["Okänt villkor: ", ["condition"]],
+   "a14622ac893492dd": ["Okända villkor: ", ["conditions"]],
+   "70e16db07d20f003": ["Krockar med ", ["command"], "."],
+@@ -17573,6 +17598,7 @@
+   "4db91e06263028d3": "Redigera when-villkor för nytt kortkommando",
+   "b5efb85b6c107222": "Avbryt nytt kortkommando",
+   "e742dda6f2e965a4": "Nytt kortkommando",
++  "a177c00c98679dec": "Vinner alltid när villkoret gäller.",
+   "a6b2496af352c6c2": "Webbläsaren kan fånga vissa kortkommandon först. Skrivbordsappen tar emot alla.",
+   "ef443da2fcc2c71f": "Filen med kortkommandon öppnades inte.",
+   "d311efa3f66c37c2": "Det gick inte att spara kortkommandot",
+@@ -17584,6 +17610,7 @@
+   "d2579ef5c9a5da83": "Den här anslutningen kan visa kortkommandon men inte ändra dem.",
+   "64b7e0256ef5677d": "T3 Code känner inte igen det här villkoret än. Det kan ändå sparas, men det kanske inte matchar om inte körmiljön tillhandahåller det.",
+   "be1f3ea0fa490562": "Den senaste matchande bindningen vinner när båda villkoren kan gälla.",
++  "d90eddf03e65b323": "Där får den senare regeln tangenten. Sök kortkommandot med Spela in tangenter för att se vilket som vinner var.",
+   "bc73d7a0c9ccc021": "Rätta uttrycket ovan för att fortsätta redigera visuellt.",
+   "7189314b73d9fe61": "Ej tilldelat",
+   "d188aae2ef2f1815": "Inget kortkommando tilldelat. Klicka på Ej tilldelat för att ange ett.",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index b19cc03d71..1a795adb72 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -8363,6 +8363,15 @@
+   "2adef13c472c02c9": [["title"], " 不适用于所选目标。请选择它所属的范围以继续。"],
+   "5ac1024352ce36a5": "设置内容",
+   "dc06ede61ff5d1cc": "恢复设备默认设置",
++  "0dc3d588d3b7df3e": "差异与评审评论：提交",
++  "6fefbefdd53d87b2": "拉取请求评论：提交",
++  "f272f32a4823ef57": "Issue 评论：提交",
++  "4ee67bd20e7c627a": "引用评论：保存并发送",
++  "bf1dadf6874bf031": "工作流收件箱：带理由发送选择",
++  "adbc5111b70d85a5": "命令面板：添加高亮的项目",
++  "ef4bf91ba79ceba8": "侧边栏：打开聚焦的线程行",
++  "e80482ef41e2a142": "输入框：恢复线程",
++  "7495de6b2393331c": "听写：结束并发送",
+   "dc82afec0b71a847": [
+     "请重新连接 ",
+     {
+@@ -11092,6 +11101,18 @@
+   "534bdbb6c8266fe3": "正在通过桥确认 Windows 的身份并配对",
+   "10e48eedc9dad982": "请先在 设置 > Connections 中开启 WSL 后端。",
+   "5e14dfd0cb577f6e": "正在等待此应用连接到 WSL 后端。",
++  "38645745cf4d64ea": "未分配，因此永不运行。",
++  "88f80c4a0367ed2c": "仅在另一种发送快捷键设置下适用。",
++  "2cfdf2b4ae13a7f6": "在此平台上永不适用。",
++  "08cfc9bb62a4974a": "生效",
++  "1ff841600954a0fe": "部分情况下生效",
++  "a352c0349c29d124": "按优先级排序：条件成立的第一项拿到按键。无事可做的命令（例如空队列）会把按键传下去。",
++  "f60f62fc006d5ab0": "被遮盖",
++  "0c68a5da3b7d249d": "未启用",
++  "7b863a047402e687": "通过发送快捷键设置",
++  "dc8445d1fddd6a79": "内置",
++  "3756ddf0762a41cc": "内置快捷键",
++  "b479a7d3e0d87ce2": "由应用本身处理，无法在此编辑。窗口快捷键先运行，因此条件同样成立的快捷键会先拿到按键。",
+   "c8dff4eb2b31cba3": "请先在 设置 > Labs 中为 WSL 后端开启链接环境。",
+   "6c9ebb10da16d415": "Windows 后端以不同于已配对环境的身份响应。在你确认之前，桥已暂停。",
+   "07615d0a0587f78f": "子线程",
+@@ -16392,7 +16413,11 @@
+   "1ff0e38c0910f5b9": ["会话：跳转：", ["n"]],
+   "e4578896f73e2944": ["模型选择器：跳转：", ["n"]],
+   "c173c8bbc749f2b9": ["运行脚本：", ["name"]],
++  "3510a4f4d11998dc": "录制按键",
++  "bb4a1d94c462d088": "按下按键，查看它们的作用",
+   "1e7d2b8d44b85e9a": "搜索快捷键",
++  "8b4c35de07621a99": "正在录制按键。按 Escape 停止录制。",
++  "1c6e23fc03c10b3a": "停止录制按键（Escape）",
+   "780aba71ed14255d": ["未知条件：", ["condition"]],
+   "a14622ac893492dd": ["未知条件：", ["conditions"]],
+   "70e16db07d20f003": ["与 ", ["command"], " 冲突。"],
+@@ -16423,6 +16448,7 @@
+   "4db91e06263028d3": "编辑新快捷键的 when 子句",
+   "b5efb85b6c107222": "取消新建快捷键",
+   "e742dda6f2e965a4": "新建快捷键",
++  "a177c00c98679dec": "只要条件成立就会生效。",
+   "a6b2496af352c6c2": "浏览器可能优先拦截部分快捷键。桌面应用可以接收所有快捷键。",
+   "ef443da2fcc2c71f": "未能打开快捷键文件。",
+   "d311efa3f66c37c2": "无法保存快捷键",
+@@ -16434,6 +16460,7 @@
+   "d2579ef5c9a5da83": "此连接可查看快捷键，但无权修改。",
+   "64b7e0256ef5677d": "T3 Code 尚不识别此条件。仍可保存，但只有运行时提供该条件时才可能匹配。",
+   "be1f3ea0fa490562": "当两个条件都适用时，最近添加的匹配绑定优先。",
++  "d90eddf03e65b323": "在那里由较后的规则拿到按键。用“录制按键”搜索此快捷键，查看各处由谁生效。",
+   "bc73d7a0c9ccc021": "请先修正上方表达式，再继续可视化编辑。",
+   "7189314b73d9fe61": "未分配",
+   "d188aae2ef2f1815": "未分配快捷键。点击“未分配”进行设置。",
+diff --git a/apps/web/src/keybindings.test.ts b/apps/web/src/keybindings.test.ts
+index fb2759f7d9..dfcdfc8a6f 100644
+--- a/apps/web/src/keybindings.test.ts
++++ b/apps/web/src/keybindings.test.ts
+@@ -649,7 +649,7 @@ describe("composer and pull request shortcuts", () => {
+     },
+   );
+ 
+-  it("binds Ctrl+Enter to send the first queued message without hijacking other inputs", () => {
++  it("binds Ctrl+Enter to send the first queued message from the composer only", () => {
+     const ctrlEnter = event({ key: "Enter", ctrlKey: true });
+     const resolve = (platform: string, context: Record<string, boolean>) =>
+       resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, { platform, context });
+@@ -661,9 +661,10 @@ describe("composer and pull request shortcuts", () => {
+     assert.isNull(resolve("MacIntel", { terminalFocus: true, composerEmpty: true }));
+     for (const platform of ["MacIntel", "Win32", "Linux"]) {
+       assert.isNull(resolve(platform, { editableFocus: true, composerFocus: false }));
++      // A focused thread row or button keeps its own Ctrl+Enter.
++      assert.isNull(resolve(platform, { editableFocus: false, turnRunning: true }));
+     }
+     for (const platform of ["Win32", "Linux"]) {
+-      assert.strictEqual(resolve(platform, { turnRunning: true }), "thread.steerQueuedMessage");
+       assert.strictEqual(
+         resolve(platform, {
+           composerFocus: true,
+@@ -698,9 +699,28 @@ describe("composer and pull request shortcuts", () => {
+           composerEmpty: false,
+           turnRunning: false,
+         }),
++        null,
++      );
++      // Idle Ctrl+Enter is a plain send; send-and-next moved to Ctrl+Alt+Shift+Enter.
++      assert.strictEqual(
++        resolveShortcutCommand(
++          event({ key: "Enter", ctrlKey: true, altKey: true, shiftKey: true }),
++          DEFAULT_RESOLVED_KEYBINDINGS,
++          {
++            platform,
++            context: { composerFocus: true, editableFocus: true, composerEmpty: false },
++          },
++        ),
+         "composer.sendAndNextThread",
+       );
+     }
++    assert.strictEqual(
++      resolveShortcutCommand(event({ key: "Enter", metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
++        platform: "MacIntel",
++        context: { composerFocus: true, editableFocus: true, composerEmpty: false },
++      }),
++      "composer.sendAndNextThread",
++    );
+   });
+ 
+   const altEffortBindings = compileResolvedKeybindingsConfig([
+diff --git a/apps/web/src/shortcuts/builtinShortcuts.test.ts b/apps/web/src/shortcuts/builtinShortcuts.test.ts
+new file mode 100644
+index 0000000000..12b4950738
+--- /dev/null
++++ b/apps/web/src/shortcuts/builtinShortcuts.test.ts
+@@ -0,0 +1,92 @@
++// oxlint-disable effecttsgo/node-builtin-import -- scans real source files on disk.
++import * as NodeFS from "node:fs";
++import * as NodePath from "node:path";
++import * as NodeURL from "node:url";
++import {
++  parseKeybindingShortcut,
++  parseKeybindingWhenExpression,
++} from "@t3tools/shared/keybindings";
++import { describe, expect, it } from "vite-plus/test";
++
++import { BUILTIN_SHORTCUTS } from "./builtinShortcuts";
++
++const repoRoot = NodePath.resolve(
++  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
++  "../../../..",
++);
++
++const webSourceFiles = NodeFS.readdirSync(NodePath.join(repoRoot, "apps/web/src"), {
++  recursive: true,
++})
++  .map(String)
++  .filter((file) => /\.tsx?$/.test(file) && !/\.(test|browser)\.tsx?$/.test(file))
++  .filter((file) => !file.endsWith(".gen.ts"))
++  .map((file) => `apps/web/src/${file.split(NodePath.sep).join("/")}`);
++
++// Files that read Ctrl/Meta next to an Enter check without giving Ctrl/Meta+Enter a meaning.
++const NOT_CTRL_ENTER_HANDLERS: ReadonlyMap<string, string> = new Map([
++  ["apps/web/src/components/files/office/Spreadsheet.tsx", "only plain Enter follows a cell link"],
++  ["apps/web/src/browser/ServerBrowserSurface.tsx", "forwards keys to the previewed page"],
++  ["apps/web/src/shortcuts/dispatcher.ts", "keeps plain Enter for alert dialog buttons"],
++  [
++    "apps/web/src/components/sidebar/SidebarProjectScopeMenu.tsx",
++    "project rows ignore Enter with Ctrl or Meta",
++  ],
++  ["apps/web/src/components/chat/ComposerStashMenu.tsx", "stops a modified Enter clicking"],
++  ["apps/web/src/components/chat/ImageAnnotationOverlay.tsx", "ignores modified keys"],
++  ["apps/web/src/components/chat/ZoomableImage.tsx", "ignores modified keys"],
++  ["apps/web/src/components/pullRequest/PullRequestListFilters.tsx", "plain Escape only"],
++  ["apps/web/src/components/settings/AddProviderInstanceDialog.tsx", "plain Enter only"],
++]);
++
++const ENTER = /["']Enter["']/;
++// `event.ctrlKey` or `e.metaKey`, but not `!event.ctrlKey`.
++const POSITIVE_MODIFIER = /(?<![!\w.])\w+\.(?:ctrlKey|metaKey)\b/;
++const WINDOW = 8;
++
++/** Source files that check for Ctrl or Meta within a few lines of an Enter check. */
++function filesReadingCtrlEnter(): string[] {
++  return webSourceFiles.filter((file) => {
++    const lines = NodeFS.readFileSync(NodePath.join(repoRoot, file), "utf8").split("\n");
++    return lines.some(
++      (line, index) =>
++        ENTER.test(line) &&
++        POSITIVE_MODIFIER.test(
++          lines.slice(Math.max(0, index - WINDOW), index + WINDOW + 1).join("\n"),
++        ),
++    );
++  });
++}
++
++describe("built-in shortcuts", () => {
++  const registered = new Set(BUILTIN_SHORTCUTS.flatMap((shortcut) => shortcut.sources));
++
++  it("registers every hard-coded Ctrl/Meta+Enter handler in the source", () => {
++    const unregistered = filesReadingCtrlEnter().filter(
++      (file) => !registered.has(file) && !NOT_CTRL_ENTER_HANDLERS.has(file),
++    );
++    // Add an entry to BUILTIN_SHORTCUTS (or, if the file gives the chord no meaning, to
++    // NOT_CTRL_ENTER_HANDLERS with why) so the keybindings page can show and count it.
++    expect(unregistered).toEqual([]);
++  });
++
++  it("keeps its lists pointing at real files that still read the chord", () => {
++    const scanned = new Set(filesReadingCtrlEnter());
++    for (const file of registered) {
++      expect(NodeFS.existsSync(NodePath.join(repoRoot, file)), file).toBe(true);
++    }
++    for (const file of NOT_CTRL_ENTER_HANDLERS.keys()) {
++      expect(scanned.has(file), `${file} no longer reads Ctrl/Meta near Enter`).toBe(true);
++    }
++  });
++
++  it("names each built-in once with keys and a condition the keybinding parser accepts", () => {
++    const ids = BUILTIN_SHORTCUTS.map((shortcut) => shortcut.id);
++    expect(new Set(ids).size).toBe(ids.length);
++    for (const shortcut of BUILTIN_SHORTCUTS) {
++      expect(shortcut.keys.length, shortcut.id).toBeGreaterThan(0);
++      for (const key of shortcut.keys) expect(parseKeybindingShortcut(key), key).not.toBeNull();
++      expect(parseKeybindingWhenExpression(shortcut.when), shortcut.when).not.toBeNull();
++    }
++  });
++});
+diff --git a/apps/web/src/shortcuts/builtinShortcuts.ts b/apps/web/src/shortcuts/builtinShortcuts.ts
+new file mode 100644
+index 0000000000..ac1d43b4d6
+--- /dev/null
++++ b/apps/web/src/shortcuts/builtinShortcuts.ts
+@@ -0,0 +1,87 @@
++import { msg } from "gt-react";
++
++/**
++ * Shortcuts components handle themselves, listed read-only on the keybindings page and counted in
++ * conflicts. `when` may name where the handler listens (`issueCommentFocus`); `...Focus` keys never
++ * hold together. A guard test makes every Ctrl/Meta+Enter handler in the source register here.
++ */
++export interface BuiltinShortcut {
++  readonly id: string;
++  /** An encoded message; resolve it before showing it. */
++  readonly label: string;
++  /** Keybinding syntax: "mod+enter", "ctrl+enter", "meta+enter". */
++  readonly keys: ReadonlyArray<string>;
++  readonly when: string;
++  /** Repo-relative files whose key handling this entry describes. */
++  readonly sources: ReadonlyArray<string>;
++}
++
++export const BUILTIN_SHORTCUTS: ReadonlyArray<BuiltinShortcut> = [
++  {
++    id: "builtin.diffComment.submit",
++    label: msg("Diff and Review Comment: Submit"),
++    keys: ["ctrl+enter", "meta+enter"],
++    when: "diffCommentFocus",
++    sources: ["apps/web/src/components/diffs/commentSubmitShortcut.ts"],
++  },
++  {
++    id: "builtin.pullRequestComment.submit",
++    label: msg("Pull Request Comment: Submit"),
++    keys: ["ctrl+enter", "meta+enter"],
++    when: "pullRequestCommentFocus",
++    sources: [
++      "apps/web/src/components/pullRequest/PullRequestCommentForm.tsx",
++      "apps/web/src/components/pullRequest/PullRequestMarkdownEditor.tsx",
++    ],
++  },
++  {
++    id: "builtin.issueComment.submit",
++    label: msg("Issue Comment: Submit"),
++    keys: ["ctrl+enter", "meta+enter"],
++    when: "issueCommentFocus",
++    sources: ["apps/web/src/components/issue/IssueCommentComposer.tsx"],
++  },
++  {
++    id: "builtin.citationComment.saveAndSend",
++    label: msg("Citation Comment: Save and Send"),
++    keys: ["ctrl+enter", "meta+enter"],
++    when: "citationCommentFocus",
++    sources: ["apps/web/src/components/chat/AssistantCitationCommentEditor.tsx"],
++  },
++  {
++    id: "builtin.workflowInbox.sendReason",
++    label: msg("Workflow Inbox: Send Choice with Reason"),
++    keys: ["ctrl+enter", "meta+enter"],
++    when: "workflowReasonFocus",
++    sources: ["apps/web/src/components/workflows/WorkflowInbox.tsx"],
++  },
++  {
++    id: "builtin.commandPalette.addProject",
++    label: msg("Command Palette: Add Highlighted Project"),
++    keys: ["mod+enter"],
++    when: "commandPaletteFocus",
++    sources: ["apps/web/src/components/CommandPalette.tsx"],
++  },
++  {
++    id: "builtin.sidebar.openThread",
++    label: msg("Sidebar: Open Focused Thread Row"),
++    keys: ["enter", "ctrl+enter", "meta+enter"],
++    when: "sidebarRowFocus",
++    sources: ["apps/web/src/components/sidebar/SidebarThreadRow.tsx"],
++  },
++  {
++    id: "builtin.composer.resumeThread",
++    label: msg("Composer: Resume Thread"),
++    keys: ["enter", "mod+enter"],
++    when: "composerFocus && composerEmpty && threadResumable",
++    sources: ["apps/web/src/components/chat/ChatComposer.tsx"],
++  },
++  {
++    id: "builtin.dictation.finishAndSend",
++    label: msg("Dictation: Finish and Send"),
++    keys: ["ctrl+enter"],
++    // Frozen dictation blurs the composer, so focus is on the page itself.
++    when: "dictationActive && pageFocus && !isMac",
++    sources: ["apps/web/src/components/ChatView.tsx"],
++  },
++];
+diff --git a/apps/web/src/state/server.test.ts b/apps/web/src/state/server.test.ts
+index 54dac8d4ef..0c0de51c05 100644
+--- a/apps/web/src/state/server.test.ts
++++ b/apps/web/src/state/server.test.ts
+@@ -284,9 +284,12 @@ describe("createShortcutKeybindingsAtom", () => {
+               ? null
+               : "composer.sendAlternate",
+         );
++        // Off a Mac, send-and-next is Ctrl+Alt+Shift+Enter whatever the send key setting.
+         expect(
+           resolveShortcutCommand(
+-            { key: "Enter", ...modifier, shiftKey: composerRequiresModifier, altKey: false },
++            platform === "MacIntel"
++              ? { key: "Enter", ...modifier, shiftKey: composerRequiresModifier, altKey: false }
++              : { key: "Enter", ...modifier, shiftKey: true, altKey: true },
+             emptyOverrides.keybindings(),
+             {
+               platform,
+diff --git a/packages/shared/src/keybindings.test.ts b/packages/shared/src/keybindings.test.ts
+index f1cccbbc48..5ed709412c 100644
+--- a/packages/shared/src/keybindings.test.ts
++++ b/packages/shared/src/keybindings.test.ts
+@@ -238,11 +238,7 @@ describe("extractKeybindingOverrides", () => {
+     const sendNextAfterShiftedOverride = mergeWithDefaultKeybindings(
+       compileResolvedKeybindingsConfig([
+         { key: "mod+shift+enter", command: "script.shifted.run" },
+-        {
+-          key: "mod+enter",
+-          command: "composer.sendAndNextThread",
+-          when: "composerFocus && !draftThreadRoute && !turnRunning",
+-        },
++        ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command === "composer.sendAndNextThread"),
+       ]),
+     );
+     expect(extractKeybindingOverrides(sendNextAfterShiftedOverride)).toBe(
+diff --git a/packages/shared/src/keybindings.ts b/packages/shared/src/keybindings.ts
+index 093c9ea23a..6766e47774 100644
+--- a/packages/shared/src/keybindings.ts
++++ b/packages/shared/src/keybindings.ts
+@@ -123,15 +123,22 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+     command: "composer.sendAndNewThread",
+     when: "composerFocus && !draftThreadRoute",
+   },
++  // Off a Mac, Mod+Enter is Ctrl+Enter, which an idle composer keeps as a plain send.
+   {
+     key: "mod+enter",
+     command: "composer.sendAndNextThread",
+-    when: "composerFocus && !draftThreadRoute && !turnRunning",
++    when: "composerFocus && !draftThreadRoute && !turnRunning && isMac",
+   },
++  {
++    key: "ctrl+alt+shift+enter",
++    command: "composer.sendAndNextThread",
++    when: "composerFocus && !draftThreadRoute && !turnRunning && !isMac",
++  },
++  // Only the composer's own queue: other focused widgets (thread rows, comment boxes) keep Ctrl+Enter.
+   {
+     key: "ctrl+enter",
+     command: "thread.steerQueuedMessage",
+-    when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
++    when: "composerFocus && (isMac || composerEmpty)",
+   },
+   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
+   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
+-- 
+2.43.0
+
+

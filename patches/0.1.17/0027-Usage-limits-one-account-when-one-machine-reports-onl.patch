@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 01:50:00 +0800
+Subject: [PATCH] Usage limits: one account when one machine reports only its
+ credential
+
+Limits name an account by its email, and by a credential fingerprint
+only when no email is reported. T3 Code 0.1.16 reports the Antigravity
+email, while 0.1.15 reports only the fingerprint, so the same account on
+machines of both versions showed as two accounts.
+
+A report that names both an email and a credential now ties them
+together, and a report with only that credential joins the email's
+account. A credential reported with two different emails is not joined
+to either.
+---
+ packages/shared/src/usageLimits.test.ts | 42 +++++++++++++++++++++++++
+ packages/shared/src/usageLimits.ts      | 29 +++++++++++++++--
+ 2 files changed, 68 insertions(+), 3 deletions(-)
+
+diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
+index 9e0f85145c..c063b4e15e 100644
+--- a/packages/shared/src/usageLimits.test.ts
++++ b/packages/shared/src/usageLimits.test.ts
+@@ -412,6 +412,48 @@ describe("pools", () => {
+     expect(collectLimitAccounts(input)).toHaveLength(1);
+   });
+ 
++  it("joins a machine that reports only the credential to the account whose email names it", () => {
++    const antigravity = ProviderDriverKind.make("antigravity");
++    const current = provider({
++      driver: antigravity,
++      instanceId: ProviderInstanceId.make("antigravity"),
++      auth: { status: "authenticated", email: "same@example.com" },
++      usageLimits: {
++        checkedAt: "2026-09-03T11:30:00.000Z",
++        credentialFingerprint: "same-account",
++        windows: [{ ...window, usedPercent: 13 }],
++      },
++    });
++    const older = provider({
++      ...current,
++      auth: { status: "authenticated" },
++      usageLimits: { ...current.usageLimits!, checkedAt, windows: [{ ...window, usedPercent: 0 }] },
++    });
++    const input = new Map([
++      [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [older] } }],
++      [
++        EnvironmentId.make("env-b"),
++        { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [current] } },
++      ],
++    ]);
++    const accounts = collectLimitAccounts(input);
++    expect(accounts).toHaveLength(1);
++    expect(accounts[0]?.environments).toEqual([
++      { environmentId: "env-a", label: "Laptop" },
++      { environmentId: "env-b", label: "Desktop" },
++    ]);
++    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(13);
++
++    // A credential that two emails report is not joined to either.
++    input.set(EnvironmentId.make("env-c"), {
++      entry: { target: { label: "Other" } },
++      serverConfig: {
++        providers: [{ ...current, auth: { status: "authenticated", email: "other@example.com" } }],
++      },
++    });
++    expect(collectLimitAccounts(input)).toHaveLength(3);
++  });
++
+   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
+     const native = provider({
+       driver: claude,
+diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
+index a95a7e5726..bb731f9a91 100644
+--- a/packages/shared/src/usageLimits.ts
++++ b/packages/shared/src/usageLimits.ts
+@@ -307,17 +307,40 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
+   usageLimits: provider.usageLimits,
+ });
+ 
++/**
++ * A report naming both an email and a credential ties them together, so a machine that reports
++ * only the credential (for example an older version) joins that email's account. A credential
++ * seen with two emails stays apart.
++ */
++function credentialEmailKeys(reports: readonly AccountReport[]) {
++  const emails = new Map<string, string | null>();
++  for (const report of reports) {
++    const credential = accountKey(report.driver, undefined, report.usageLimits);
++    const email = accountKey(report.driver, report.email);
++    if (!credential || !email) continue;
++    const known = emails.get(credential);
++    emails.set(credential, known === undefined || known === email ? email : null);
++  }
++  return emails;
++}
++
+ // Include every enabled login, even unreadable workspaces.
+-function accountKeyResolver(reports: Iterable<AccountReport>) {
++function accountKeyResolver(input: Iterable<AccountReport>) {
++  const reports = [...input];
++  const emails = credentialEmailKeys(reports);
++  const keyOf = (report: AccountReport) => {
++    const key = accountKey(report.driver, report.email, report.usageLimits);
++    return key && (emails.get(key) ?? key);
++  };
+   const workspaces = new Map<string, Set<string>>();
+   for (const report of reports) {
+-    const key = accountKey(report.driver, report.email, report.usageLimits);
++    const key = keyOf(report);
+     if (key && report.workspaceId) {
+       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
+     }
+   }
+   return (report: AccountReport): string | null => {
+-    const key = accountKey(report.driver, report.email, report.usageLimits);
++    const key = keyOf(report);
+     if (!key) return null;
+     if (report.workspaceId) return `${key}:${report.workspaceId}`;
+     const known = workspaces.get(key);
+-- 
+2.43.0
+
+

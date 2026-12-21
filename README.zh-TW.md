@@ -38,10 +38,11 @@
 
 **Settings > About** 會同時顯示兩者，例如 `0.1.12 (Customized 1.0.0)`；`t3code-customize status` 也會。補釘發佈的 tag 是 `release-<補釘版本>`；`1.0.1-alpha.1` 這類版本還在試用，尚未確認。
 
-每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近三個正式版的補釘；更舊的版本（例如 0.1.12）會從仍收錄它的最新 release tag 取得（0.1.12 是 `release-1.2.0`）。
+每個支援的 T3 Code 版本在 `patches/<T3 Code 版本>/` 各有一組；工具會讀取已安裝 T3 Code 對應的 upstream commit，自動選用相符的那一組。會持續更新最近五個正式版的補釘；更舊的版本（例如 0.1.12）會從仍收錄它的最新 release tag 取得（0.1.12 是 `release-1.2.0`）。
 
 | T3 Code | Patch 組 | 差異 |
 | --- | --- | --- |
+| 0.1.17 | `patches/0.1.17` | 沿用 0.1.16 的省略項目（0020、0021），另省略 0023。官方已依目前登入的 Antigravity 帳號整合跨機器的額度（pingdotgg/t3code#55404）。0008 保留 Thread details 可收合的額度群組，0017 會等官方更新準備完成才交給啟動器，0024 保留任意順序搜尋快捷鍵的功能。 |
 | 0.1.16 | `patches/0.1.16` | 跟 0.1.14 一樣不含 0020 和 0021。這個版本的核准卡已會顯示 Antigravity 的命令，所以 0016 只補「agent 沒送命令」的提示；它新增的 **Show usage consumed** 設定也會讓 0008 在 composer 和 Thread details 的列改顯示已用量 |
 | 0.1.15 | `patches/0.1.15` | 跟 0.1.14 一樣不含 0020 和 0021 |
 | 0.1.14 | `patches/0.1.14` | 不含 0020 和 0021：這個版本已內建（pingdotgg/t3code#47750、#47811），列在該組的 `upstream.txt` |
@@ -114,7 +115,7 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 
 每台機器分開判斷，指令也要在**要更新的那台**執行。T3 Code 可能同時顯示好幾台（Environments 地圖會列出，例如兩台電腦各有自己的 WSL 發行版），每台有各自的 T3 Code 版本、儲存庫與建置。
 
-看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.13** 到 **0.1.16**）。
+看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.13** 到 **0.1.17**）。
 
 | 已安裝的 T3 Code | 情況 |
 | --- | --- |
@@ -278,14 +279,14 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0005 | 效能指標：每輪計時的資料定義，以及 Claude、Codex、ACP 的計時器 | contracts、provider-core、adapter |
 | 0006 | 效能指標顯示在輸入框下方、每則回覆下方與明細格 | web |
 | 0007 | Appearance 裡的 Stats for nerds 設定、顯示位置、Thread details 的 **Turn performance** | web 設定、Thread details |
-| 0008 | 輸入框與 Thread details 顯示所有模型供應商的用量額度，可選顯示剩餘或已用 | web |
+| 0008 | 輸入框與 Thread details 顯示所有模型供應商的用量額度，可選顯示剩餘或已用，0.1.17 保留可收合的群組 | web |
 | 0009 | 效能明細格的最後一輪、整個對話串與各模型檢視 | web |
 | 0010 | Usage 儀表板模型明細的效能欄位 | 伺服器、web |
 | 0011 | 「(Customized)」標題標記 | 桌面版、web |
 | 0012 | **Settings > About** 的 Restart 區塊 | 桌面版、web |
 | 0013 | Connections 與 Environments 地圖上的 WSL runtime 狀態 | 桌面版、web |
 | 0014 | WSL 主機橋接：輔助程式、原生連結路徑與 Desktop 監管程式 | 伺服器、桌面版、shared |
-| 0015 | Connections 與 Environments 地圖上的 WSL 主機橋接控制項 | web |
+| 0015 | Connections 與 Environments 地圖上的 WSL 主機橋接控制項 | web、client-runtime（0.1.17） |
 | 0016 | 核准卡顯示代理要執行的命令；upstream 修好 [#39824](https://github.com/pingdotgg/t3code/issues/39824) 後即可移除 | provider-acp、Antigravity adapter、web |
 | 0017 | 在客製版安裝官方更新：說明更新後會開啟什麼；Windows 搭配 WSL 時先重新建置再開啟 | 桌面版、web |
 | 0018 | 提及機器與連結卡片會直接使用既有連結，例如 WSL 主機橋接 | 伺服器、web、client-runtime |
@@ -293,8 +294,8 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0020 | 用 Google 支援的 agy CLI `/usage` 讀取 Antigravity 額度，取代 Google 的內部 API（0.1.12 會讀，0.1.13 已不讀）；0.1.14 已恢復顯示，該組不含 | server、shared |
 | 0021 | Codex thread 在新開、resume、fork 時就套用選定的 reasoning effort；Codex 會忽略高於 thread 載入時的 turn effort。0.1.14 已內建修正，該組不含 | server |
 | 0022 | 額度旁顯示 Credits：Codex 剩餘 credits、Claude extra usage 本月已用與上限、Antigravity AI credits 餘額（`agy -p "/credits"`，只接受沒花掉對話輪次的結果）；0.1.12 不含 | web、server、contracts、provider-core、shared |
-| 0023 | Antigravity 跨機器同一帳號：額度帶上 agy 登入檔裡 email 的雜湊值 | server |
-| 0024 | 快捷鍵：Windows/Linux 閒置時 Ctrl+Enter 只送出、遷移過來的設定維持預設順序、標出條件重疊，Settings → Keybindings 可錄製按鍵反查（含內建快捷鍵）；Ctrl+Enter 預設只改 0.1.15，0.1.12 沒有 | web, server, shared |
+| 0023 | Antigravity 跨機器同一帳號：額度帶上 agy 登入檔裡 email 的雜湊值。0.1.17 已由官方依目前登入帳號比對，省略此 patch | server |
+| 0024 | 快捷鍵：Windows/Linux 閒置時 Ctrl+Enter 只送出、遷移過來的設定維持預設順序、標出條件重疊，Settings → Keybindings 可錄製按鍵反查（含內建快捷鍵）；Ctrl+Enter 預設從 0.1.15 起調整，0.1.12 沒有 | web, server, shared |
 | 0025 | Claude（macOS）：預設執行檔改用 Claude Desktop 安裝的最新版 CLI | server |
 | 0026 | Codex（Windows）：PATH 上沒有 `codex`，或設定的 Codex app 資料夾已不存在時，改用已安裝 Codex app 內附的 CLI | server |
 | 0027 | 用量額度：只回報帳號憑證指紋的機器，併入該指紋所屬 email 的那一列 | shared |
