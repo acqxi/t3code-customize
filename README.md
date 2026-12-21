@@ -394,6 +394,7 @@ build on earlier ones.
 | 0025 | Claude on macOS: the default binary is the newest CLI that Claude Desktop installed | server |
 | 0026 | Codex on Windows: run the CLI inside the installed Codex app when `codex` is not on PATH or the configured app folder is gone | server |
 | 0027 | Usage limits: a machine that reports only an account's credential joins the row of the email that credential belongs to | shared |
+| 0028 | Usage limits: a provider check that fails before it reads the login keeps the account's email with the kept limits, and a report without an email joins the only login known in its workspace | provider-core, shared |
 
 Metric definitions are in [docs/performance-metrics.md](docs/performance-metrics.md), the
 host bridge design in [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).

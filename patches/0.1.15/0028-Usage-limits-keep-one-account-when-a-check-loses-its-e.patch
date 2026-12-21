@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 09:40:00 +0800
+Subject: [PATCH] Usage limits: keep one account when a check loses its email
+
+When a provider check fails before it reads the login, for example when
+the Codex app-server times out, the server keeps the last limits and
+their workspace but drops the email. Limits name an account by its
+email, so that machine showed as a second account. A machine that went
+offline in that state kept its old row until it came back.
+
+The server now keeps the email with the limits it belongs to, unless the
+check says the login is signed out. Limits also join a report without an
+email to the login known in its workspace, so machines without this
+patch and cached reports of offline machines join too. A workspace with
+two known logins names neither.
+---
+ .../src/server/managedProvider.test.ts             | 48 ++++++++++++++++++++++
+ .../provider-core/src/server/managedProvider.ts    | 22 ++++++----
+ packages/shared/src/usageLimits.test.ts            | 45 ++++++++++++++++++++
+ packages/shared/src/usageLimits.ts                 | 11 ++++-
+ 4 files changed, 118 insertions(+), 8 deletions(-)
+
+diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
+index ddd6f98d6d..8a49d84be7 100644
+--- a/packages/provider-core/src/server/managedProvider.test.ts
++++ b/packages/provider-core/src/server/managedProvider.test.ts
+@@ -641,6 +641,54 @@ describe("makeManagedServerProvider", () => {
+     ).pipe(Effect.provide(layerAlwaysRunTest)),
+   );
+ 
++  it.effect("keeps the account of retained limits through a check that cannot read the login", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const ready = {
++          ...refreshedSnapshot,
++          auth: { status: "authenticated", email: "a@example.com", workspaceId: "ws-1" },
++          usageLimits: {
++            checkedAt: "2026-04-10T00:00:01.000Z",
++            windows: [{ id: "primary", kind: "weekly", label: "Weekly", usedPercent: 27 }],
++          },
++        } satisfies ServerProvider;
++        const failed = {
++          ...refreshedSnapshot,
++          status: "error",
++          auth: { status: "unknown" },
++          message: "Codex app-server provider probe failed: timed out.",
++        } satisfies ServerProvider;
++        const signedOut = {
++          ...failed,
++          auth: { status: "unauthenticated" },
++        } satisfies ServerProvider;
++        const checked = yield* Ref.make<ServerProvider>(ready);
++        const provider = yield* makeManagedServerProvider<TestSettings>({
++          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
++          getSettings: Effect.succeed({ enabled: true }),
++          streamSettings: Stream.empty,
++          haveSettingsChanged: () => false,
++          initialSnapshot: () => Effect.succeed(initialSnapshot),
++          checkProvider: Ref.get(checked),
++          refreshOnInterval: false,
++        });
++        yield* provider.refresh;
++        yield* Ref.set(checked, failed);
++        const afterFailure = yield* provider.refresh;
++        assert.strictEqual(afterFailure.status, "error");
++        assert.strictEqual(afterFailure.usageLimits?.windows[0]?.usedPercent, 27);
++        assert.deepStrictEqual(afterFailure.auth, {
++          status: "unknown",
++          email: "a@example.com",
++          workspaceId: "ws-1",
++        });
++
++        yield* Ref.set(checked, signedOut);
++        assert.strictEqual((yield* provider.refresh).auth.email, undefined);
++      }),
++    ).pipe(Effect.provide(layerAlwaysRunTest)),
++  );
++
+   it.effect("applies runtime usage updates onto the published snapshot", () =>
+     Effect.scoped(
+       Effect.gen(function* () {
+diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
+index 09fdd195cb..188b70e867 100644
+--- a/packages/provider-core/src/server/managedProvider.ts
++++ b/packages/provider-core/src/server/managedProvider.ts
+@@ -371,10 +371,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+                   published: state.snapshot.usageLimits,
+                   probed: probedSnapshot.usageLimits,
+                 });
+-          const workspaceId =
+-            usageLimits === probedSnapshot.usageLimits
+-              ? undefined
+-              : state.snapshot.auth.workspaceId;
++          const retained = usageLimits === probedSnapshot.usageLimits ? undefined : previous;
++          const workspaceId = retained?.workspaceId;
++          // A check that could not read the login still names the account its kept limits came from.
++          const email =
++            probedSnapshot.auth.status === "unknown" && !probedSnapshot.auth.email
++              ? retained?.email
++              : undefined;
+           const usageAuthLabel =
+             !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+               ? state.usageAuthLabel
+@@ -387,9 +390,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+                   auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
+                 };
+           const usageSnapshot = withUsageLimits(
+-            workspaceId && !probedSnapshot.auth.workspaceId
+-              ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
+-              : labeledProbe,
++            {
++              ...labeledProbe,
++              auth: {
++                ...labeledProbe.auth,
++                ...(email ? { email } : {}),
++                ...(workspaceId && !probedSnapshot.auth.workspaceId ? { workspaceId } : {}),
++              },
++            },
+             usageLimits,
+           );
+           const next = input.enrichSnapshot
+diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
+index fc26593651..333624daa3 100644
+--- a/packages/shared/src/usageLimits.test.ts
++++ b/packages/shared/src/usageLimits.test.ts
+@@ -558,6 +558,51 @@ describe("pools", () => {
+     ]);
+   });
+ 
++  it("joins a report that lost its email to the only login known in its workspace", () => {
++    const codex = (email: string | undefined, workspaceId: string, usedPercent: number) =>
++      provider({
++        auth: email
++          ? { status: "authenticated", email, workspaceId }
++          : { status: "unknown", workspaceId },
++        usageLimits: {
++          checkedAt: email ? "2026-09-03T11:30:00.000Z" : checkedAt,
++          windows: [{ ...weekly, usedPercent }],
++        },
++      });
++    const input = new Map([
++      [
++        EnvironmentId.make("env-a"),
++        { ...laptop, serverConfig: { providers: [codex(undefined, "ws-1", 27)] } },
++      ],
++      [
++        EnvironmentId.make("env-b"),
++        {
++          entry: { target: { label: "Desktop" } },
++          serverConfig: { providers: [codex("same@example.com", "ws-1", 34)] },
++        },
++      ],
++    ]);
++    const accounts = collectLimitAccounts(input);
++    expect(accounts).toHaveLength(1);
++    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(34);
++    expect(accounts[0]?.environments.map(({ label }) => label)).toEqual(["Laptop", "Desktop"]);
++
++    // A teammate in the same workspace makes the nameless report ambiguous.
++    input.set(EnvironmentId.make("env-c"), {
++      entry: { target: { label: "Other" } },
++      serverConfig: { providers: [codex("other@example.com", "ws-1", 5)] },
++    });
++    expect(collectLimitAccounts(input)).toHaveLength(3);
++
++    // Another workspace's login never takes it.
++    input.delete(EnvironmentId.make("env-c"));
++    input.set(EnvironmentId.make("env-b"), {
++      entry: { target: { label: "Desktop" } },
++      serverConfig: { providers: [codex("same@example.com", "ws-2", 34)] },
++    });
++    expect(collectLimitAccounts(input)).toHaveLength(2);
++  });
++
+   it("joins a report without a workspace to the only workspace signed in with its email", () => {
+     const native = provider({
+       driver: claude,
+diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
+index 2ce97464c9..c9682c5d72 100644
+--- a/packages/shared/src/usageLimits.ts
++++ b/packages/shared/src/usageLimits.ts
+@@ -268,15 +268,24 @@ function accountKeyResolver(input: Iterable<AccountReport>) {
+     return key && (emails.get(key) ?? key);
+   };
+   const workspaces = new Map<string, Set<string>>();
++  const workspaceKeys = new Map<string, Set<string>>();
++  const workspaceOf = (report: AccountReport) => `${report.driver}:${report.workspaceId}`;
+   for (const report of reports) {
+     const key = keyOf(report);
+     if (key && report.workspaceId) {
+       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
++      const workspace = workspaceOf(report);
++      workspaceKeys.set(workspace, (workspaceKeys.get(workspace) ?? new Set()).add(key));
+     }
+   }
+   return (report: AccountReport): string | null => {
+     const key = keyOf(report);
+-    if (!key) return null;
++    if (!key) {
++      // A failed check can drop the email but keep the workspace, which names the account while
++      // only one login is known in it. Teammates share a workspace, so two logins name neither.
++      const known = report.workspaceId ? workspaceKeys.get(workspaceOf(report)) : undefined;
++      return known?.size === 1 ? `${[...known][0]}:${report.workspaceId}` : null;
++    }
+     if (report.workspaceId) return `${key}:${report.workspaceId}`;
+     const known = workspaces.get(key);
+     if (!known) return key;
+-- 
+2.43.0

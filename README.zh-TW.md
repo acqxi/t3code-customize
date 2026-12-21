@@ -298,6 +298,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0025 | Claude（macOS）：預設執行檔改用 Claude Desktop 安裝的最新版 CLI | server |
 | 0026 | Codex（Windows）：PATH 上沒有 `codex`，或設定的 Codex app 資料夾已不存在時，改用已安裝 Codex app 內附的 CLI | server |
 | 0027 | 用量額度：只回報帳號憑證指紋的機器，併入該指紋所屬 email 的那一列 | shared |
+| 0028 | 用量額度：檢查在讀到登入資訊前就失敗時，保留額度的同時也保留帳號 email；沒有 email 的回報，會併入同一 workspace 唯一已知的帳號 | provider-core、shared |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 
