@@ -396,6 +396,7 @@ build on earlier ones.
 | 0026 | Codex on Windows: run the CLI inside the installed Codex app when `codex` is not on PATH or the configured app folder is gone | server |
 | 0027 | Usage limits: a machine that reports only an account's credential joins the row of the email that credential belongs to | shared |
 | 0028 | Usage limits: a provider check that fails before it reads the login keeps the account's email with the kept limits, and a report without an email joins the only login known in its workspace | provider-core, shared |
+| 0029 | Preview: a project script's preview URL on another machine on the local network (10/8, 172.16/12, 192.168/16) is checked too, with 3 seconds to answer, and a configured URL that gives no answer stays listed as Not responding instead of disappearing; not in 0.1.12 | web, server, contracts, shared |
 
 Metric definitions are in [docs/performance-metrics.md](docs/performance-metrics.md), the
 host bridge design in [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md).

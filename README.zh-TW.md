@@ -300,6 +300,7 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0026 | Codex（Windows）：PATH 上沒有 `codex`，或設定的 Codex app 資料夾已不存在時，改用已安裝 Codex app 內附的 CLI | server |
 | 0027 | 用量額度：只回報帳號憑證指紋的機器，併入該指紋所屬 email 的那一列 | shared |
 | 0028 | 用量額度：檢查在讀到登入資訊前就失敗時，保留額度的同時也保留帳號 email；沒有 email 的回報，會併入同一 workspace 唯一已知的帳號 | provider-core、shared |
+| 0029 | 預覽：專案動作的預覽網址若在區域網路的其他主機（10/8、172.16/12、192.168/16）也會檢查，等候回應 3 秒；設定的網址沒有回應時，列為「無回應」而不是消失；0.1.12 不含 | web、server、contracts、shared |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 

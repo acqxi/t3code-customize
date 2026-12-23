@@ -1,0 +1,620 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 12:49:46 +0800
+Subject: [PATCH] Preview: servers on the local network, and down ones stay
+ listed
+
+A project script's preview URL was only checked on this machine, so a
+URL on another machine on the network, such as 192.168.1.20:8080, never
+showed under Local servers. Private addresses (10/8, 172.16/12 and
+192.168/16) are now checked too, with 3 seconds to answer instead of 1.
+
+A configured URL that gives no answer at all now stays in the list,
+marked Not responding, until it answers again; before, it disappeared.
+An answer that is not a page to open is still left out, as before.
+---
+ apps/server/src/preview/PortScanner.test.ts   | 74 ++++++++++++++++++
+ apps/server/src/preview/PortScanner.ts        | 77 +++++++++++++++----
+ .../preview/PreviewLocalServerCard.tsx        | 12 +++
+ .../preview/useDiscoveredLocalServers.test.ts | 28 +++++++
+ .../preview/useDiscoveredLocalServers.ts      |  4 +-
+ apps/web/src/i18n/translations/de.json        |  1 +
+ apps/web/src/i18n/translations/en.json        |  1 +
+ apps/web/src/i18n/translations/es.json        |  1 +
+ apps/web/src/i18n/translations/fr.json        |  1 +
+ apps/web/src/i18n/translations/ja.json        |  1 +
+ apps/web/src/i18n/translations/ko.json        |  1 +
+ apps/web/src/i18n/translations/pl.json        |  1 +
+ apps/web/src/i18n/translations/pt-BR.json     |  1 +
+ apps/web/src/i18n/translations/ru.json        |  1 +
+ apps/web/src/i18n/translations/sv.json        |  1 +
+ apps/web/src/i18n/translations/zh.json        |  1 +
+ packages/contracts/src/preview.ts             |  2 +
+ packages/shared/src/preview.test.ts           | 32 ++++++++
+ packages/shared/src/preview.ts                | 18 +++++
+ 19 files changed, 240 insertions(+), 18 deletions(-)
+
+diff --git a/apps/server/src/preview/PortScanner.test.ts b/apps/server/src/preview/PortScanner.test.ts
+index faaa52a283..80e91625d4 100644
+--- a/apps/server/src/preview/PortScanner.test.ts
++++ b/apps/server/src/preview/PortScanner.test.ts
+@@ -5,6 +5,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
++import * as Fiber from "effect/Fiber";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as PlatformError from "effect/PlatformError";
+@@ -263,6 +264,79 @@ effectIt.effect(
+   },
+ );
+ 
++effectIt.effect("checks configured URLs on the local network and ignores public addresses", () => {
++  const requests: string[] = [];
++  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
++    requests.push(String(input));
++    return Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } }));
++  }) as typeof globalThis.fetch;
++  const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn, stdout: () => "" });
++  const lan = [
++    "http://10.1.2.3:8080/",
++    "http://172.16.0.5:3000/",
++    "http://172.31.255.1/",
++    "https://192.168.1.20:8443/app",
++  ];
++  const elsewhere = ["http://172.32.0.1:3000/", "http://8.8.8.8/", "http://example.com/"];
++
++  return Effect.gen(function* () {
++    const scanner = yield* PortScanner.PortDiscovery;
++    const servers = yield* scanner.scan([...lan, ...elsewhere]);
++    expect(servers.map((server) => server.url).toSorted()).toEqual(lan.toSorted());
++    expect(servers.every((server) => server.unreachable === undefined)).toBe(true);
++    expect(requests.toSorted()).toEqual(lan.toSorted());
++  }).pipe(Effect.provide(layer));
++});
++
++effectIt.effect("lists a configured URL that does not answer as down until it answers", () => {
++  let up = false;
++  const fetchFn = (() =>
++    up
++      ? Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } }))
++      : Promise.reject(new TypeError("fetch failed"))) as typeof globalThis.fetch;
++  const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn, stdout: () => "" });
++  const url = "http://192.168.1.20:8080/";
++
++  return Effect.gen(function* () {
++    const scanner = yield* PortScanner.PortDiscovery;
++    expect(yield* scanner.scan([url])).toMatchObject([
++      { host: "192.168.1.20", port: 8080, url, unreachable: true },
++    ]);
++
++    up = true;
++    yield* TestClock.adjust(Duration.seconds(16));
++    const [server] = yield* scanner.scan([url]);
++    expect(server).toMatchObject({ host: "192.168.1.20", port: 8080, url });
++    expect(server?.unreachable).toBeUndefined();
++  }).pipe(Effect.provide(layer));
++});
++
++effectIt.effect("gives a machine on the network longer to answer than this one", () => {
++  const pending: Array<(response: Response) => void> = [];
++  const fetchFn = (() =>
++    new Promise<Response>((resolve) => {
++      pending.push(resolve);
++    })) as typeof globalThis.fetch;
++  const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn, stdout: () => "" });
++  const page = () => new Response("app", { headers: { "content-type": "text/html" } });
++
++  return Effect.gen(function* () {
++    const scanner = yield* PortScanner.PortDiscovery;
++    const loopbackUrl = "http://localhost:4000/";
++    const loopback = yield* Effect.forkChild(scanner.scan([loopbackUrl]));
++    yield* TestClock.adjust(Duration.seconds(2));
++    expect(yield* Fiber.join(loopback)).toMatchObject([{ url: loopbackUrl, unreachable: true }]);
++
++    const lanUrl = "http://10.0.0.7:4000/";
++    const lan = yield* Effect.forkChild(scanner.scan([lanUrl]));
++    yield* TestClock.adjust(Duration.seconds(2));
++    for (const resolve of pending.splice(0)) resolve(page());
++    const [server] = yield* Fiber.join(lan);
++    expect(server?.url).toBe(lanUrl);
++    expect(server?.unreachable).toBeUndefined();
++  }).pipe(Effect.provide(layer));
++});
++
+ const PROC_NET_TCP = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+    0: 0100007F:223D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5001 1 0000000000000000 100 0 0 10 0
+    1: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5002 1 0000000000000000 100 0 0 10 0
+diff --git a/apps/server/src/preview/PortScanner.ts b/apps/server/src/preview/PortScanner.ts
+index ac5c6280fe..08e8e6080c 100644
+--- a/apps/server/src/preview/PortScanner.ts
++++ b/apps/server/src/preview/PortScanner.ts
+@@ -9,7 +9,11 @@ import {
+ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+-import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview";
++import {
++  isLocalNetworkHost,
++  isLoopbackHost,
++  LSOF_LOCAL_HOST_TOKENS,
++} from "@t3tools/shared/preview";
+ import * as Cause from "effect/Cause";
+ import * as Clock from "effect/Clock";
+ import * as Context from "effect/Context";
+@@ -97,6 +101,8 @@ const PROC_FD_WALK_LIMIT = 50_000;
+ const SOCKET_OWNER_ATTEMPTS = 3;
+ const WINDOWS_LISTENER_TIMEOUT_MS = 5_000;
+ const WEB_PROBE_TIMEOUT = Duration.seconds(1);
++/** Another machine on the network answers slower than this one. */
++const LAN_WEB_PROBE_TIMEOUT = Duration.seconds(3);
+ const WEB_PROBE_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
+ /** Bounds how long a cached Windows image name can outlive its process if Windows reuses the PID. */
+ const WINDOWS_PROCESS_NAME_TTL_MS = Duration.toMillis(Duration.seconds(60));
+@@ -145,9 +151,12 @@ interface ProcessTableRow {
+   readonly pgid: number;
+ }
+ 
++/** `down`: no HTTP answer at all. `other`: an answer that is not a page to open. */
++type WebProbeResult = "web" | "other" | "down";
++
+ interface WebProbeCacheEntry {
+   readonly pid: number | null;
+-  readonly isWeb: boolean;
++  readonly result: WebProbeResult;
+   readonly expiresAtMillis: number;
+ }
+ 
+@@ -160,6 +169,8 @@ interface WebProbeGroup {
+ interface WebProbeSnapshot {
+   readonly discovered: ReadonlyArray<DiscoveredLocalServer>;
+   readonly configured: ReadonlyMap<string, DiscoveredLocalServer>;
++  /** Configured URLs that gave no answer, listed as down instead of disappearing. */
++  readonly unreachable: ReadonlyMap<string, DiscoveredLocalServer>;
+ }
+ 
+ const terminalOwnerKey = (owner: {
+@@ -171,7 +182,7 @@ const parseConfiguredUrl = (raw: string): URL | null => {
+   try {
+     const url = new URL(raw);
+     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+-    if (!isLoopbackHost(url.hostname)) return null;
++    if (!isLocalNetworkHost(url.hostname)) return null;
+     return url;
+   } catch {
+     return null;
+@@ -227,6 +238,12 @@ const projectWebProbeSnapshot = (
+     const configuredUrl = firstConfiguredByServer.get(key);
+     visibleByServer.set(key, configuredUrl ? { ...server, url: configuredUrl } : server);
+   }
++  // A configured URL with nothing behind it stays listed as down rather than disappearing.
++  for (const [key, raw] of firstConfiguredByServer) {
++    if (visibleByServer.has(key)) continue;
++    const down = snapshot.unreachable.get(webProbeCacheKey(raw));
++    if (down) visibleByServer.set(key, { ...down, url: raw });
++  }
+   return [...visibleByServer.values()].toSorted((left, right) => left.port - right.port);
+ };
+ 
+@@ -776,21 +793,25 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
+ 
+   const probeWebUrl = Effect.fn("PortDiscovery.probeWebUrl")((url: string) =>
+     httpClient.get(url).pipe(
+-      Effect.map((response) => {
++      Effect.map((response): WebProbeResult => {
+         const location = response.headers.location?.trim();
+-        if (NAVIGATION_REDIRECT_STATUSES.has(response.status) && location) return url;
+-        if (response.status < 200 || response.status >= 300) return null;
+-        if (response.status === 204 || response.status === 205) return null;
++        if (NAVIGATION_REDIRECT_STATUSES.has(response.status) && location) return "web";
++        if (response.status < 200 || response.status >= 300) return "other";
++        if (response.status === 204 || response.status === 205) return "other";
+         const contentType = response.headers["content-type"]
+           ?.split(";", 1)[0]
+           ?.trim()
+           .toLowerCase();
+-        return contentType === "text/html" || contentType === "application/xhtml+xml" ? url : null;
++        return contentType === "text/html" || contentType === "application/xhtml+xml"
++          ? "web"
++          : "other";
+       }),
+       Effect.scoped,
+-      Effect.timeoutOption(WEB_PROBE_TIMEOUT),
+-      Effect.map(Option.getOrNull),
+-      Effect.orElseSucceed(() => null),
++      Effect.timeoutOption(
++        isLoopbackHost(new URL(url).hostname) ? WEB_PROBE_TIMEOUT : LAN_WEB_PROBE_TIMEOUT,
++      ),
++      Effect.map(Option.getOrElse((): WebProbeResult => "down")),
++      Effect.orElseSucceed((): WebProbeResult => "down"),
+       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+     ),
+   );
+@@ -850,7 +871,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
+           : probeWebUrl(group.url).pipe(
+               Effect.map((result) => ({
+                 group,
+-                probe: { pid, isWeb: result !== null, expiresAtMillis: 0 },
++                probe: { pid, result, expiresAtMillis: 0 },
+                 fresh: true,
+               })),
+             );
+@@ -862,22 +883,39 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
+       [...cached].filter(([, probe]) => probe.expiresAtMillis > completedAtMillis),
+     );
+     const configured = new Map<string, DiscoveredLocalServer>();
++    const unreachable = new Map<string, DiscoveredLocalServer>();
+     for (const { group, probe, fresh } of probed) {
+       nextCache.set(
+         group.configuredKey,
+         fresh ? { ...probe, expiresAtMillis: completedAtMillis + WEB_PROBE_CACHE_TTL_MS } : probe,
+       );
+-      if (probe.isWeb) configured.set(group.configuredKey, { ...group.server, url: group.url });
++      if (probe.result === "web") {
++        configured.set(group.configuredKey, { ...group.server, url: group.url });
++      } else if (probe.result === "down") {
++        unreachable.set(group.configuredKey, {
++          ...group.server,
++          url: group.url,
++          unreachable: true,
++        });
++      }
+     }
+     yield* Ref.set(webProbeCacheRef, nextCache);
+-    return { discovered: servers.filter(isOwned), configured } satisfies WebProbeSnapshot;
++    return {
++      discovered: servers.filter(isOwned),
++      configured,
++      unreachable,
++    } satisfies WebProbeSnapshot;
+   });
+ 
+   // tasklist costs 200-300ms per PID; query visible servers with bounded concurrency and cache names.
+   const withWindowsProcessNames = Effect.fn("PortDiscovery.withWindowsProcessNames")(function* (
+     snapshot: WebProbeSnapshot,
+   ) {
+-    const servers = [...snapshot.discovered, ...snapshot.configured.values()];
++    const servers = [
++      ...snapshot.discovered,
++      ...snapshot.configured.values(),
++      ...snapshot.unreachable.values(),
++    ];
+     const pids = new Set(servers.flatMap((server) => (server.pid === null ? [] : [server.pid])));
+     const nowMillis = yield* Clock.currentTimeMillis;
+     const cached = [...(yield* Ref.get(windowsProcessNamesRef))].filter(
+@@ -920,6 +958,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
+     return {
+       discovered: snapshot.discovered.map(withName),
+       configured: new Map([...snapshot.configured].map(([key, server]) => [key, withName(server)])),
++      unreachable: new Map(
++        [...snapshot.unreachable].map(([key, server]) => [key, withName(server)]),
++      ),
+     } satisfies WebProbeSnapshot;
+   });
+ 
+@@ -949,7 +990,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
+         agentScanPending ||
+         [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null));
+     if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
+-      return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
++      return {
++        discovered: [],
++        configured: new Map(),
++        unreachable: new Map(),
++      } satisfies WebProbeSnapshot;
+     }
+     const resolveOwners = (pids: ReadonlyArray<number>) =>
+       agentsPossible ? withAgentOwners(terminalOwners, pids) : Effect.succeed(terminalOwners);
+diff --git a/apps/web/src/components/preview/PreviewLocalServerCard.tsx b/apps/web/src/components/preview/PreviewLocalServerCard.tsx
+index 7af78a6290..641f135c19 100644
+--- a/apps/web/src/components/preview/PreviewLocalServerCard.tsx
++++ b/apps/web/src/components/preview/PreviewLocalServerCard.tsx
+@@ -22,11 +22,23 @@ export function PreviewLocalServerCard({ threadRef, server, onOpen }: Props) {
+       icon={<PreviewFaviconIcon threadRef={threadRef} url={server.requestedUrl} />}
+       title={subtitle}
+       description={`${server.host}:${server.port}`}
++      action={
++        server.unreachable ? (
++          <span
++            aria-hidden
++            className="size-2 shrink-0 rounded-full bg-destructive"
++            data-testid="preview-server-down"
++          />
++        ) : undefined
++      }
+     />
+   );
+ }
+ 
+ function describeServer(server: PreviewableServer, resolve: MessageResolver): string {
++  if (server.unreachable) {
++    return resolve(msg({ context: "a configured server URL did not answer" })`Not responding`);
++  }
+   if (server.processName) return server.processName;
+   return resolve(msg({ context: "a local server is listening on a port" })`Listening`);
+ }
+diff --git a/apps/web/src/components/preview/useDiscoveredLocalServers.test.ts b/apps/web/src/components/preview/useDiscoveredLocalServers.test.ts
+index b7953c8836..4ac9fefc37 100644
+--- a/apps/web/src/components/preview/useDiscoveredLocalServers.test.ts
++++ b/apps/web/src/components/preview/useDiscoveredLocalServers.test.ts
+@@ -45,4 +45,32 @@ describe("mergeServers", () => {
+       expect(result[0]?.requestedUrl).toBe("http://localhost:5173/dashboard?mode=test#results");
+     },
+   );
++
++  it("keeps a configured server on the local network, and shows one that is down", () => {
++    const result = mergeServers({
++      scanner: [
++        scannerServer({
++          host: "192.168.1.20",
++          port: 8080,
++          url: "http://192.168.1.20:8080/",
++          processName: null,
++          pid: null,
++        }),
++        scannerServer({
++          host: "10.0.0.7",
++          port: 3000,
++          url: "http://10.0.0.7:3000/",
++          processName: null,
++          pid: null,
++          unreachable: true,
++        }),
++      ],
++      configuredUrls: ["http://192.168.1.20:8080/", "http://10.0.0.7:3000/"],
++    });
++    expect(result).toMatchObject([
++      { host: "10.0.0.7", source: "configured", unreachable: true },
++      { host: "192.168.1.20", source: "configured" },
++    ]);
++    expect(result[1]?.unreachable).toBeUndefined();
++  });
+ });
+diff --git a/apps/web/src/components/preview/useDiscoveredLocalServers.ts b/apps/web/src/components/preview/useDiscoveredLocalServers.ts
+index 45d99f7773..a42077d168 100644
+--- a/apps/web/src/components/preview/useDiscoveredLocalServers.ts
++++ b/apps/web/src/components/preview/useDiscoveredLocalServers.ts
+@@ -1,5 +1,5 @@
+ import type { DiscoveredLocalServer } from "@t3tools/contracts";
+-import { isLoopbackHost } from "@t3tools/shared/preview";
++import { isLocalNetworkHost, isLoopbackHost } from "@t3tools/shared/preview";
+ 
+ import type { EnvironmentId } from "@t3tools/contracts";
+ import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
+@@ -79,7 +79,7 @@ function parseLocalUrl(raw: string): { host: string; port: number; url: string }
+   try {
+     const parsed = new URL(raw);
+     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+-    if (!isLoopbackHost(parsed.hostname)) return null;
++    if (!isLocalNetworkHost(parsed.hostname)) return null;
+     const port = parsed.port
+       ? Number.parseInt(parsed.port, 10)
+       : parsed.protocol === "http:"
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index 20f4275143..01d051f03b 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -13520,6 +13520,7 @@
+   "d27f4c181a424585": "Lokale Server",
+   "455002c606a67b6d": "Wähle einen laufenden lokalen Server, um ihn in diesem Browser-Tab zu öffnen.",
+   "a0a687c70df01066": "Auf der Seite suchen",
++  "e043a14c97f50c6a": "Antwortet nicht",
+   "a72ec7bffe364c91": "Lauscht",
+   "5a37f11098c290c8": "System",
+   "9a92a9b8966dab05": "Hell",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 8762afcb63..f14398b7f2 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -13174,6 +13174,7 @@
+   "d27f4c181a424585": "Local servers",
+   "455002c606a67b6d": "Select a live local server to open it in this browser tab.",
+   "a0a687c70df01066": "Find in page",
++  "e043a14c97f50c6a": "Not responding",
+   "a72ec7bffe364c91": "Listening",
+   "5a37f11098c290c8": "System",
+   "9a92a9b8966dab05": "Light",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 62a2d01fc6..b43bf9cfcc 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -13385,6 +13385,7 @@
+   "d27f4c181a424585": "Servidores locales",
+   "455002c606a67b6d": "Selecciona un servidor local activo para abrirlo en esta pestaña del navegador.",
+   "a0a687c70df01066": "Buscar en la página",
++  "e043a14c97f50c6a": "No responde",
+   "a72ec7bffe364c91": "Escuchando",
+   "5a37f11098c290c8": "Sistema",
+   "9a92a9b8966dab05": "Claro",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 687243a862..3dc50771d2 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -13457,6 +13457,7 @@
+   "d27f4c181a424585": "Serveurs locaux",
+   "455002c606a67b6d": "Sélectionnez un serveur local actif pour l’ouvrir dans cet onglet du navigateur.",
+   "a0a687c70df01066": "Rechercher dans la page",
++  "e043a14c97f50c6a": "Ne répond pas",
+   "a72ec7bffe364c91": "À l’écoute",
+   "5a37f11098c290c8": "Système",
+   "9a92a9b8966dab05": "Clair",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index f02aba7358..5988ba31d0 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -12816,6 +12816,7 @@
+   "d27f4c181a424585": "ローカルサーバー",
+   "455002c606a67b6d": "稼働中のローカルサーバーを選択すると、このブラウザータブで開きます。",
+   "a0a687c70df01066": "ページ内を検索",
++  "e043a14c97f50c6a": "応答なし",
+   "a72ec7bffe364c91": "待ち受け中",
+   "5a37f11098c290c8": "システム",
+   "9a92a9b8966dab05": "ライト",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 118379763c..edaa5aaea7 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -12662,6 +12662,7 @@
+   "d27f4c181a424585": "로컬 서버",
+   "455002c606a67b6d": "이 브라우저 탭에서 열 실행 중인 로컬 서버를 선택하세요.",
+   "a0a687c70df01066": "페이지에서 찾기",
++  "e043a14c97f50c6a": "응답 없음",
+   "a72ec7bffe364c91": "수신 대기 중",
+   "5a37f11098c290c8": "시스템",
+   "9a92a9b8966dab05": "라이트",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index ba6bffb5c9..4dc05e502b 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -14500,6 +14500,7 @@
+   "d27f4c181a424585": "Serwery lokalne",
+   "455002c606a67b6d": "Wybierz aktywny serwer lokalny, aby otworzyć go w tej karcie przeglądarki.",
+   "a0a687c70df01066": "Znajdź na stronie",
++  "e043a14c97f50c6a": "Nie odpowiada",
+   "a72ec7bffe364c91": "Nasłuchiwanie",
+   "5a37f11098c290c8": "Systemowy",
+   "9a92a9b8966dab05": "Jasny",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 5fd0e6c8b5..54738b2140 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -13419,6 +13419,7 @@
+   "d27f4c181a424585": "Servidores locais",
+   "455002c606a67b6d": "Selecione um servidor local ativo para abri-lo nesta aba do navegador.",
+   "a0a687c70df01066": "Localizar na página",
++  "e043a14c97f50c6a": "Não responde",
+   "a72ec7bffe364c91": "Escutando",
+   "5a37f11098c290c8": "Sistema",
+   "9a92a9b8966dab05": "Claro",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index 1dbcd0cdd3..7a96cb8e1e 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -14408,6 +14408,7 @@
+   "d27f4c181a424585": "Локальные серверы",
+   "455002c606a67b6d": "Выберите работающий локальный сервер, чтобы открыть его в этой вкладке.",
+   "a0a687c70df01066": "Найти на странице",
++  "e043a14c97f50c6a": "Не отвечает",
+   "a72ec7bffe364c91": "Слушает",
+   "5a37f11098c290c8": "Системная",
+   "9a92a9b8966dab05": "Светлая",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index 1437b5184b..ec6a59b5c4 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -13325,6 +13325,7 @@
+   "d27f4c181a424585": "Lokala servrar",
+   "455002c606a67b6d": "Välj en aktiv lokal server för att öppna den i den här webbläsarfliken.",
+   "a0a687c70df01066": "Sök på sidan",
++  "e043a14c97f50c6a": "Svarar inte",
+   "a72ec7bffe364c91": "Lyssnar",
+   "5a37f11098c290c8": "System",
+   "9a92a9b8966dab05": "Ljust",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index cc10abb3dd..0c40902091 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -12399,6 +12399,7 @@
+   "d27f4c181a424585": "本地服务器",
+   "455002c606a67b6d": "选择一个运行中的本地服务器，即可在此浏览器标签页中打开。",
+   "a0a687c70df01066": "在页面中查找",
++  "e043a14c97f50c6a": "无响应",
+   "a72ec7bffe364c91": "正在监听",
+   "5a37f11098c290c8": "跟随系统",
+   "9a92a9b8966dab05": "浅色",
+diff --git a/packages/contracts/src/preview.ts b/packages/contracts/src/preview.ts
+index 4d8c199e8e..c0e040bfda 100644
+--- a/packages/contracts/src/preview.ts
++++ b/packages/contracts/src/preview.ts
+@@ -341,6 +341,8 @@ export const DiscoveredLocalServer = Schema.Struct({
+   ),
+   /** Started by the thread's agent. Older servers omit it. */
+   agent: Schema.optionalKey(Schema.NullOr(Schema.Struct({ threadId: ThreadId }))),
++  /** A configured URL that did not answer its last check. Older servers omit it. */
++  unreachable: Schema.optionalKey(Schema.Literal(true)),
+ });
+ export type DiscoveredLocalServer = typeof DiscoveredLocalServer.Type;
+ 
+diff --git a/packages/shared/src/preview.test.ts b/packages/shared/src/preview.test.ts
+index f8c74dbbb4..f1c71b125b 100644
+--- a/packages/shared/src/preview.test.ts
++++ b/packages/shared/src/preview.test.ts
+@@ -1,6 +1,8 @@
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
++  isLocalNetworkHost,
++  isPrivateNetworkHost,
+   normalizePreviewUrl,
+   PreviewUrlNormalizationError,
+   resolveAddressBarInput,
+@@ -135,6 +137,36 @@ describe("resolveSearchUrlTemplate", () => {
+   });
+ });
+ 
++describe("isLocalNetworkHost", () => {
++  it.each([
++    "localhost",
++    "127.0.0.1",
++    "10.0.0.1",
++    "10.255.255.255",
++    "172.16.0.1",
++    "172.31.255.255",
++    "192.168.0.1",
++    "192.168.255.255",
++  ])("accepts %s", (host) => {
++    expect(isLocalNetworkHost(host)).toBe(true);
++  });
++
++  it.each([
++    "172.15.255.255",
++    "172.32.0.1",
++    "192.169.0.1",
++    "11.0.0.1",
++    "8.8.8.8",
++    "10.0.0",
++    "10.0.0.256",
++    "10.example.com",
++    "example.com",
++  ])("rejects %s", (host) => {
++    expect(isLocalNetworkHost(host)).toBe(false);
++    expect(isPrivateNetworkHost(host)).toBe(false);
++  });
++});
++
+ describe("normalizePreviewUrl", () => {
+   it.each([
+     ["127.0.0.2:3000/path", "http://127.0.0.2:3000/path"],
+diff --git a/packages/shared/src/preview.ts b/packages/shared/src/preview.ts
+index 4fe9eabc0b..5c697aabeb 100644
+--- a/packages/shared/src/preview.ts
++++ b/packages/shared/src/preview.ts
+@@ -57,6 +57,24 @@ export function isLoopbackHost(host: string): boolean {
+   return false;
+ }
+ 
++/** A private IPv4 address (10/8, 172.16/12, 192.168/16): another machine on the local network. */
++export function isPrivateNetworkHost(host: string): boolean {
++  const parts = host.split(".");
++  if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) return false;
++  const [first, second] = parts.map(Number) as [number, number, number, number];
++  if (parts.some((part) => Number(part) > 255)) return false;
++  return (
++    first === 10 ||
++    (first === 172 && second >= 16 && second <= 31) ||
++    (first === 192 && second === 168)
++  );
++}
++
++/** A host whose configured preview URL is checked: this machine or the local network. */
++export function isLocalNetworkHost(host: string): boolean {
++  return isLoopbackHost(host) || isPrivateNetworkHost(host);
++}
++
+ export class PreviewUrlNormalizationError extends Schema.TaggedError<PreviewUrlNormalizationError>()(
+   "PreviewUrlNormalizationError",
+   {
+-- 
+2.43.0
+

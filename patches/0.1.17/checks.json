@@ -68,7 +68,10 @@
     "apps/server/src/provider/Drivers/ClaudeExecutable.test.ts",
     "apps/server/src/provider/Drivers/CodexDesktopExecutable.test.ts",
     "apps/server/src/provider/CodexProvider.test.ts",
-    "apps/server/src/textGeneration/CodexTextGeneration.test.ts"
+    "apps/server/src/textGeneration/CodexTextGeneration.test.ts",
+    "packages/shared/src/preview.test.ts",
+    "apps/server/src/preview/PortScanner.test.ts",
+    "apps/web/src/components/preview/useDiscoveredLocalServers.test.ts"
   ],
   "typecheck": [
     "apps/server",
