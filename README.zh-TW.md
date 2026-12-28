@@ -42,6 +42,7 @@
 
 | T3 Code | Patch 組 | 差異 |
 | --- | --- | --- |
+| 0.1.18 | `patches/0.1.18` | 沿用 0.1.17 的省略項目（0020、0021、0023）。0008 在輸入框和 Thread details 顯示 GitHub Copilot 的每月方案額度。開啟「Keep running in tray」後，仍可重新啟動並交由啟動器接手更新。 |
 | 0.1.17 | `patches/0.1.17` | 沿用 0.1.16 的省略項目（0020、0021），另省略 0023。官方已依目前登入的 Antigravity 帳號整合跨機器的額度（pingdotgg/t3code#55404）。0008 保留 Thread details 可收合的額度群組，0017 會等官方更新準備完成才交給啟動器，0024 保留任意順序搜尋快捷鍵的功能。 |
 | 0.1.16 | `patches/0.1.16` | 跟 0.1.14 一樣不含 0020 和 0021。這個版本的核准卡已會顯示 Antigravity 的命令，所以 0016 只補「agent 沒送命令」的提示；它新增的 **Show usage consumed** 設定也會讓 0008 在 composer 和 Thread details 的列改顯示已用量 |
 | 0.1.15 | `patches/0.1.15` | 跟 0.1.14 一樣不含 0020 和 0021 |
@@ -115,7 +116,7 @@ macOS 請從 Spotlight、Launchpad 或 `~/Applications` 開啟 **T3 Code (Custom
 
 每台機器分開判斷，指令也要在**要更新的那台**執行。T3 Code 可能同時顯示好幾台（Environments 地圖會列出，例如兩台電腦各有自己的 WSL 發行版），每台有各自的 T3 Code 版本、儲存庫與建置。
 
-看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.13** 到 **0.1.17**）。
+看 **Settings > About** 的 T3 Code 版本，再對照〈[支援的 T3 Code 版本](#支援的-t3-code-版本)〉裡的 patch 組（目前是 **0.1.13** 到 **0.1.18**）。
 
 | 已安裝的 T3 Code | 情況 |
 | --- | --- |
@@ -279,14 +280,14 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0005 | 效能指標：每輪計時的資料定義，以及 Claude、Codex、ACP 的計時器 | contracts、provider-core、adapter |
 | 0006 | 效能指標顯示在輸入框下方、每則回覆下方與明細格 | web |
 | 0007 | Appearance 裡的 Stats for nerds 設定、顯示位置、Thread details 的 **Turn performance** | web 設定、Thread details |
-| 0008 | 輸入框與 Thread details 顯示所有模型供應商的用量額度，可選顯示剩餘或已用，0.1.17 保留可收合的群組 | web |
+| 0008 | 輸入框與 Thread details 顯示所有模型供應商的用量額度，可選顯示剩餘或已用，0.1.17 起保留可收合的群組，0.1.18 支援 Copilot 每月額度 | web |
 | 0009 | 效能明細格的最後一輪、整個對話串與各模型檢視 | web |
 | 0010 | Usage 儀表板模型明細的效能欄位 | 伺服器、web |
 | 0011 | 「(Customized)」標題標記 | 桌面版、web |
 | 0012 | **Settings > About** 的 Restart 區塊 | 桌面版、web |
 | 0013 | Connections 與 Environments 地圖上的 WSL runtime 狀態 | 桌面版、web |
 | 0014 | WSL 主機橋接：輔助程式、原生連結路徑與 Desktop 監管程式 | 伺服器、桌面版、shared |
-| 0015 | Connections 與 Environments 地圖上的 WSL 主機橋接控制項 | web、client-runtime（0.1.17） |
+| 0015 | Connections 與 Environments 地圖上的 WSL 主機橋接控制項 | web、client-runtime（0.1.17–0.1.18） |
 | 0016 | 核准卡顯示代理要執行的命令；upstream 修好 [#39824](https://github.com/pingdotgg/t3code/issues/39824) 後即可移除 | provider-acp、Antigravity adapter、web |
 | 0017 | 在客製版安裝官方更新：說明更新後會開啟什麼；Windows 搭配 WSL 時先重新建置再開啟 | 桌面版、web |
 | 0018 | 提及機器與連結卡片會直接使用既有連結，例如 WSL 主機橋接 | 伺服器、web、client-runtime |

@@ -49,6 +49,7 @@ stable releases are kept up to date. An older release, such as 0.1.12, gets its 
 
 | T3 Code | Patch set | Differences |
 | --- | --- | --- |
+| 0.1.18 | `patches/0.1.18` | Omits the same patches as 0.1.17 (0020, 0021 and 0023). 0008 shows GitHub Copilot's monthly plan limits in the composer and Thread details. Restart and update handoff work with Keep running in tray enabled. |
 | 0.1.17 | `patches/0.1.17` | Omits 0020 and 0021 as in 0.1.16, plus 0023. T3 Code now matches Antigravity limits to the active account across machines (pingdotgg/t3code#55404). 0008 keeps collapsible limit groups in Thread details, 0017 waits for update preparation before handoff, and 0024 keeps shortcut search in any order. |
 | 0.1.16 | `patches/0.1.16` | Leaves out 0020 and 0021, as 0.1.14 does. This release shows Antigravity's command on approval cards itself, so 0016 adds only the note for a command the agent did not send. Its new **Show usage consumed** setting also turns the composer and Thread details rows from 0008 to used. |
 | 0.1.15 | `patches/0.1.15` | Leaves out 0020 and 0021, as 0.1.14 does. |
@@ -169,7 +170,7 @@ T3 Code can show several (its Environments map lists them, for example two PCs t
 have their own WSL distro), and each has its own T3 Code version, checkout and build.
 
 Look at the T3 Code version in **Settings > About** and at the patch sets under
-[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13** to **0.1.17**).
+[Supported T3 Code versions](#supported-t3-code-versions) (now **0.1.13** to **0.1.18**).
 
 | Installed T3 Code | Case |
 | --- | --- |
@@ -375,14 +376,14 @@ build on earlier ones.
 | 0005 | Performance metrics: the turn timing contract and tracker for Claude, Codex and ACP | contracts, provider-core, adapters |
 | 0006 | Performance metrics under the composer, under each reply and in the detail grid | web |
 | 0007 | Stats for nerds settings in Appearance, where stats show, **Turn performance** in Thread details | web settings, Thread details |
-| 0008 | Usage limits of every provider in the composer and Thread details, shown as left or used, with collapsible groups on 0.1.17 | web |
+| 0008 | Usage limits of every provider in the composer and Thread details, shown as left or used, with collapsible groups on 0.1.17 and later, including Copilot monthly quotas on 0.1.18 | web |
 | 0009 | Last turn, whole thread and per-model views of the performance grid | web |
 | 0010 | Performance columns in the Usage dashboard's model breakdown | server, web |
 | 0011 | "(Customized)" title marker | desktop, web |
 | 0012 | Restart group in **Settings > About** | desktop, web |
 | 0013 | WSL runtime status in Connections and on the Environments map | desktop, web |
 | 0014 | WSL host bridge: helper, native link path and Desktop supervisor | server, desktop, shared |
-| 0015 | WSL host bridge controls in Connections and on the Environments map | web, client-runtime (0.1.17) |
+| 0015 | WSL host bridge controls in Connections and on the Environments map | web, client-runtime (0.1.17–0.1.18) |
 | 0016 | Approval cards show the command the agent asks to run; remove it once upstream fixes [#39824](https://github.com/pingdotgg/t3code/issues/39824) | provider-acp, Antigravity adapter, web |
 | 0017 | Official updates from the customized build: what opens afterwards, and the handoff that rebuilds first on Windows with WSL | desktop, web |
 | 0018 | Mentioned machines and link cards use an existing link, such as the WSL host bridge | server, web, client-runtime |
