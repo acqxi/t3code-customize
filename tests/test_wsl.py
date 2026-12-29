@@ -75,6 +75,28 @@ class RuntimeArchiveTests(unittest.TestCase):
         for name in (f'{stem}/node_modules/node-pty/pty.node', f'{stem}/lib/libatomic.so.1'):
             self.assertEqual(after[name], before[name])
 
+    def test_accepts_the_archive_names_of_every_release(self):
+        for stem in ('t3-0.1.12-linux-x64', 't3-linux-x64'):
+            make_runtime(self.stock, stem)
+            wsl.check_runtime_archive(self.stock, '0.1.12', 'x64')
+        for stem in ('t3-linux-arm64', 't3-0.1.11-linux-x64'):
+            make_runtime(self.stock, stem)
+            with self.assertRaisesRegex(wsl.WslError, stem):
+                wsl.check_runtime_archive(self.stock, '0.1.12', 'x64')
+
+    def test_client_files_carry_the_release_time(self):
+        # Since 0.1.18 stock lists files with a fixed time first and the release's own files, t3 last, after them.
+        with tarfile.open(self.stock, 'w:gz') as archive:
+            for name, data, mtime in (('client/assets/old-chunk.js', b'old', 946_684_800),
+                                      ('client/index.html', b'stock', 1_700_000_000), ('t3', b'stock', 1_700_000_000)):
+                info = tarfile.TarInfo('t3-linux-x64/' + name)
+                info.size, info.mtime, info.mode = len(data), mtime, 0o755
+                archive.addfile(info, io.BytesIO(data))
+        output = self.tmp / 'out.tar.gz'
+        wsl.rebuild_runtime_archive(self.stock, output, self.exe, self.client)
+        with tarfile.open(output, 'r:gz') as archive:
+            self.assertEqual({member.mtime for member in archive.getmembers()}, {1_700_000_000})
+
     def test_output_is_reproducible(self):
         first, second = self.tmp / 'a.tar.gz', self.tmp / 'b.tar.gz'
         self.assertEqual(wsl.rebuild_runtime_archive(self.stock, first, self.exe, self.client)[1],

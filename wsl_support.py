@@ -438,6 +438,16 @@ def runtime_stem(names):
     return tops.pop()
 
 
+def check_runtime_archive(stock, version, arch):
+    """The archive is for this machine: t3-linux-<arch>, or t3-<version>-linux-<arch> before T3 Code 0.1.18."""
+    with tarfile.open(stock, 'r|gz') as archive:
+        first = archive.next()
+    stem = runtime_stem([first.name] if first else [])
+    expected = (f't3-linux-{arch}', f't3-{version}-linux-{arch}')
+    if stem not in expected:
+        raise WslError(f'The WSL runtime archive holds {stem}, expected {" or ".join(expected)}.')
+
+
 def _replaced(name, stem):
     relative = name[len(stem) + 1:] if name.startswith(stem + '/') else None
     return relative is not None and (relative == 't3' or relative == 'client' or relative.startswith('client/'))
@@ -473,6 +483,8 @@ def rebuild_runtime_archive(stock, output, executable, client):
     Linux native code is rebuilt and nothing from a Windows build leaks in.
     """
     with tarfile.open(stock, 'r|gz') as source:
+        released = next((member.mtime for member in source if PurePosixPath(member.name).parts[1:] == ('t3',)), None)
+    with tarfile.open(stock, 'r|gz') as source:
         names = []
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open('wb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0, compresslevel=6) as zipped, \
@@ -497,6 +509,10 @@ def rebuild_runtime_archive(stock, output, executable, client):
                 if _replaced(member.name, stem):
                     if not client_written:
                         template = member
+                        if released is not None:
+                            # Stock gives unchanged files a fixed time. The server's ETags use the time, so ours
+                            # needs the release's own, or browsers could keep files of an older release.
+                            template.mtime = released
                         for item, path in _client_members(stem, client, template):
                             if path is None:
                                 target.addfile(item)

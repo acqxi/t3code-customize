@@ -1063,10 +1063,7 @@ def assemble_wsl_runtime(app, job, version, log, reads=None):
     if not any(contains(p, b'statsForNerdsShowPerReply') for p in (client / 'assets').glob('*.js')):
         raise Stop('The rebuilt WSL runtime web client is missing the stats bar.')
     staged = job / 'wsl-runtime.tar.gz'
-    stem, digest = wsl.rebuild_runtime_archive(stock_archive, staged, executable, client)
-    expected = f't3-{version}-linux-{host_arch()}'
-    if stem != expected:
-        raise Stop(f'The WSL runtime archive holds {stem}, expected {expected}.')
+    _, digest = wsl.rebuild_runtime_archive(stock_archive, staged, executable, client)
     (wsl.windows_copy_file if WINDOWS_FROM_WSL else shutil.copyfile)(staged, archive)
     if (wsl.windows_sha256(archive) if WINDOWS_FROM_WSL else wsl.file_digest(archive)) != digest:
         raise Stop('Copying the WSL runtime archive into the app failed verification.')
@@ -1187,6 +1184,8 @@ def build(args):
             # Upstream builds the WSL runtime on Linux; a Windows host cannot make the Linux executable.
             say('    Note: the WSL runtime stays stock on this host. Run the tool inside WSL to patch it too.')
             runtime = False
+        if runtime:
+            wsl.check_runtime_archive(reads / wsl.WSL_RUNTIME_ARCHIVE, version, host_arch())
         if len(config) != len(PUBLIC_CONFIG):
             say('    Note: could not read T3 Connect config from your app; sign-in may not work in this build.')
         target = ensure_commit(commit, version, log)
