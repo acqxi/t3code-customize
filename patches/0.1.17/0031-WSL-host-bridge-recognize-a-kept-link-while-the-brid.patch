@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:44:13 +0800
+Subject: [PATCH] WSL host bridge: recognize a kept link while the bridge is
+ off
+
+With the bridge off, the Desktop does not read the Windows backend's
+identity, and a run of the stock app may have dropped the paired one. The
+link WSL still had then looked unknown, and enabling the bridge asked to
+pair again. The identity the app itself knows is now used, so the link
+keeps its access and Enable needs no pairing.
+---
+ .../settings/HostBridgeControls.tsx           |  1 +
+ .../settings/LocalHostBridge.logic.test.ts    | 24 +++++++++++++++++++
+ .../settings/LocalHostBridge.logic.ts         |  9 ++++++-
+ 3 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/apps/web/src/components/settings/HostBridgeControls.tsx b/apps/web/src/components/settings/HostBridgeControls.tsx
+index 809e99919d..b02c421371 100644
+--- a/apps/web/src/components/settings/HostBridgeControls.tsx
++++ b/apps/web/src/components/settings/HostBridgeControls.tsx
+@@ -72,6 +72,7 @@ export function useHostBridgeModel() {
+   const view = localHostBridgeView({
+     desktop,
+     wslEnvironmentId: wslId,
++    windowsEnvironmentId: windows?.environmentId ?? null,
+     wslSupportsBridge,
+     links: links.data?.links ?? null,
+     now: DateTime.makeUnsafe(nowMinute),
+diff --git a/apps/web/src/components/settings/LocalHostBridge.logic.test.ts b/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
+index 6512fc680f..af379b615a 100644
+--- a/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
++++ b/apps/web/src/components/settings/LocalHostBridge.logic.test.ts
+@@ -152,6 +152,30 @@ describe("localHostBridgeView", () => {
+     );
+   });
+ 
++  it("recognizes a kept link while the bridge is off, even with the pairing forgotten", () => {
++    // Off, the Desktop reads no Windows identity; a stock run may have dropped the paired one.
++    const off = {
++      ...desktop,
++      enabled: false,
++      phase: "disabled" as const,
++      windowsEnvironmentId: null,
++    };
++    const forgotten = { ...off, pairedEnvironmentId: null };
++    expect(viewOf({ desktop: forgotten }).link).toBeNull();
++    expect(viewOf({ desktop: forgotten, windowsEnvironmentId: windowsId })).toMatchObject({
++      status: "disabled",
++      link: { environmentId: windowsId, access: "approval-required" },
++    });
++    expect(viewOf({ desktop: off }).link?.environmentId).toBe(windowsId);
++    // Another machine's link is never taken for it.
++    expect(
++      viewOf({
++        desktop: forgotten,
++        windowsEnvironmentId: EnvironmentId.make("env-other"),
++      }).link,
++    ).toBeNull();
++  });
++
+   it("says when the Desktop or the WSL runtime has no bridge", () => {
+     expect(viewOf({ desktop: null }).status).toBe("unsupported");
+     expect(viewOf({ wslSupportsBridge: false }).status).toBe("unsupported");
+diff --git a/apps/web/src/components/settings/LocalHostBridge.logic.ts b/apps/web/src/components/settings/LocalHostBridge.logic.ts
+index b81c339381..11d5f69892 100644
+--- a/apps/web/src/components/settings/LocalHostBridge.logic.ts
++++ b/apps/web/src/components/settings/LocalHostBridge.logic.ts
+@@ -40,6 +40,11 @@ export const bridgePorts = (state: DesktopHostBridgeState): ReadonlyArray<number
+ export function localHostBridgeView(input: {
+   readonly desktop: DesktopHostBridgeState | null;
+   readonly wslEnvironmentId: EnvironmentId | null;
++  /**
++   * This computer's Windows backend as the app knows it. The Desktop reads its identity only
++   * while the bridge is on, so a link kept while it is off is still recognized.
++   */
++  readonly windowsEnvironmentId?: EnvironmentId | null;
+   /** Whether the WSL backend's server can link through the bridge; null while unknown. */
+   readonly wslSupportsBridge: boolean | null;
+   /** The WSL backend's links; null while loading. */
+@@ -61,7 +66,9 @@ export function localHostBridgeView(input: {
+   const { desktop } = input;
+   if (desktop === null) return view("unsupported");
+   const ports = bridgePorts(desktop);
+-  const windowsId = desktop.windowsEnvironmentId;
++  const windowsId =
++    desktop.windowsEnvironmentId ??
++    (desktop.enabled ? null : (desktop.pairedEnvironmentId ?? input.windowsEnvironmentId ?? null));
+   const link =
+     windowsId === null || input.links === null
+       ? null
+-- 
+2.43.0
+

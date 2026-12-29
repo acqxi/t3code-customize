@@ -22,7 +22,7 @@
 - **macOS 上用 Claude Desktop 裝的最新版 Claude CLI**：Claude 執行檔路徑維持預設時，每次啟動新的 Claude 程序，都會從 Claude Desktop 裝的各份 Claude Code CLI 裡挑版本最新的那份，不管它放在哪個位置。Desktop 還在寫入的那份會跳過；在 Settings 手動指定的路徑照原樣使用；沒有 Desktop 的 CLI 時，照原本的方式找 Claude。這份 CLI 還沒登入的話，從 T3 登入 Claude Code 即可。
 - **Windows 上用 Codex app 內附的 Codex**：從 Microsoft Store 安裝的 Codex app 不會把 `codex` 加進 PATH，而且每次 app 更新，資料夾都會換一個。Codex 執行檔路徑維持 `codex` 但 PATH 上找不到時，或路徑指向已被更新移除的 Codex app 資料夾時，T3 會改用目前安裝的最新版 Codex app 內附的 CLI。PATH 上找得到 `codex`，或設定成其他路徑時，照原本的方式使用。
 - **Limits 裡跨 T3 Code 版本仍算同一個帳號**：只要有一台機器同時回報某帳號的 email 和憑證指紋，其他只回報這個指紋的機器（例如還在舊版 T3 Code 的機器）就會併進同一列，不會多出第二個帳號。
-- **使用自己的轉錄伺服器**（0.1.18）：在 **Settings → Voice → External transcription server** 填入 OpenAI 相容的伺服器（`/v1/audio/transcriptions`），語音輸入就會交給它轉錄，不用環境本機的語音模型。每個環境各自設定，只有該環境需要連得到伺服器。開啟 **Share with other devices** 後，所有選擇用該環境轉錄的裝置都能使用，包含手機 app；關閉時只有執行該環境的 T3 Code app 能用，其他裝置使用該環境本機的語音模型。錄音會在你說完後才送出。伺服器出錯時會說明是哪一台、什麼原因，不會自動改用其他模型。
+- **使用自己的轉錄伺服器**（0.1.18）：在 **Settings → Voice → External transcription server** 填入 OpenAI 相容的伺服器（`/v1/audio/transcriptions`），語音輸入就會交給它轉錄，不用環境本機的語音模型。填好位址後，可以從伺服器提供的模型裡選一個。每個環境各自設定，只有該環境需要連得到伺服器。開啟 **Share with other devices** 後，所有選擇用該環境轉錄的裝置都能使用，包含手機 app；關閉時只有執行該環境的 T3 Code app 能用，其他裝置使用該環境本機的語音模型。錄音會在你說完後才送出。伺服器出錯時會說明是哪一台、什麼原因，不會自動改用其他模型。
 - **Sub threads 清單**：Thread details 會列出這個對話串的代理開啟、而且你可以直接對話的 sub threads，包含其他已連線機器上的（例如經由主機橋接的 Windows）。只列出曾經或正在要求你核准、回答的，正在等你的排最前面；其他只是自己跑完任務的，收合在 **Never asked you** 底下。以前它們和代理混在 **Lineage** 裡，閒置的常常看不到。在 Thread details 選單隱藏這一區，它們就會回到 Lineage。
 - **核准卡顯示命令**：Antigravity 要求核准時，會顯示它要執行的命令，不再只有「Ran command」。代理沒有送出命令時，核准卡會直接說明。哪些動作需要核准不變。
 - **客製版控制項**：視窗標題與 **Settings > About** 會標示「(Customized)」；**Settings > About > Restart** 可以重新載入視窗、重新啟動 T3 Code，或在後端卡住時強制重啟；WSL 後端會顯示 runtime 安裝與啟動進行到哪一步。
@@ -303,7 +303,8 @@ macOS 上不會複製也不會重新簽署，所以 App 會保留簽章、鑰匙
 | 0027 | 用量額度：只回報帳號憑證指紋的機器，併入該指紋所屬 email 的那一列 | shared |
 | 0028 | 用量額度：檢查在讀到登入資訊前就失敗時，保留額度的同時也保留帳號 email；沒有 email 的回報，會併入同一 workspace 唯一已知的帳號 | provider-core、shared |
 | 0029 | 預覽：專案動作的預覽網址若在區域網路的其他主機（10/8、172.16/12、192.168/16）也會檢查，等候回應 3 秒；設定的網址沒有回應時，列為「無回應」而不是消失；0.1.12 不含 | web、server、contracts、shared |
-| 0030 | 語音：環境可以把錄音送到你自己的 OpenAI 相容轉錄伺服器，並選擇要不要分享給其他裝置；只有 0.1.18 包含 | web、server、client-runtime、contracts |
+| 0030 | 語音：環境可以把錄音送到你自己的 OpenAI 相容轉錄伺服器，並選擇要不要分享給其他裝置；模型從伺服器回報的清單裡選；只有 0.1.18 包含 | web、server、client-runtime、contracts |
+| 0031 | WSL 主機橋接：橋接關閉時仍認得保留的連結，重新啟用不必再配對 | web |
 
 指標定義見 [docs/performance-metrics.md](docs/performance-metrics.md)，主機橋接的設計見 [docs/wsl-host-bridge.md](docs/wsl-host-bridge.md)。
 

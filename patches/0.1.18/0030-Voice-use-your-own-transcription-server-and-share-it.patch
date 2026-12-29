@@ -1,12 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: acqxi <55319775+acqxi@users.noreply.github.com>
-Date: Tue, 29 Dec 2026 12:21:25 +0800
+Date: Tue, 29 Dec 2026 17:44:12 +0800
 Subject: [PATCH] Voice: use your own transcription server, and share it
 
 Settings > Voice gets External transcription server: an OpenAI-compatible
-address, model name and optional API key, set per environment. That
+address, a model and an optional API key, set per environment. That
 environment then sends each finished recording there instead of running a
-local model, so only it needs to reach the server.
+local model, so only it needs to reach the server. It also asks the
+server which models it offers, so the model is picked from a list; a
+server with one model needs no choice, and one that lists none takes a
+typed name.
 
 Share with other devices decides who else may use it. When off, only the
 desktop app that runs the environment does, and other devices get the
@@ -21,33 +24,36 @@ cleared when the address changes.
  apps/server/src/policy/fixtures/current.json  |   4 +
  apps/server/src/serverSettings.test.ts        |  24 ++
  apps/server/src/settingsSecrets.ts            |  13 +
- apps/server/src/speech/SpeechService.test.ts  |  29 +++
- apps/server/src/speech/SpeechService.ts       | 168 ++++++++++--
- apps/server/src/speech/externalServer.test.ts |  11 +
- apps/server/src/speech/externalServer.ts      |  95 +++++++
- apps/server/src/speech/http.test.ts           | 184 ++++++++++++-
- apps/server/src/speech/http.ts                |  12 +-
+ apps/server/src/speech/SpeechService.test.ts  |  29 ++
+ apps/server/src/speech/SpeechService.ts       | 187 ++++++++--
+ apps/server/src/speech/externalServer.test.ts |  12 +
+ apps/server/src/speech/externalServer.ts      | 154 ++++++++
+ apps/server/src/speech/http.test.ts           | 221 +++++++++++-
+ apps/server/src/speech/http.ts                |  20 +-
  apps/server/src/speech/stream.ts              |   8 +-
- .../ExternalSpeechServerRows.browser.test.tsx |  85 ++++++
- .../settings/ExternalSpeechServerRows.tsx     | 244 ++++++++++++++++++
+ .../components/settings/CatalogCombobox.tsx   |  12 +-
+ .../ExternalSpeechServerRows.browser.test.tsx | 124 +++++++
+ .../settings/ExternalSpeechServerRows.tsx     | 336 ++++++++++++++++++
  .../settings/VoiceSettingsPanel.tsx           |  27 +-
  .../src/components/settings/settingsSearch.ts |   6 +
- apps/web/src/i18n/translations/de.json        |  16 ++
- apps/web/src/i18n/translations/en.json        |  16 ++
- apps/web/src/i18n/translations/es.json        |  16 ++
- apps/web/src/i18n/translations/fr.json        |  16 ++
- apps/web/src/i18n/translations/ja.json        |  16 ++
- apps/web/src/i18n/translations/ko.json        |  16 ++
- apps/web/src/i18n/translations/pl.json        |  16 ++
- apps/web/src/i18n/translations/pt-BR.json     |  16 ++
- apps/web/src/i18n/translations/ru.json        |  16 ++
- apps/web/src/i18n/translations/sv.json        |  16 ++
- apps/web/src/i18n/translations/zh.json        |  16 ++
- .../src/voice-input/environment.ts            |  14 +-
+ apps/web/src/i18n/translations/de.json        |  18 +
+ apps/web/src/i18n/translations/en.json        |  18 +
+ apps/web/src/i18n/translations/es.json        |  18 +
+ apps/web/src/i18n/translations/fr.json        |  18 +
+ apps/web/src/i18n/translations/ja.json        |  18 +
+ apps/web/src/i18n/translations/ko.json        |  18 +
+ apps/web/src/i18n/translations/pl.json        |  18 +
+ apps/web/src/i18n/translations/pt-BR.json     |  18 +
+ apps/web/src/i18n/translations/ru.json        |  18 +
+ apps/web/src/i18n/translations/sv.json        |  18 +
+ apps/web/src/i18n/translations/zh.json        |  18 +
+ .../src/voice-input/environment.ts            |  36 +-
+ .../client-runtime/src/voice-input/index.ts   |   1 +
+ packages/contracts/src/environmentHttp.ts     |  14 +-
  packages/contracts/src/server.test.ts         |   1 +
- packages/contracts/src/settings.ts            |  32 ++-
+ packages/contracts/src/settings.ts            |  43 ++-
  packages/contracts/src/speech.ts              |   5 +
- 29 files changed, 1095 insertions(+), 43 deletions(-)
+ 32 files changed, 1431 insertions(+), 44 deletions(-)
  create mode 100644 apps/server/src/speech/externalServer.test.ts
  create mode 100644 apps/server/src/speech/externalServer.ts
  create mode 100644 apps/web/src/components/settings/ExternalSpeechServerRows.browser.test.tsx
@@ -200,7 +206,7 @@ index 356c83cd02..0f8d6d6189 100644
 +  },
 +);
 diff --git a/apps/server/src/speech/SpeechService.ts b/apps/server/src/speech/SpeechService.ts
-index 0c6c73d7b9..adac620402 100644
+index 0c6c73d7b9..20122e0b5f 100644
 --- a/apps/server/src/speech/SpeechService.ts
 +++ b/apps/server/src/speech/SpeechService.ts
 @@ -1,4 +1,5 @@
@@ -209,8 +215,14 @@ index 0c6c73d7b9..adac620402 100644
    SPEECH_STREAM_MAX_CHUNK_BYTES,
    type EnvironmentSpeechModel,
    type EnvironmentSpeechModelDownload,
-@@ -10,7 +11,11 @@ import {
+@@ -8,9 +9,17 @@ import {
+   type SpeechModelUnloadTimeout,
+   type SpeechTranscriptionOptions,
  } from "@t3tools/contracts/speech";
++import type {
++  ExternalSpeechServerModels,
++  ExternalSpeechServerModelsRequest,
++} from "@t3tools/contracts/settings";
  import { makeVoiceDecoder } from "@t3tools/shared/m4a";
  import * as HostProcess from "@t3tools/shared/HostProcess";
 -import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
@@ -222,7 +234,11 @@ index 0c6c73d7b9..adac620402 100644
  import * as Cause from "effect/Cause";
  import * as Clock from "effect/Clock";
  import * as Context from "effect/Context";
-@@ -25,6 +30,7 @@ import * as Queue from "effect/Queue";
+@@ -22,9 +31,11 @@ import * as Fiber from "effect/Fiber";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
+ import * as Queue from "effect/Queue";
++import * as Redacted from "effect/Redacted";
  import * as Schema from "effect/Schema";
  import * as Scope from "effect/Scope";
  import * as Stream from "effect/Stream";
@@ -230,15 +246,19 @@ index 0c6c73d7b9..adac620402 100644
  
  import * as ServerSettings from "../serverSettings.ts";
  import {
-@@ -33,6 +39,7 @@ import {
+@@ -33,6 +44,11 @@ import {
    speechRecognitionWords,
  } from "./customWords.ts";
  import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
-+import { ExternalSpeechServerError, transcribeWithExternalServer } from "./externalServer.ts";
++import {
++  ExternalSpeechServerError,
++  listExternalServerModels,
++  transcribeWithExternalServer,
++} from "./externalServer.ts";
  import { removeSpeechFillerWords } from "./fillerWords.ts";
  import {
    DEFAULT_SPEECH_MODEL_ID,
-@@ -140,7 +147,8 @@ export type SpeechError =
+@@ -140,7 +156,8 @@ export type SpeechError =
    | SpeechModelNotFoundError
    | SpeechModelUnmatchedError
    | SpeechDownloadCancelledError
@@ -248,7 +268,7 @@ index 0c6c73d7b9..adac620402 100644
  
  const isSpeechError = Schema.is(
    Schema.Union([
-@@ -151,9 +159,19 @@ const isSpeechError = Schema.is(
+@@ -151,9 +168,19 @@ const isSpeechError = Schema.is(
      SpeechModelUnmatchedError,
      SpeechDownloadCancelledError,
      SpeechOperationError,
@@ -268,7 +288,18 @@ index 0c6c73d7b9..adac620402 100644
  type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>>;
  type SpeechModels = { readonly models: ReadonlyArray<EnvironmentSpeechModel> };
  
-@@ -237,6 +255,7 @@ const make = Effect.gen(function* () {
+@@ -193,6 +220,10 @@ export class SpeechService extends Context.Service<
+     readonly removeModel: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
+     /** Uses catalog model files already on this machine, from a file or folder path. */
+     readonly linkModels: (source: string) => Effect.Effect<SpeechModels, SpeechError>;
++    /** The models a transcription server offers; the saved key is used for its own address. */
++    readonly externalServerModels: (
++      request: ExternalSpeechServerModelsRequest,
++    ) => Effect.Effect<ExternalSpeechServerModels, SpeechError>;
+     readonly prepareModel: Effect.Effect<void, SpeechError>;
+     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
+     readonly transcribe: (
+@@ -237,6 +268,7 @@ const make = Effect.gen(function* () {
    const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
    const nativeRuntime = yield* NativeSpeechRuntime;
    const decodeVoice = yield* makeVoiceDecoder;
@@ -276,7 +307,7 @@ index 0c6c73d7b9..adac620402 100644
    const scope = yield* Effect.scope;
    const clock = yield* Clock.Clock;
    const now = () => clock.currentTimeMillisUnsafe();
-@@ -351,6 +370,15 @@ const make = Effect.gen(function* () {
+@@ -351,6 +383,15 @@ const make = Effect.gen(function* () {
    const selectedModel = (settings: SettingsSnapshot): SpeechModel =>
      getSpeechModel(settings.speechModelId) ?? getSpeechModel(DEFAULT_SPEECH_MODEL_ID)!;
  
@@ -292,7 +323,7 @@ index 0c6c73d7b9..adac620402 100644
    let silenceRetryAt = 0;
    const acquireSilenceModel = Effect.fn("SpeechService.acquireSilenceModel")(function* (
      purpose: "installation" | "recording",
-@@ -555,7 +583,8 @@ const make = Effect.gen(function* () {
+@@ -555,7 +596,8 @@ const make = Effect.gen(function* () {
    const currentStatus = Effect.fn("SpeechService.currentStatus")(function* (
      settings: SettingsSnapshot,
    ): Effect.fn.Return<EnvironmentSpeechStatus> {
@@ -302,7 +333,7 @@ index 0c6c73d7b9..adac620402 100644
      const definition = selectedModel(settings);
      const ready = yield* store.isReady(definition);
      const gpuDevices = yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
-@@ -588,6 +617,20 @@ const make = Effect.gen(function* () {
+@@ -588,6 +630,20 @@ const make = Effect.gen(function* () {
        modelUnloadTimeout: settings.speechModelUnloadTimeout,
        modelLoadState: activeOperation || loading ? "busy" : model ? "loaded" : "unloaded",
        gpuDevices,
@@ -323,7 +354,7 @@ index 0c6c73d7b9..adac620402 100644
      };
    });
  
-@@ -596,6 +639,7 @@ const make = Effect.gen(function* () {
+@@ -596,6 +652,7 @@ const make = Effect.gen(function* () {
      includeBenchmarks: boolean,
    ): Effect.fn.Return<SpeechModels> {
      const selected = selectedModel(settings);
@@ -331,7 +362,7 @@ index 0c6c73d7b9..adac620402 100644
      const models = yield* Effect.forEach(
        SPEECH_MODELS,
        (definition) =>
-@@ -615,7 +659,7 @@ const make = Effect.gen(function* () {
+@@ -615,7 +672,7 @@ const make = Effect.gen(function* () {
                supportsStreaming: definition.supportsStreaming,
                supportsLanguageDetection: definition.supportsLanguageDetection,
                supportsTranslation: definition.supportsTranslation,
@@ -340,7 +371,7 @@ index 0c6c73d7b9..adac620402 100644
                state: operation
                  ? operation.verifying
                    ? "verifying"
-@@ -630,7 +674,22 @@ const make = Effect.gen(function* () {
+@@ -630,7 +687,22 @@ const make = Effect.gen(function* () {
          ),
        { concurrency: "unbounded" },
      );
@@ -364,7 +395,7 @@ index 0c6c73d7b9..adac620402 100644
    });
  
    const freshStatus = (operation: string) =>
-@@ -673,7 +732,7 @@ const make = Effect.gen(function* () {
+@@ -673,7 +745,7 @@ const make = Effect.gen(function* () {
  
    // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
    // recording that starts meanwhile joins the same load instead of failing or loading twice.
@@ -373,7 +404,7 @@ index 0c6c73d7b9..adac620402 100644
      // Selection invalidates the old load before it saves the new model id.
      if (activeOperation) return yield* new SpeechBusyError({ operation: "model preparation" });
      const { signal } = lifetime;
-@@ -720,7 +779,12 @@ const make = Effect.gen(function* () {
+@@ -720,7 +792,12 @@ const make = Effect.gen(function* () {
          () => Effect.void,
        ),
      );
@@ -387,7 +418,7 @@ index 0c6c73d7b9..adac620402 100644
  
    const silenceModelPath = Effect.fn("SpeechService.silenceModelPath")(function* (
      loaded: LoadedModel,
-@@ -732,9 +796,54 @@ const make = Effect.gen(function* () {
+@@ -732,9 +809,54 @@ const make = Effect.gen(function* () {
      return yield* acquireSilenceModel("recording");
    });
  
@@ -442,7 +473,7 @@ index 0c6c73d7b9..adac620402 100644
        return yield* exclusive(
          "transcription",
          Effect.gen(function* () {
-@@ -744,20 +853,7 @@ const make = Effect.gen(function* () {
+@@ -744,20 +866,7 @@ const make = Effect.gen(function* () {
              [installedModelPath(definition), store.installedPath(SILERO_VAD)],
              { concurrency: "unbounded" },
            );
@@ -464,7 +495,7 @@ index 0c6c73d7b9..adac620402 100644
            if (pcm.length === 0) return "";
            activeTranscriptions += 1;
            return yield* Effect.gen(function* () {
-@@ -862,6 +958,9 @@ const make = Effect.gen(function* () {
+@@ -862,6 +971,9 @@ const make = Effect.gen(function* () {
      wire: SpeechStreamWire,
    ) {
      const operation = "streaming transcription";
@@ -474,7 +505,7 @@ index 0c6c73d7b9..adac620402 100644
      yield* requireSupported;
      const released = Promise.withResolvers<void>();
      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Stream cancellation must abort native work independently of the caller fiber.
-@@ -1125,19 +1224,36 @@ const make = Effect.gen(function* () {
+@@ -1125,18 +1237,43 @@ const make = Effect.gen(function* () {
        );
        return { ...(yield* modelsEffect), cancelled };
      }),
@@ -510,20 +541,26 @@ index 0c6c73d7b9..adac620402 100644
          }),
          () => downloading?.modelId === modelId,
 -      ).pipe(Effect.andThen(modelsEffect)),
--    ),
 +      ).pipe(Effect.andThen(modelsEffect));
 +    }),
++    externalServerModels: Effect.fn("SpeechService.externalServerModels")(
++      function* ({ url, apiKey }) {
++        const saved = (yield* readSettings("model listing")).externalSpeechServer;
++        const key = apiKey ? Redacted.value(apiKey) : url === saved.url ? saved.apiKey : "";
++        return { models: yield* listExternalServerModels(url, key) };
++      },
++      Effect.provideService(HttpClient.HttpClient, http),
+     ),
      cancelDownload: Effect.fn("SpeechService.cancelDownload")((modelId) =>
        Effect.suspend(() =>
-         downloading?.modelId === modelId
 diff --git a/apps/server/src/speech/externalServer.test.ts b/apps/server/src/speech/externalServer.test.ts
 new file mode 100644
-index 0000000000..fc42f42aad
+index 0000000000..e789137e6b
 --- /dev/null
 +++ b/apps/server/src/speech/externalServer.test.ts
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +import { expect, it } from "vite-plus/test";
-+import { externalTranscriptionUrl } from "./externalServer.ts";
++import { externalModelsUrl, externalTranscriptionUrl } from "./externalServer.ts";
 +
 +it.each([
 +  ["http://server.test:8890", "http://server.test:8890/v1/audio/transcriptions"],
@@ -532,13 +569,14 @@ index 0000000000..fc42f42aad
 +  ["http://server.test/v1/audio/transcriptions", "http://server.test/v1/audio/transcriptions"],
 +])("finds the transcription endpoint of %s", (address, endpoint) => {
 +  expect(externalTranscriptionUrl(address)).toBe(endpoint);
++  expect(externalModelsUrl(address)).toBe(endpoint.replace("/audio/transcriptions", "/models"));
 +});
 diff --git a/apps/server/src/speech/externalServer.ts b/apps/server/src/speech/externalServer.ts
 new file mode 100644
-index 0000000000..4b018a7951
+index 0000000000..6e8ab60f4e
 --- /dev/null
 +++ b/apps/server/src/speech/externalServer.ts
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,154 @@
 +import type { ExternalSpeechServer } from "@t3tools/contracts/settings";
 +import { EnvironmentSpeechTranscriptionResult } from "@t3tools/contracts/speech";
 +import * as Effect from "effect/Effect";
@@ -555,7 +593,13 @@ index 0000000000..4b018a7951
 +export class ExternalSpeechServerError extends Schema.TaggedError<ExternalSpeechServerError>()(
 +  "ExternalSpeechServerError",
 +  {
-+    reason: Schema.Literals(["unreachable", "timeout", "rejected", "unexpected-answer"]),
++    reason: Schema.Literals([
++      "unreachable",
++      "timeout",
++      "rejected",
++      "unexpected-answer",
++      "no-model-list",
++    ]),
 +    host: Schema.String,
 +    status: Schema.optionalKey(Schema.Number),
 +    cause: Schema.optionalKey(Schema.Defect()),
@@ -573,24 +617,92 @@ index 0000000000..4b018a7951
 +          : `The transcription server at ${this.host} answered with error ${this.status}.`;
 +      case "unexpected-answer":
 +        return `The transcription server at ${this.host} didn’t return a transcript. Check its address in Settings → Voice.`;
++      case "no-model-list":
++        return `The transcription server at ${this.host} doesn’t list its models. Enter the model name yourself.`;
 +    }
 +  }
 +}
 +
 +/** Accepts the server's address, its `/v1` base, or the whole transcription endpoint. */
-+export function externalTranscriptionUrl(address: string) {
++function endpoint(address: string, path: string) {
 +  const url = new URL(address);
-+  const path = url.pathname.replace(/\/+$/, "");
-+  url.pathname = path.endsWith(TRANSCRIPTIONS_PATH)
-+    ? path
-+    : `${path === "" ? "/v1" : path}${TRANSCRIPTIONS_PATH}`;
++  let base = url.pathname.replace(/\/+$/, "");
++  if (base.endsWith(TRANSCRIPTIONS_PATH)) base = base.slice(0, -TRANSCRIPTIONS_PATH.length);
++  else if (base === "") base = "/v1";
++  url.pathname = `${base}${path}`;
 +  return url.href;
 +}
++export const externalTranscriptionUrl = (address: string) => endpoint(address, TRANSCRIPTIONS_PATH);
++export const externalModelsUrl = (address: string) => endpoint(address, "/models");
++
++/** Sends a request to the server; the key and audio never follow a redirect to another host. */
++const execute = Effect.fnUntraced(function* (
++  request: HttpClientRequest.HttpClientRequest,
++  host: string,
++  apiKey: string,
++) {
++  const http = yield* HttpClient.HttpClient;
++  return yield* http
++    .execute(apiKey ? HttpClientRequest.bearerToken(request, Redacted.make(apiKey)) : request)
++    .pipe(
++      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
++      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
++      Effect.mapError(
++        (cause) => new ExternalSpeechServerError({ reason: "unreachable", host, cause }),
++      ),
++    );
++});
++
++const withTimeout =
++  (duration: "5 minutes" | "10 seconds", host: string) =>
++  <A, R>(effect: Effect.Effect<A, ExternalSpeechServerError, R>) =>
++    effect.pipe(
++      Effect.timeoutOrElse({
++        duration,
++        orElse: () => Effect.fail(new ExternalSpeechServerError({ reason: "timeout", host })),
++      }),
++    );
++
++const ModelList = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) });
++
++/** The model names the server offers, in its own order. */
++export const listExternalServerModels = Effect.fn("speech.listExternalServerModels")(function* (
++  address: string,
++  apiKey: string,
++) {
++  const { host } = new URL(address);
++  return yield* Effect.gen(function* () {
++    const response = yield* execute(
++      HttpClientRequest.get(externalModelsUrl(address)),
++      host,
++      apiKey,
++    );
++    if (response.status === 401 || response.status === 403)
++      return yield* new ExternalSpeechServerError({
++        reason: "rejected",
++        host,
++        status: response.status,
++      });
++    const noList = (cause?: unknown) =>
++      new ExternalSpeechServerError({
++        reason: "no-model-list",
++        host,
++        ...(cause === undefined ? {} : { cause }),
++      });
++    if (response.status < 200 || response.status >= 300) return yield* noList();
++    const { data } = yield* HttpClientResponse.schemaBodyJson(ModelList)(response).pipe(
++      Effect.mapError(noList),
++    );
++    const models = [
++      ...new Set(data.map(({ id }) => id.trim()).filter((id) => id !== "" && id.length <= 160)),
++    ].slice(0, 1000);
++    return models.length === 0 ? yield* noList() : models;
++  }).pipe(withTimeout("10 seconds", host));
++});
 +
 +/** Sends one recording to an OpenAI-compatible server and returns what it heard. */
 +export const transcribeWithExternalServer = Effect.fn("speech.transcribeWithExternalServer")(
 +  function* (server: ExternalSpeechServer, wav: Uint8Array<ArrayBuffer>, language: string) {
-+    const http = yield* HttpClient.HttpClient;
 +    const { host } = new URL(server.url);
 +    const form = new FormData();
 +    form.set("model", server.model);
@@ -598,20 +710,10 @@ index 0000000000..4b018a7951
 +    if (language !== "auto") form.set("language", language);
 +    form.set("file", new File([wav], "dictation.wav", { type: "audio/wav" }));
 +    const request = HttpClientRequest.post(externalTranscriptionUrl(server.url)).pipe(
-+      server.apiKey
-+        ? HttpClientRequest.bearerToken(Redacted.make(server.apiKey))
-+        : (unauthenticated) => unauthenticated,
 +      HttpClientRequest.bodyFormData(form),
 +    );
 +    return yield* Effect.gen(function* () {
-+      const response = yield* http.execute(request).pipe(
-+        // Audio and the key never follow a redirect to another host.
-+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-+        Effect.mapError(
-+          (cause) => new ExternalSpeechServerError({ reason: "unreachable", host, cause }),
-+        ),
-+      );
++      const response = yield* execute(request, host, server.apiKey);
 +      if (response.status < 200 || response.status >= 300)
 +        return yield* new ExternalSpeechServerError({
 +          reason: "rejected",
@@ -626,16 +728,11 @@ index 0000000000..4b018a7951
 +        ),
 +      );
 +      return text;
-+    }).pipe(
-+      Effect.timeoutOrElse({
-+        duration: "5 minutes",
-+        orElse: () => Effect.fail(new ExternalSpeechServerError({ reason: "timeout", host })),
-+      }),
-+    );
++    }).pipe(withTimeout("5 minutes", host));
 +  },
 +);
 diff --git a/apps/server/src/speech/http.test.ts b/apps/server/src/speech/http.test.ts
-index 497c3235b2..7c711cbd6b 100644
+index 497c3235b2..1aa989f65a 100644
 --- a/apps/server/src/speech/http.test.ts
 +++ b/apps/server/src/speech/http.test.ts
 @@ -27,8 +27,10 @@ import {
@@ -684,7 +781,15 @@ index 497c3235b2..7c711cbd6b 100644
      ),
    );
  const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(scopes));
-@@ -695,6 +701,7 @@ effectIt.effect(
+@@ -143,6 +149,7 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
+       models: () => Effect.succeed({ models: [] }),
+       downloadModel: () => Effect.succeed({ models: [], cancelled: false }),
+       linkModels: () => Effect.succeed({ models: [] }),
++      externalServerModels: () => Effect.succeed({ models: [] }),
+       selectModel: () => Effect.succeed({ models: [] }),
+       cancelDownload: () => Effect.succeed({ models: [] }),
+       updateAcceleration: () => Effect.succeed({ supported: false as const, reason: "test" }),
+@@ -695,6 +702,7 @@ effectIt.effect(
            ),
          ),
          Layer.provide(serverSettingsLayer),
@@ -692,7 +797,7 @@ index 497c3235b2..7c711cbd6b 100644
          Layer.provide(NodeServices.layer),
          Layer.orDie,
        );
-@@ -742,3 +749,164 @@ effectIt.effect(
+@@ -742,3 +750,200 @@ effectIt.effect(
        );
      }),
  );
@@ -702,23 +807,37 @@ index 497c3235b2..7c711cbd6b 100644
 +  () =>
 +    Effect.gen(function* () {
 +      let reply = () => HttpServerResponse.jsonUnsafe({ text: " uh hello Robert " });
++      let listing = () =>
++        HttpServerResponse.jsonUnsafe({ data: [{ id: "acme-transcribe" }, { id: " acme-2 " }] });
++      const listings: Array<string | undefined> = [];
 +      const received: Array<{ authorization: string | undefined; form: FormData }> = [];
 +      yield* Layer.build(
 +        HttpRouter.serve(
-+          HttpRouter.add(
-+            "POST",
-+            "/v1/audio/transcriptions",
-+            Effect.gen(function* () {
-+              const request = yield* HttpServerRequest.HttpServerRequest;
-+              const body = yield* request.arrayBuffer;
-+              const form = yield* Effect.promise(() =>
-+                new Response(body, {
-+                  headers: { "content-type": request.headers["content-type"] ?? "" },
-+                }).formData(),
-+              );
-+              received.push({ authorization: request.headers["authorization"], form });
-+              return reply();
-+            }),
++          Layer.mergeAll(
++            HttpRouter.add(
++              "GET",
++              "/v1/models",
++              Effect.gen(function* () {
++                const { headers } = yield* HttpServerRequest.HttpServerRequest;
++                listings.push(headers["authorization"]);
++                return listing();
++              }),
++            ),
++            HttpRouter.add(
++              "POST",
++              "/v1/audio/transcriptions",
++              Effect.gen(function* () {
++                const request = yield* HttpServerRequest.HttpServerRequest;
++                const body = yield* request.arrayBuffer;
++                const form = yield* Effect.promise(() =>
++                  new Response(body, {
++                    headers: { "content-type": request.headers["content-type"] ?? "" },
++                  }).formData(),
++                );
++                received.push({ authorization: request.headers["authorization"], form });
++                return reply();
++              }),
++            ),
 +          ),
 +          { disableLogger: true, disableListenLog: true },
 +        ),
@@ -783,7 +902,8 @@ index 497c3235b2..7c711cbd6b 100644
 +        const response = yield* Effect.promise(() =>
 +          handler(new Request(`http://localhost/api/voice/${path}`, init), services),
 +        );
-+        return { status: response.status, body: yield* Effect.promise(() => response.json()) };
++        const text = yield* Effect.promise(() => response.text());
++        return { status: response.status, body: text ? JSON.parse(text) : null };
 +      });
 +      const samples = new Uint8Array(new Int16Array([1, -2, 3]).buffer);
 +      const transcribe = (options: Partial<typeof DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS> = {}) =>
@@ -824,6 +944,27 @@ index 497c3235b2..7c711cbd6b 100644
 +      yield* transcribe({ speechLanguage: "zh" });
 +      expect(received[1]?.form.get("language")).toBe("zh");
 +
++      // Asked for its models, a server gets the saved key only at the address it was saved with.
++      const modelsAt = (payload: { readonly url: string; readonly apiKey?: string }) =>
++        call("external-server/models", {
++          method: "POST",
++          headers: { "content-type": "application/json" },
++          body: JSON.stringify(payload),
++        });
++      expect(yield* modelsAt({ url: `http://${host}` })).toEqual({
++        status: 200,
++        body: { models: ["acme-transcribe", "acme-2"] },
++      });
++      yield* modelsAt({ url: `http://${host}/v1` });
++      yield* modelsAt({ url: `http://${host}/v1`, apiKey: "typed" });
++      expect(listings).toEqual(["Bearer fixture", undefined, "Bearer typed"]);
++      listing = () => HttpServerResponse.empty({ status: 404 });
++      expect(yield* modelsAt({ url: `http://${host}` })).toMatchObject({
++        status: 500,
++        body: { detail: expect.stringContaining("doesn’t list its models") },
++      });
++      expect((yield* modelsAt({ url: "ftp://server.test" })).status).toBe(400);
++
 +      // Another device gets the environment's own model until the server is shared.
 +      subject = "cloud-connect";
 +      expect((yield* call("status")).body).toMatchObject({ state: "missing-model" });
@@ -858,7 +999,7 @@ index 497c3235b2..7c711cbd6b 100644
 +    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 +);
 diff --git a/apps/server/src/speech/http.ts b/apps/server/src/speech/http.ts
-index d03ee3416b..5e4126acb6 100644
+index d03ee3416b..e4d1a42e8b 100644
 --- a/apps/server/src/speech/http.ts
 +++ b/apps/server/src/speech/http.ts
 @@ -63,8 +63,16 @@ const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
@@ -888,6 +1029,21 @@ index d03ee3416b..5e4126acb6 100644
        SpeechOperationError: (error) =>
          failEnvironmentInternal(
            "internal_error",
+@@ -466,6 +476,14 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
+             .pipe(mapSpeechError, Effect.flatMap(withoutHostPaths));
+         }),
+       )
++      .handle(
++        "externalServerModels",
++        // Whoever may save the server may ask it what it offers.
++        Effect.fn("environment.voice.externalServerModels")(function* (args) {
++          yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
++          return yield* speech.externalServerModels(args.payload).pipe(mapSpeechError);
++        }),
++      )
+       .handle(
+         "cancelModelDownload",
+         Effect.fn("environment.voice.cancelModelDownload")(function* (args) {
 diff --git a/apps/server/src/speech/stream.ts b/apps/server/src/speech/stream.ts
 index 0f7621e220..dca598d54d 100644
 --- a/apps/server/src/speech/stream.ts
@@ -907,25 +1063,73 @@ index 0f7621e220..dca598d54d 100644
          return HttpServerResponse.empty();
        }),
      );
+diff --git a/apps/web/src/components/settings/CatalogCombobox.tsx b/apps/web/src/components/settings/CatalogCombobox.tsx
+index f863980158..aea7eef6a8 100644
+--- a/apps/web/src/components/settings/CatalogCombobox.tsx
++++ b/apps/web/src/components/settings/CatalogCombobox.tsx
+@@ -23,6 +23,8 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
+   placeholder,
+   empty,
+   showIds = true,
++  size = "sm",
++  invalid = false,
+ }: {
+   items: ReadonlyArray<Entry>;
+   value: string;
+@@ -34,6 +36,8 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
+   empty: ReactNode;
+   /** Shows each entry's id under its name, for ids people search by, such as model slugs. */
+   showIds?: boolean;
++  size?: "sm" | "default";
++  invalid?: boolean;
+ }) {
+   const { contains } = useComboboxFilter();
+   // Base UI resets a typed query whenever `value` changes identity, so it gets primitive ids.
+@@ -56,7 +60,13 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
+       autoHighlight
+       disabled={disabled}
+     >
+-      <ComboboxInput id={id} aria-label={label} placeholder={placeholder} size="sm" />
++      <ComboboxInput
++        id={id}
++        aria-label={label}
++        aria-invalid={invalid}
++        placeholder={placeholder}
++        size={size}
++      />
+       <ComboboxPopup>
+         <ComboboxEmpty>{empty}</ComboboxEmpty>
+         <ComboboxList scrollAreaClassName="max-h-64">
 diff --git a/apps/web/src/components/settings/ExternalSpeechServerRows.browser.test.tsx b/apps/web/src/components/settings/ExternalSpeechServerRows.browser.test.tsx
 new file mode 100644
-index 0000000000..2954991a80
+index 0000000000..9ad3194d84
 --- /dev/null
 +++ b/apps/web/src/components/settings/ExternalSpeechServerRows.browser.test.tsx
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,124 @@
++import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import { DEFAULT_SERVER_SETTINGS, type ExternalSpeechServer } from "@t3tools/contracts/settings";
 +import { expect, it, vi } from "vite-plus/test";
-+import { userEvent } from "vite-plus/test/browser";
++import { page, userEvent } from "vite-plus/test/browser";
 +
 +import "../../index.css";
 +import { render } from "../../../test/render";
 +import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
++import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 +import { ExternalSpeechServerRows } from "./ExternalSpeechServerRows";
 +
 +vi.mock(import("../../hooks/useSettings"), { spy: true });
++vi.mock("../../speech/runEnvironmentSpeech", () => ({ runEnvironmentSpeech: vi.fn() }));
 +
-+const environmentId = EnvironmentId.make("voice-server");
++const target = new PrimaryConnectionTarget({
++  environmentId: EnvironmentId.make("voice-server"),
++  label: "Office",
++  httpBaseUrl: window.location.origin,
++  wsBaseUrl: "ws://localhost",
++});
++const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
++const offers = (...models: string[]) =>
++  vi.mocked(runEnvironmentSpeech).mockImplementation(async () => ({ models }) as never);
 +const server: ExternalSpeechServer = {
 +  enabled: true,
 +  url: "http://server.test:8890/v1",
@@ -945,7 +1149,7 @@ index 0000000000..2954991a80
 +  ) => select({ externalSpeechServer: saved })) as never);
 +  const screen = await render(
 +    <ExternalSpeechServerRows
-+      environmentId={environmentId}
++      prepared={prepared}
 +      environmentLabel="Office"
 +      inUse={inUse}
 +      catalog={{
@@ -960,17 +1164,21 @@ index 0000000000..2954991a80
 +};
 +
 +it("sets up a server, turns it on, and asks for a valid address first", async () => {
++  offers("acme-transcribe");
 +  const { screen, update } = await setup(DEFAULT_SERVER_SETTINGS.externalSpeechServer, false);
 +  await expect.element(screen.getByText("Share with other devices")).not.toBeInTheDocument();
 +  await userEvent.click(screen.getByRole("button", { name: "Set up" }));
-+  await userEvent.fill(screen.getByLabelText("Address"), "server.test");
-+  await userEvent.click(screen.getByRole("button", { name: "Save and enable" }));
-+  await expect.element(screen.getByText("Enter an http:// or https:// address.")).toBeVisible();
-+  await expect.element(screen.getByText("Enter the model name the server uses.")).toBeVisible();
++  await userEvent.fill(page.getByLabelText("Address"), "server.test");
++  await userEvent.click(page.getByRole("button", { name: "Save and enable" }));
++  await expect.element(page.getByText("Enter an http:// or https:// address.")).toBeVisible();
++  await expect.element(page.getByText("Enter the model name the server uses.")).toBeVisible();
 +  expect(update).not.toHaveBeenCalled();
-+  await userEvent.fill(screen.getByLabelText("Address"), " http://server.test:8890/v1 ");
-+  await userEvent.fill(screen.getByLabelText("Model"), "acme-transcribe");
-+  await userEvent.click(screen.getByRole("button", { name: "Save and enable" }));
++  await userEvent.fill(page.getByLabelText("Address"), " http://server.test:8890/v1 ");
++  expect(runEnvironmentSpeech).not.toHaveBeenCalled();
++  // The only model there is needs no choice.
++  await userEvent.tab();
++  await expect.element(page.getByLabelText("Model")).toHaveValue("acme-transcribe");
++  await userEvent.click(page.getByRole("button", { name: "Save and enable" }));
 +  expect(update.mock.lastCall?.[0]).toEqual({
 +    externalSpeechServer: {
 +      url: "http://server.test:8890/v1",
@@ -978,7 +1186,31 @@ index 0000000000..2954991a80
 +      enabled: true,
 +    },
 +  });
-+  await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
++  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
++});
++
++it("offers the server's models, and takes a typed name when it lists none", async () => {
++  offers("acme-transcribe", "acme-turbo");
++  const { screen, update } = await setup(DEFAULT_SERVER_SETTINGS.externalSpeechServer, false);
++  await userEvent.click(screen.getByRole("button", { name: "Set up" }));
++  await userEvent.fill(page.getByLabelText("Address"), "http://server.test:8890");
++  await userEvent.tab();
++  const model = page.getByRole("combobox", { name: "Model" });
++  await expect.element(model).toHaveValue("");
++  await userEvent.click(model);
++  await userEvent.click(page.getByRole("option", { name: "acme-turbo" }));
++  await expect.element(model).toHaveValue("acme-turbo");
++
++  vi.mocked(runEnvironmentSpeech).mockRejectedValue(new Error("It doesn’t list its models."));
++  await userEvent.fill(page.getByLabelText("Address"), "http://other.test");
++  await userEvent.tab();
++  await expect.element(page.getByText("It doesn’t list its models.")).toBeVisible();
++  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
++  await userEvent.fill(page.getByLabelText("Model"), "typed-model");
++  await userEvent.click(page.getByRole("button", { name: "Save and enable" }));
++  expect(update.mock.lastCall?.[0]).toMatchObject({
++    externalSpeechServer: { url: "http://other.test", model: "typed-model" },
++  });
 +});
 +
 +it("shares a server with other devices, and says when this one is left out", async () => {
@@ -1000,18 +1232,20 @@ index 0000000000..2954991a80
 +});
 diff --git a/apps/web/src/components/settings/ExternalSpeechServerRows.tsx b/apps/web/src/components/settings/ExternalSpeechServerRows.tsx
 new file mode 100644
-index 0000000000..a93b81e3c9
+index 0000000000..0fdfcebb9e
 --- /dev/null
 +++ b/apps/web/src/components/settings/ExternalSpeechServerRows.tsx
-@@ -0,0 +1,244 @@
-+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+@@ -0,0 +1,336 @@
++import type { PreparedConnection } from "@t3tools/client-runtime/connection";
++import { getExternalSpeechServerModels } from "@t3tools/client-runtime/voice-input";
 +import { ExternalSpeechServer } from "@t3tools/contracts/settings";
 +import * as Option from "effect/Option";
 +import * as Schema from "effect/Schema";
 +import { T, useGT, Var } from "gt-react";
-+import { useId, useState } from "react";
++import { useEffect, useId, useRef, useState } from "react";
 +
 +import { useEnvironmentSettings } from "../../hooks/useSettings";
++import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 +import { Button } from "../ui/button";
 +import {
 +  Dialog,
@@ -1025,6 +1259,7 @@ index 0000000000..a93b81e3c9
 +import { Input } from "../ui/input";
 +import { Label } from "../ui/label";
 +import { Switch } from "../ui/switch";
++import { CatalogCombobox } from "./CatalogCombobox";
 +import { SecretInput } from "./SecretInput";
 +import { FieldProblem, useSaveEnvironmentSettings } from "./SettingsItemRow";
 +import { SettingsRow } from "./settingsLayout";
@@ -1035,17 +1270,18 @@ index 0000000000..a93b81e3c9
 +
 +/** Sends an environment's recordings to a transcription server of the person's own. */
 +export function ExternalSpeechServerRows({
-+  environmentId,
++  prepared,
 +  environmentLabel,
 +  inUse,
 +  catalog: { run, controlsDisabled },
 +}: {
-+  readonly environmentId: EnvironmentId;
++  readonly prepared: PreparedConnection;
 +  readonly environmentLabel: string;
 +  /** Whether this device's recordings go there, which sharing decides on other devices. */
 +  readonly inUse: boolean;
 +  readonly catalog: Pick<VoiceModels, "run" | "controlsDisabled">;
 +}) {
++  const { environmentId } = prepared;
 +  const gt = useGT();
 +  const setting = useSearchableSetting();
 +  const server = useEnvironmentSettings(environmentId, (settings) => settings.externalSpeechServer);
@@ -1109,6 +1345,7 @@ index 0000000000..a93b81e3c9
 +      ) : null}
 +      {editing ? (
 +        <ExternalSpeechServerDialog
++          prepared={prepared}
 +          environmentLabel={environmentLabel}
 +          server={server}
 +          onSave={save}
@@ -1119,12 +1356,20 @@ index 0000000000..a93b81e3c9
 +  );
 +}
 +
++/** What the server at the typed address offers, asked by the environment that would use it. */
++type OfferedModels =
++  | { readonly state: "idle" | "loading" }
++  | { readonly state: "listed"; readonly models: ReadonlyArray<string> }
++  | { readonly state: "failed"; readonly problem: string };
++
 +function ExternalSpeechServerDialog({
++  prepared,
 +  environmentLabel,
 +  server,
 +  onSave,
 +  onClose,
 +}: {
++  readonly prepared: PreparedConnection;
 +  readonly environmentLabel: string;
 +  readonly server: ExternalSpeechServer;
 +  readonly onSave: (patch: Partial<ExternalSpeechServer>) => Promise<boolean>;
@@ -1137,15 +1382,55 @@ index 0000000000..a93b81e3c9
 +  const [apiKey, setApiKey] = useState("");
 +  const [attempted, setAttempted] = useState(false);
 +  const [saving, setSaving] = useState(false);
++  const [offered, setOffered] = useState<OfferedModels>({ state: "idle" });
++  const asked = useRef("");
 +  const address = url.trim();
-+  const urlProblem =
-+    address === "" || Option.isNone(decodeServer({ url: address }))
-+      ? gt`Enter an http:// or https:// address.`
++  const validAddress = address !== "" && Option.isSome(decodeServer({ url: address }));
++  // Asked once a field is left, so a half-typed address is never contacted.
++  const findModels = async (again = false) => {
++    const key = apiKey.trim();
++    const question = validAddress ? JSON.stringify([address, key]) : "";
++    if (question === asked.current && !again) return;
++    asked.current = question;
++    if (question === "") return setOffered({ state: "idle" });
++    setOffered({ state: "loading" });
++    let answer: OfferedModels;
++    try {
++      const { models } = await runEnvironmentSpeech(
++        getExternalSpeechServerModels(prepared, {
++          url: address,
++          ...(key ? { apiKey: key } : {}),
++        }),
++      );
++      answer = { state: "listed", models };
++    } catch (error) {
++      answer = { state: "failed", problem: error instanceof Error ? error.message : String(error) };
++    }
++    if (asked.current !== question) return;
++    setOffered(answer);
++    if (answer.state !== "listed") return;
++    const { models } = answer;
++    setModel((current) => {
++      const name = current.trim();
++      if (models.includes(name) || (name !== "" && address === server.url)) return name;
++      return models.length === 1 ? models[0]! : "";
++    });
++  };
++  const findSavedModels = useRef(findModels);
++  useEffect(() => void findSavedModels.current(), []);
++  const urlProblem = !validAddress ? gt`Enter an http:// or https:// address.` : null;
++  const modelProblem =
++    model.trim() === ""
++      ? offered.state === "listed"
++        ? gt`Choose a model`
++        : gt`Enter the model name the server uses.`
 +      : null;
-+  const modelProblem = model.trim() === "" ? gt`Enter the model name the server uses.` : null;
++  const showModelProblem = attempted && modelProblem !== null && offered.state !== "loading";
 +  const keySaved = server.apiKey !== "" && address === server.url;
 +  const submit = async () => {
 +    setAttempted(true);
++    // Submitted with Enter, the address has not been left yet.
++    if (modelProblem !== null) void findModels();
 +    if (urlProblem !== null || modelProblem !== null || saving) return;
 +    setSaving(true);
 +    const saved = await onSave({
@@ -1198,10 +1483,11 @@ index 0000000000..a93b81e3c9
 +                  inputMode="url"
 +                  autoComplete="off"
 +                  spellCheck={false}
-+                  placeholder="http://192.168.1.20:8000/v1"
++                  placeholder="http://192.168.1.20:8000"
 +                  value={url}
 +                  aria-invalid={attempted && urlProblem !== null}
 +                  onChange={(event) => setUrl(event.target.value)}
++                  onBlur={() => void findModels()}
 +                />
 +                {attempted && urlProblem ? <FieldProblem>{urlProblem}</FieldProblem> : null}
 +              </div>
@@ -1209,18 +1495,55 @@ index 0000000000..a93b81e3c9
 +                <Label htmlFor={`${id}-model`}>
 +                  <T context="speech-to-text model setting">Model</T>
 +                </Label>
-+                <Input
-+                  id={`${id}-model`}
-+                  dir="ltr"
-+                  autoComplete="off"
-+                  spellCheck={false}
-+                  maxLength={160}
-+                  placeholder="cohere-transcribe-2"
-+                  value={model}
-+                  aria-invalid={attempted && modelProblem !== null}
-+                  onChange={(event) => setModel(event.target.value)}
-+                />
-+                {attempted && modelProblem ? <FieldProblem>{modelProblem}</FieldProblem> : null}
++                {offered.state === "listed" ? (
++                  <CatalogCombobox
++                    id={`${id}-model`}
++                    label={gt`Model`}
++                    placeholder={gt`Choose a model`}
++                    empty={<T>No models match.</T>}
++                    size="default"
++                    invalid={showModelProblem}
++                    // A saved model the server no longer lists stays visible.
++                    items={[...new Set([...offered.models, ...(model ? [model] : [])])].map(
++                      (name) => ({ id: name, name }),
++                    )}
++                    value={model}
++                    onChange={setModel}
++                  />
++                ) : (
++                  <Input
++                    id={`${id}-model`}
++                    dir="ltr"
++                    autoComplete="off"
++                    spellCheck={false}
++                    maxLength={160}
++                    disabled={offered.state === "loading"}
++                    placeholder={
++                      offered.state === "loading"
++                        ? gt`Loading transcription models…`
++                        : offered.state === "idle"
++                          ? gt`Enter the address first`
++                          : ""
++                    }
++                    value={model}
++                    aria-invalid={showModelProblem}
++                    onChange={(event) => setModel(event.target.value)}
++                  />
++                )}
++                {offered.state === "failed" ? (
++                  <div className="flex items-start justify-between gap-2 text-xs text-warning-foreground">
++                    <p role="status">{offered.problem}</p>
++                    <Button
++                      type="button"
++                      size="xs"
++                      variant="ghost"
++                      onClick={() => void findModels(true)}
++                    >
++                      <T>Try again</T>
++                    </Button>
++                  </div>
++                ) : null}
++                {showModelProblem ? <FieldProblem>{modelProblem}</FieldProblem> : null}
 +              </div>
 +              <div className="grid gap-1.5">
 +                <Label htmlFor={`${id}-key`}>
@@ -1231,6 +1554,7 @@ index 0000000000..a93b81e3c9
 +                  configured={keySaved}
 +                  value={apiKey}
 +                  onChange={(event) => setApiKey(event.target.value)}
++                  onBlur={() => void findModels()}
 +                />
 +              </div>
 +            </fieldset>
@@ -1249,7 +1573,7 @@ index 0000000000..a93b81e3c9
 +  );
 +}
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index c607fd4cbd..34ce6efeb7 100644
+index c607fd4cbd..1cf9d93ca0 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 @@ -25,6 +25,7 @@ import {
@@ -1324,7 +1648,7 @@ index c607fd4cbd..34ce6efeb7 100644
 +        {prepared && model?.supportsExternalServer ? (
 +          <ExternalSpeechServerRows
 +            key={prepared.environmentId}
-+            environmentId={prepared.environmentId}
++            prepared={prepared}
 +            environmentLabel={
 +              (chosenEnvironment ?? localDefaultEnvironment)?.label ?? prepared.label
 +            }
@@ -1353,10 +1677,10 @@ index 2cbce1e641..76c2b5357d 100644
      id: "speech-models",
      title: msg("Transcription models"),
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 1f06227c4b..bffb0a5141 100644
+index 1f06227c4b..9df897359c 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -9205,6 +9205,20 @@
+@@ -9205,6 +9205,22 @@
    "5b60debdda719afc": "Antwortet gerade nicht.",
    "8814083b2c0276ea": [["days", "plural", { "one": ["Läuft in ", ["days"], " Tag ab. Verknüpfe es erneut, um es zu verlängern."], "other": ["Läuft in ", ["days"], " Tagen ab. Verknüpfe es erneut, um es zu verlängern."] }]],
    "fef2638aa5e797f4": "Vollständigen Fehler anzeigen",
@@ -1368,6 +1692,8 @@ index 1f06227c4b..bffb0a5141 100644
 +  "60de67037065377e": "Für andere Geräte freigeben",
 +  "cf595150a326a150": ["Deine anderen Geräte nutzen diesen Server, wenn sie mit ", ["environment"], " transkribieren. Wenn aus, nutzen sie das Sprachmodell auf ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Gib den Modellnamen ein, den der Server verwendet.",
++  "3bd128d9b0fa7b85": "Zuerst die Adresse eingeben",
++  "34cee2928e7ad757": "Transkriptionsmodelle werden geladen…",
 +  "97d3a0e94939bfb5": "Externer Transkriptionsserver",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " sendet jede Aufnahme dorthin, sobald du aufhörst zu sprechen. Nur diese Umgebung muss den Server erreichen."],
 +  "5a9ae3fa02290f25": "Modell",
@@ -1377,7 +1703,7 @@ index 1f06227c4b..bffb0a5141 100644
    "66900542779613c5": ["„", ["font"], "“ ist keine Monospace-Schrift"],
    "dda62607690bac8e": "Code und Terminal brauchen eine Schrift mit fester Breite, daher wurde die aktuelle Schrift beibehalten.",
    "6a328224de0502b9": "Standard",
-@@ -11897,6 +11911,7 @@
+@@ -11897,6 +11913,7 @@
    "f08f50f15e5fb4d4": "Schlüssel verwalten",
    "a00f790f49e96b07": "Nicht heruntergeladen",
    "5d91deb6e6c5cb88": "Bereit",
@@ -1385,7 +1711,7 @@ index 1f06227c4b..bffb0a5141 100644
    "d659486fcc3a2f0b": ["Dein erstes Diktat nutzt ", ["label"], ", sodass das Audio auf diesem Computer bleibt."],
    "d72471303c3d1414": "Erkennung",
    "c24ee4d1a8a1787a": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste.",
-@@ -12155,6 +12170,7 @@
+@@ -12155,6 +12172,7 @@
    "dcbb63960222cddf": "spracheingabe sprache vad silero pausen rauschen",
    "69b0b58c2f98cecc": "spracheingabe sprache transkription zögern äh ähm bereinigung",
    "f9c66e42006b8ced": "sprache transkription aufpolieren bereinigen anbieter prompt nachbearbeitung",
@@ -1394,10 +1720,10 @@ index 1f06227c4b..bffb0a5141 100644
    "9bd6e73a2b1ac6a1": "Transkriptions-Hardware und Entladen des Modells",
    "e2b3e1ffabd297cf": "sprache spracheingabe stt erweitert gpu cpu beschleunigung speicher entladen inaktiv",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index f005c44f1f..f9ced9e100 100644
+index f005c44f1f..8fb7fdb630 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -8433,6 +8433,20 @@
+@@ -8433,6 +8433,22 @@
    "5b60debdda719afc": "Not answering right now.",
    "8814083b2c0276ea": [["days", "plural", { "one": ["Expires in ", ["days"], " day. Link it again to renew."], "other": ["Expires in ", ["days"], " days. Link it again to renew."] }]],
    "fef2638aa5e797f4": "Show full error",
@@ -1409,6 +1735,8 @@ index f005c44f1f..f9ced9e100 100644
 +  "60de67037065377e": "Share with other devices",
 +  "cf595150a326a150": ["Let your other devices use this server when they transcribe with ", ["environment"], ". When off, they use the speech model on ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Enter the model name the server uses.",
++  "3bd128d9b0fa7b85": "Enter the address first",
++  "34cee2928e7ad757": "Loading transcription models…",
 +  "97d3a0e94939bfb5": "External transcription server",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " sends each recording there once you stop talking, so only it needs to reach the server."],
 +  "5a9ae3fa02290f25": "Model",
@@ -1418,7 +1746,7 @@ index f005c44f1f..f9ced9e100 100644
    "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
    "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
    "6a328224de0502b9": "default",
-@@ -11113,6 +11127,7 @@
+@@ -11113,6 +11129,7 @@
    "f08f50f15e5fb4d4": "Manage key",
    "a00f790f49e96b07": "Not downloaded",
    "5d91deb6e6c5cb88": "Ready",
@@ -1426,7 +1754,7 @@ index f005c44f1f..f9ced9e100 100644
    "d659486fcc3a2f0b": ["Your first dictation uses ", ["label"], ", so audio stays on this computer."],
    "d72471303c3d1414": "Recognition",
    "c24ee4d1a8a1787a": "Voice input uses the first connected microphone in this list.",
-@@ -11371,6 +11386,7 @@
+@@ -11371,6 +11388,7 @@
    "dcbb63960222cddf": "voice speech vad silero pauses noise",
    "69b0b58c2f98cecc": "voice speech transcription hesitation um uh cleanup",
    "f9c66e42006b8ced": "speech transcription polish clean provider prompt post-processing",
@@ -1435,10 +1763,10 @@ index f005c44f1f..f9ced9e100 100644
    "9bd6e73a2b1ac6a1": "Transcription hardware and model unloading",
    "e2b3e1ffabd297cf": "speech voice stt advanced gpu cpu acceleration memory unload idle",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 7b0a781e76..e556bcdc39 100644
+index 7b0a781e76..a1092e41df 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -8964,6 +8964,20 @@
+@@ -8964,6 +8964,22 @@
    "5b60debdda719afc": "No responde en este momento.",
    "8814083b2c0276ea": [["days", "plural", { "one": ["Caduca en ", ["days"], " día. Vuelve a vincularlo para renovarlo."], "other": ["Caduca en ", ["days"], " días. Vuelve a vincularlo para renovarlo."] }]],
    "fef2638aa5e797f4": "Mostrar error completo",
@@ -1450,6 +1778,8 @@ index 7b0a781e76..e556bcdc39 100644
 +  "60de67037065377e": "Compartir con otros dispositivos",
 +  "cf595150a326a150": ["Permite que tus otros dispositivos usen este servidor cuando transcriban con ", ["environment"], ". Si está desactivado, usan el modelo de voz de ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Introduce el nombre del modelo que usa el servidor.",
++  "3bd128d9b0fa7b85": "Introduce primero la dirección",
++  "34cee2928e7ad757": "Cargando modelos de transcripción…",
 +  "97d3a0e94939bfb5": "Servidor de transcripción externo",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " envía allí cada grabación cuando dejas de hablar, así que solo ese entorno necesita acceder al servidor."],
 +  "5a9ae3fa02290f25": "Modelo",
@@ -1459,7 +1789,7 @@ index 7b0a781e76..e556bcdc39 100644
    "66900542779613c5": ["\"", ["font"], "\" no es monoespaciada"],
    "dda62607690bac8e": "El código y la terminal necesitan una fuente de ancho fijo, así que se mantuvo la fuente actual.",
    "6a328224de0502b9": "predeterminada",
-@@ -11643,6 +11657,7 @@
+@@ -11643,6 +11659,7 @@
    "f08f50f15e5fb4d4": "Gestionar clave",
    "a00f790f49e96b07": "No descargado",
    "5d91deb6e6c5cb88": "Listo",
@@ -1467,7 +1797,7 @@ index 7b0a781e76..e556bcdc39 100644
    "d659486fcc3a2f0b": ["Tu primer dictado usa ", ["label"], ", así que el audio se queda en este ordenador."],
    "d72471303c3d1414": "Reconocimiento",
    "c24ee4d1a8a1787a": "La entrada de voz usa el primer micrófono conectado de esta lista.",
-@@ -11901,6 +11916,7 @@
+@@ -11901,6 +11918,7 @@
    "dcbb63960222cddf": "voz habla vad silero pausas ruido",
    "69b0b58c2f98cecc": "voz habla transcripción vacilación eh em limpieza",
    "f9c66e42006b8ced": "voz transcripción pulir limpiar proveedor prompt posprocesamiento",
@@ -1476,10 +1806,10 @@ index 7b0a781e76..e556bcdc39 100644
    "9bd6e73a2b1ac6a1": "Hardware de transcripción y descarga del modelo",
    "e2b3e1ffabd297cf": "voz habla stt avanzado gpu cpu aceleración memoria descargar inactivo",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index de874c0d9b..dab4e3f7a3 100644
+index de874c0d9b..35b91f4ed1 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -9016,6 +9016,20 @@
+@@ -9016,6 +9016,22 @@
    "5b60debdda719afc": "Ne répond pas pour le moment.",
    "8814083b2c0276ea": [["days", "plural", { "one": ["Expire dans ", ["days"], " jour. Associez-la à nouveau pour la renouveler."], "other": ["Expire dans ", ["days"], " jours. Associez-la à nouveau pour la renouveler."] }]],
    "fef2638aa5e797f4": "Afficher l’erreur complète",
@@ -1491,6 +1821,8 @@ index de874c0d9b..dab4e3f7a3 100644
 +  "60de67037065377e": "Partager avec d’autres appareils",
 +  "cf595150a326a150": ["Permet à vos autres appareils d’utiliser ce serveur lorsqu’ils transcrivent avec ", ["environment"], ". Sinon, ils utilisent le modèle vocal de ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Saisissez le nom du modèle utilisé par le serveur.",
++  "3bd128d9b0fa7b85": "Saisissez d’abord l’adresse",
++  "34cee2928e7ad757": "Chargement des modèles de transcription…",
 +  "97d3a0e94939bfb5": "Serveur de transcription externe",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " y envoie chaque enregistrement dès que vous arrêtez de parler ; seul cet environnement doit pouvoir joindre le serveur."],
 +  "5a9ae3fa02290f25": "Modèle",
@@ -1500,7 +1832,7 @@ index de874c0d9b..dab4e3f7a3 100644
    "66900542779613c5": ["« ", ["font"], " » n’est pas à chasse fixe"],
    "dda62607690bac8e": "Le code et le terminal nécessitent une police à chasse fixe, la police actuelle a donc été conservée.",
    "6a328224de0502b9": "par défaut",
-@@ -11706,6 +11720,7 @@
+@@ -11706,6 +11722,7 @@
    "f08f50f15e5fb4d4": "Gérer la clé",
    "a00f790f49e96b07": "Non téléchargé",
    "5d91deb6e6c5cb88": "Prêt",
@@ -1508,7 +1840,7 @@ index de874c0d9b..dab4e3f7a3 100644
    "d659486fcc3a2f0b": ["Votre première dictée utilise ", ["label"], ", l’audio reste donc sur cet ordinateur."],
    "d72471303c3d1414": "Reconnaissance",
    "c24ee4d1a8a1787a": "La saisie vocale utilise le premier microphone connecté de cette liste.",
-@@ -11964,6 +11979,7 @@
+@@ -11964,6 +11981,7 @@
    "dcbb63960222cddf": "voix parole vad silero pauses bruit",
    "69b0b58c2f98cecc": "voix parole transcription hésitation euh heu nettoyage",
    "f9c66e42006b8ced": "parole transcription peaufiner nettoyer fournisseur prompt post-traitement",
@@ -1517,10 +1849,10 @@ index de874c0d9b..dab4e3f7a3 100644
    "9bd6e73a2b1ac6a1": "Matériel de transcription et déchargement du modèle",
    "e2b3e1ffabd297cf": "parole voix stt avancé gpu cpu accélération mémoire décharger inactif",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 26f75f1109..37e10e0247 100644
+index 26f75f1109..4327b2d01e 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -9043,6 +9043,20 @@
+@@ -9043,6 +9043,22 @@
    "5b60debdda719afc": "現在応答していません。",
    "8814083b2c0276ea": [["days", "plural", { "other": ["あと ", ["days"], " 日で期限切れになります。更新するには再度リンクしてください。"] }]],
    "fef2638aa5e797f4": "エラー全体を表示",
@@ -1532,6 +1864,8 @@ index 26f75f1109..37e10e0247 100644
 +  "60de67037065377e": "ほかのデバイスと共有",
 +  "cf595150a326a150": ["ほかのデバイスが ", ["environment"], " で文字起こしするときに、このサーバーを使えるようにします。オフの場合は ", ["environment"], " の音声モデルを使います。"],
 +  "6a2634a4b8a3e05d": "サーバーで使うモデル名を入力してください。",
++  "3bd128d9b0fa7b85": "先にアドレスを入力してください",
++  "34cee2928e7ad757": "文字起こしモデルを読み込んでいます…",
 +  "97d3a0e94939bfb5": "外部の文字起こしサーバー",
 +  "7dd0030b9d487a8a": ["話し終えると ", { "i": 1, "v": "v" }, " が録音を送信するため、サーバーに接続できる必要があるのは ", { "i": 1, "v": "v" }, " だけです。"],
 +  "5a9ae3fa02290f25": "モデル",
@@ -1541,7 +1875,7 @@ index 26f75f1109..37e10e0247 100644
    "66900542779613c5": ["「", ["font"], "」は等幅フォントではありません"],
    "dda62607690bac8e": "コードとターミナルには固定幅フォントが必要なため、現在のフォントを維持しました。",
    "6a328224de0502b9": "デフォルト",
-@@ -11723,6 +11737,7 @@
+@@ -11723,6 +11739,7 @@
    "f08f50f15e5fb4d4": "キーを管理",
    "a00f790f49e96b07": "未ダウンロード",
    "5d91deb6e6c5cb88": "準備完了",
@@ -1549,7 +1883,7 @@ index 26f75f1109..37e10e0247 100644
    "d659486fcc3a2f0b": ["最初の音声入力では ", ["label"], " を使うため、音声はこのコンピューターから出ません。"],
    "d72471303c3d1414": "認識",
    "c24ee4d1a8a1787a": "音声入力には、この一覧で最初に接続されているマイクを使用します。",
-@@ -11981,6 +11996,7 @@
+@@ -11981,6 +11998,7 @@
    "dcbb63960222cddf": "音声 VAD Silero ポーズ ノイズ vad",
    "69b0b58c2f98cecc": "音声 文字起こし 言いよどみ えー あの クリーンアップ filler",
    "f9c66e42006b8ced": "文字起こし 仕上げ クリーンアップ プロバイダー プロンプト 後処理 polish",
@@ -1558,10 +1892,10 @@ index 26f75f1109..37e10e0247 100644
    "9bd6e73a2b1ac6a1": "文字起こしのハードウェアとモデルのアンロード",
    "e2b3e1ffabd297cf": "音声 STT 詳細 GPU CPU アクセラレーション メモリ アンロード アイドル gpu",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index f6c3bb46d9..9843f525b8 100644
+index f6c3bb46d9..315bdc6e40 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -8207,6 +8207,20 @@
+@@ -8207,6 +8207,22 @@
    "5b60debdda719afc": "지금 응답하지 않습니다.",
    "8814083b2c0276ea": [["days", "plural", { "other": [["days"], "일 후 만료됩니다. 갱신하려면 다시 연결하세요."] }]],
    "fef2638aa5e797f4": "전체 오류 표시",
@@ -1573,6 +1907,8 @@ index f6c3bb46d9..9843f525b8 100644
 +  "60de67037065377e": "다른 기기와 공유",
 +  "cf595150a326a150": ["다른 기기가 ", ["environment"], "(으)로 음성을 변환할 때 이 서버를 사용하도록 허용합니다. 끄면 ", ["environment"], "의 음성 모델을 사용합니다."],
 +  "6a2634a4b8a3e05d": "서버에서 사용하는 모델 이름을 입력하세요.",
++  "3bd128d9b0fa7b85": "먼저 주소를 입력하세요",
++  "34cee2928e7ad757": "받아쓰기 모델을 불러오는 중…",
 +  "97d3a0e94939bfb5": "외부 음성 변환 서버",
 +  "7dd0030b9d487a8a": ["말을 마치면 ", { "i": 1, "v": "v" }, "에서 녹음을 보내므로 이 환경만 서버에 연결할 수 있으면 됩니다."],
 +  "5a9ae3fa02290f25": "모델",
@@ -1582,7 +1918,7 @@ index f6c3bb46d9..9843f525b8 100644
    "66900542779613c5": ["\"", ["font"], "\"은(는) 고정폭 글꼴이 아닙니다"],
    "dda62607690bac8e": "코드와 터미널에는 고정폭 글꼴이 필요하므로 현재 글꼴을 유지했습니다.",
    "6a328224de0502b9": "기본값",
-@@ -10887,6 +10901,7 @@
+@@ -10887,6 +10903,7 @@
    "f08f50f15e5fb4d4": "키 관리",
    "a00f790f49e96b07": "다운로드 안 됨",
    "5d91deb6e6c5cb88": "준비됨",
@@ -1590,7 +1926,7 @@ index f6c3bb46d9..9843f525b8 100644
    "d659486fcc3a2f0b": ["첫 받아쓰기는 ", ["label"], "을(를) 사용하므로 오디오가 이 컴퓨터에 남습니다."],
    "d72471303c3d1414": "인식",
    "c24ee4d1a8a1787a": "음성 입력은 이 목록에서 처음으로 연결된 마이크를 사용합니다.",
-@@ -11145,6 +11160,7 @@
+@@ -11145,6 +11162,7 @@
    "dcbb63960222cddf": "음성 vad silero 일시 정지 소음",
    "69b0b58c2f98cecc": "음성 받아쓰기 머뭇거림 음 어 다듬기",
    "f9c66e42006b8ced": "음성 받아쓰기 다듬기 정리 제공자 프롬프트 후처리",
@@ -1599,10 +1935,10 @@ index f6c3bb46d9..9843f525b8 100644
    "9bd6e73a2b1ac6a1": "받아쓰기 하드웨어 및 모델 언로드",
    "e2b3e1ffabd297cf": "음성 stt 고급 gpu cpu 가속 메모리 언로드 유휴",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index ae8f18ce3a..43a9abcc58 100644
+index ae8f18ce3a..bc1b8cf293 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -9620,6 +9620,20 @@
+@@ -9620,6 +9620,22 @@
      ["days", "plural", { "few": ["Wygasa za ", ["days"], " dni. Powiąż ponownie, aby odnowić."], "many": ["Wygasa za ", ["days"], " dni. Powiąż ponownie, aby odnowić."], "one": ["Wygasa za ", ["days"], " dzień. Powiąż ponownie, aby odnowić."], "other": ["Wygasa za ", ["days"], " dni. Powiąż ponownie, aby odnowić."] }]
    ],
    "fef2638aa5e797f4": "Pokaż pełny błąd",
@@ -1614,6 +1950,8 @@ index ae8f18ce3a..43a9abcc58 100644
 +  "60de67037065377e": "Udostępnij innym urządzeniom",
 +  "cf595150a326a150": ["Pozwól innym urządzeniom używać tego serwera podczas transkrypcji przez ", ["environment"], ". Gdy wyłączone, używają modelu mowy w środowisku ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Wpisz nazwę modelu używaną przez serwer.",
++  "3bd128d9b0fa7b85": "Najpierw wpisz adres",
++  "34cee2928e7ad757": "Wczytywanie modeli transkrypcji…",
 +  "97d3a0e94939bfb5": "Zewnętrzny serwer transkrypcji",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " wysyła tam każde nagranie, gdy skończysz mówić, więc tylko to środowisko musi mieć dostęp do serwera."],
 +  "5a9ae3fa02290f25": "Model",
@@ -1623,7 +1961,7 @@ index ae8f18ce3a..43a9abcc58 100644
    "66900542779613c5": ["Czcionka \"", ["font"], "\" nie jest o stałej szerokości"],
    "dda62607690bac8e": "Kod i terminal wymagają czcionki o stałej szerokości, dlatego bieżąca czcionka została zachowana.",
    "6a328224de0502b9": "domyślna",
-@@ -12326,6 +12340,7 @@
+@@ -12326,6 +12342,7 @@
    "f08f50f15e5fb4d4": "Zarządzaj kluczem",
    "a00f790f49e96b07": "Nie pobrano",
    "5d91deb6e6c5cb88": "Gotowy",
@@ -1631,7 +1969,7 @@ index ae8f18ce3a..43a9abcc58 100644
    "d659486fcc3a2f0b": ["Pierwsze dyktowanie użyje ", ["label"], ", więc dźwięk zostaje na tym komputerze."],
    "d72471303c3d1414": "Rozpoznawanie",
    "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",
-@@ -12584,6 +12599,7 @@
+@@ -12584,6 +12601,7 @@
    "dcbb63960222cddf": "głos mowa vad silero pauzy szum",
    "69b0b58c2f98cecc": "głos mowa transkrypcja wahanie yyy eee czyszczenie",
    "f9c66e42006b8ced": "mowa transkrypcja dopracuj czysty dostawca prompt przetwarzanie końcowe",
@@ -1640,10 +1978,10 @@ index ae8f18ce3a..43a9abcc58 100644
    "9bd6e73a2b1ac6a1": "Sprzęt transkrypcji i zwalnianie modelu",
    "e2b3e1ffabd297cf": "mowa głos stt zaawansowane gpu cpu przyspieszenie pamięć zwolnij bezczynność",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 9bada283ab..61058c6878 100644
+index 9bada283ab..ca939e8b4d 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -8925,6 +8925,20 @@
+@@ -8925,6 +8925,22 @@
    "5b60debdda719afc": "Sem resposta no momento.",
    "8814083b2c0276ea": [["days", "plural", { "one": ["Expira em ", ["days"], " dia. Vincule novamente para renovar."], "other": ["Expira em ", ["days"], " dias. Vincule novamente para renovar."] }]],
    "fef2638aa5e797f4": "Mostrar erro completo",
@@ -1655,6 +1993,8 @@ index 9bada283ab..61058c6878 100644
 +  "60de67037065377e": "Compartilhar com outros dispositivos",
 +  "cf595150a326a150": ["Permita que seus outros dispositivos usem este servidor ao transcrever com ", ["environment"], ". Quando desativado, eles usam o modelo de fala de ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Digite o nome do modelo usado pelo servidor.",
++  "3bd128d9b0fa7b85": "Digite primeiro o endereço",
++  "34cee2928e7ad757": "Carregando modelos de transcrição…",
 +  "97d3a0e94939bfb5": "Servidor de transcrição externo",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " envia cada gravação para lá quando você para de falar, então só esse ambiente precisa acessar o servidor."],
 +  "5a9ae3fa02290f25": "Modelo",
@@ -1664,7 +2004,7 @@ index 9bada283ab..61058c6878 100644
    "66900542779613c5": ["\"", ["font"], "\" não é monoespaçada"],
    "dda62607690bac8e": "O código e o terminal precisam de uma fonte de largura fixa, então a fonte atual foi mantida.",
    "6a328224de0502b9": "padrão",
-@@ -11605,6 +11619,7 @@
+@@ -11605,6 +11621,7 @@
    "f08f50f15e5fb4d4": "Gerenciar chave",
    "a00f790f49e96b07": "Não baixado",
    "5d91deb6e6c5cb88": "Pronto",
@@ -1672,7 +2012,7 @@ index 9bada283ab..61058c6878 100644
    "d659486fcc3a2f0b": ["Seu primeiro ditado usa ", ["label"], ", então o áudio fica neste computador."],
    "d72471303c3d1414": "Reconhecimento",
    "c24ee4d1a8a1787a": "A entrada de voz usa o primeiro microfone conectado desta lista.",
-@@ -11863,6 +11878,7 @@
+@@ -11863,6 +11880,7 @@
    "dcbb63960222cddf": "voz fala vad silero pausas ruído",
    "69b0b58c2f98cecc": "voz fala transcrição hesitação hum ãh limpeza",
    "f9c66e42006b8ced": "fala transcrição polir limpar provedor prompt pós-processamento",
@@ -1681,10 +2021,10 @@ index 9bada283ab..61058c6878 100644
    "9bd6e73a2b1ac6a1": "Hardware de transcrição e descarregamento do modelo",
    "e2b3e1ffabd297cf": "fala voz stt avançado gpu cpu aceleração memória descarregar ocioso",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 313647233c..585418072e 100644
+index 313647233c..be0dcdd62a 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -9542,6 +9542,20 @@
+@@ -9542,6 +9542,22 @@
      ]
    ],
    "fef2638aa5e797f4": "Показать ошибку полностью",
@@ -1696,6 +2036,8 @@ index 313647233c..585418072e 100644
 +  "60de67037065377e": "Доступ для других устройств",
 +  "cf595150a326a150": ["Разрешить другим вашим устройствам использовать этот сервер при расшифровке через ", ["environment"], ". Если выключено, они используют речевую модель в среде ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Введите имя модели, которое использует сервер.",
++  "3bd128d9b0fa7b85": "Сначала введите адрес",
++  "34cee2928e7ad757": "Загрузка моделей расшифровки…",
 +  "97d3a0e94939bfb5": "Внешний сервер расшифровки",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " отправляет туда каждую запись, когда вы закончите говорить, поэтому доступ к серверу нужен только этой среде."],
 +  "5a9ae3fa02290f25": "Модель",
@@ -1705,7 +2047,7 @@ index 313647233c..585418072e 100644
    "66900542779613c5": ["«", ["font"], "» не моноширинный"],
    "dda62607690bac8e": "Коду и терминалу нужен моноширинный шрифт, поэтому текущий шрифт сохранён.",
    "6a328224de0502b9": "по умолчанию",
-@@ -12284,6 +12298,7 @@
+@@ -12284,6 +12300,7 @@
    "f08f50f15e5fb4d4": "Управление ключом",
    "a00f790f49e96b07": "Не загружена",
    "5d91deb6e6c5cb88": "Готова",
@@ -1713,7 +2055,7 @@ index 313647233c..585418072e 100644
    "d659486fcc3a2f0b": ["Первая диктовка использует ", ["label"], ", поэтому звук остаётся на этом компьютере."],
    "d72471303c3d1414": "Распознавание",
    "c24ee4d1a8a1787a": "Голосовой ввод использует первый подключённый микрофон из этого списка.",
-@@ -12542,6 +12557,7 @@
+@@ -12542,6 +12559,7 @@
    "dcbb63960222cddf": "голос речь vad silero паузы шум",
    "69b0b58c2f98cecc": "голос речь расшифровка запинки эм э очистка",
    "f9c66e42006b8ced": "речь расшифровка шлифовка очистка провайдер промпт постобработка",
@@ -1722,10 +2064,10 @@ index 313647233c..585418072e 100644
    "9bd6e73a2b1ac6a1": "Оборудование расшифровки и выгрузка модели",
    "e2b3e1ffabd297cf": "речь голос stt дополнительно gpu cpu ускорение память выгрузка простой",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index a59bb31849..b9c6bd3eac 100644
+index a59bb31849..a3fbe9a636 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -8705,6 +8705,20 @@
+@@ -8705,6 +8705,22 @@
    "5b60debdda719afc": "Svarar inte just nu.",
    "8814083b2c0276ea": [["days", "plural", { "one": ["Går ut om ", ["days"], " dag. Länka den igen för att förnya."], "other": ["Går ut om ", ["days"], " dagar. Länka den igen för att förnya."] }]],
    "fef2638aa5e797f4": "Visa hela felet",
@@ -1737,6 +2079,8 @@ index a59bb31849..b9c6bd3eac 100644
 +  "60de67037065377e": "Dela med andra enheter",
 +  "cf595150a326a150": ["Låt dina andra enheter använda servern när de transkriberar med ", ["environment"], ". När det är av använder de talmodellen på ", ["environment"], "."],
 +  "6a2634a4b8a3e05d": "Ange modellnamnet som servern använder.",
++  "3bd128d9b0fa7b85": "Ange adressen först",
++  "34cee2928e7ad757": "Läser in transkriberingsmodeller…",
 +  "97d3a0e94939bfb5": "Extern transkriberingsserver",
 +  "7dd0030b9d487a8a": [{ "i": 1, "v": "v" }, " skickar varje inspelning dit när du slutar prata, så bara den miljön behöver nå servern."],
 +  "5a9ae3fa02290f25": "Modell",
@@ -1746,7 +2090,7 @@ index a59bb31849..b9c6bd3eac 100644
    "66900542779613c5": ["”", ["font"], "” är inte ett teckensnitt med fast bredd"],
    "dda62607690bac8e": "Kod och terminal kräver ett teckensnitt med fast bredd, så det aktuella teckensnittet behölls.",
    "6a328224de0502b9": "standard",
-@@ -11387,6 +11401,7 @@
+@@ -11387,6 +11403,7 @@
    "f08f50f15e5fb4d4": "Hantera nyckel",
    "a00f790f49e96b07": "Inte nedladdad",
    "5d91deb6e6c5cb88": "Klar",
@@ -1754,7 +2098,7 @@ index a59bb31849..b9c6bd3eac 100644
    "d659486fcc3a2f0b": ["Din första diktering använder ", ["label"], ", så ljudet stannar på den här datorn."],
    "d72471303c3d1414": "Igenkänning",
    "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",
-@@ -11645,6 +11660,7 @@
+@@ -11645,6 +11662,7 @@
    "dcbb63960222cddf": "röst tal vad silero pauser brus",
    "69b0b58c2f98cecc": "röst tal transkribering tvekan öh eh rensning",
    "f9c66e42006b8ced": "tal transkribering putsa rensa leverantör prompt efterbearbetning",
@@ -1763,10 +2107,10 @@ index a59bb31849..b9c6bd3eac 100644
    "9bd6e73a2b1ac6a1": "Maskinvara för transkribering och urladdning av modeller",
    "e2b3e1ffabd297cf": "tal röst stt avancerat gpu cpu acceleration minne avlasta inaktiv",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index bd92fd2523..ca6a7f5978 100644
+index bd92fd2523..504a1bc813 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -8004,6 +8004,20 @@
+@@ -8004,6 +8004,22 @@
    "5b60debdda719afc": "暂时没有响应。",
    "8814083b2c0276ea": [["days", "plural", { "other": [["days"], " 天后过期。重新关联以续期。"] }]],
    "fef2638aa5e797f4": "显示完整错误",
@@ -1778,6 +2122,8 @@ index bd92fd2523..ca6a7f5978 100644
 +  "60de67037065377e": "与其他设备共享",
 +  "cf595150a326a150": ["允许你的其他设备在使用 ", ["environment"], " 转录时使用此服务器。关闭后，它们会使用 ", ["environment"], " 上的语音模型。"],
 +  "6a2634a4b8a3e05d": "请输入服务器使用的模型名称。",
++  "3bd128d9b0fa7b85": "请先输入地址",
++  "34cee2928e7ad757": "正在加载转写模型…",
 +  "97d3a0e94939bfb5": "外部转录服务器",
 +  "7dd0030b9d487a8a": ["你停止说话后，", { "i": 1, "v": "v" }, " 会将录音发送到该服务器，因此只有它需要能连接到服务器。"],
 +  "5a9ae3fa02290f25": "模型",
@@ -1787,7 +2133,7 @@ index bd92fd2523..ca6a7f5978 100644
    "66900542779613c5": ["“", ["font"], "”不是等宽字体"],
    "dda62607690bac8e": "代码和终端需要等宽字体，已保留当前字体。",
    "6a328224de0502b9": "默认",
-@@ -10671,6 +10685,7 @@
+@@ -10671,6 +10687,7 @@
    "f08f50f15e5fb4d4": "管理密钥",
    "a00f790f49e96b07": "未下载",
    "5d91deb6e6c5cb88": "就绪",
@@ -1795,7 +2141,7 @@ index bd92fd2523..ca6a7f5978 100644
    "d659486fcc3a2f0b": ["首次听写将使用 ", ["label"], "，音频会留在这台电脑上。"],
    "d72471303c3d1414": "识别",
    "c24ee4d1a8a1787a": "语音输入会使用此列表中排在最前且已连接的麦克风。",
-@@ -10929,6 +10944,7 @@
+@@ -10929,6 +10946,7 @@
    "dcbb63960222cddf": "语音 vad silero 停顿 噪音",
    "69b0b58c2f98cecc": "语音 转写 犹豫 嗯 呃 清理",
    "f9c66e42006b8ced": "语音 转写 润色 清理 提供方 提示词 后处理",
@@ -1804,30 +2150,103 @@ index bd92fd2523..ca6a7f5978 100644
    "9bd6e73a2b1ac6a1": "转写硬件与模型内存释放",
    "e2b3e1ffabd297cf": "语音 stt 高级 gpu cpu 加速 内存 卸载 空闲",
 diff --git a/packages/client-runtime/src/voice-input/environment.ts b/packages/client-runtime/src/voice-input/environment.ts
-index ef9ab12748..081d392877 100644
+index ef9ab12748..3f2cd6f581 100644
 --- a/packages/client-runtime/src/voice-input/environment.ts
 +++ b/packages/client-runtime/src/voice-input/environment.ts
-@@ -349,7 +349,19 @@ export const transcribeEnvironmentPcm = (
+@@ -331,6 +331,20 @@ export const cancelEnvironmentSpeechModelDownload = (
+     run: ({ client, headers }) => client.cancelModelDownload({ headers, payload: { modelId } }),
+   });
+ 
++// The environment explains only failures the person can act on, such as its own transcription
++// server being off.
++const externalServerDetail = <E extends { readonly _tag: string; readonly cause?: unknown }>(
++  error: E,
++) => {
++  const detail =
++    error._tag === "RemoteEnvironmentAuthFetchError" && isEnvironmentInternalError(error.cause)
++      ? error.cause.detail
++      : undefined;
++  return detail === undefined
++    ? error
++    : new VoiceTranscriptionError({ code: "transcription-failed", message: detail });
++};
++
+ export const transcribeEnvironmentPcm = (
+   prepared: PreparedConnection,
+   pcm: SpeechUpload,
+@@ -349,7 +363,27 @@ export const transcribeEnvironmentPcm = (
          headers,
          payload: encodeSpeechPcmRequest(uploadableAudio(prepared, pcm), options),
        }),
 -  });
-+  }).pipe(
-+    // The environment explains only failures the person can act on, such as its own
-+    // transcription server being off.
-+    Effect.mapError((error) => {
-+      const detail =
-+        error._tag === "RemoteEnvironmentAuthFetchError" && isEnvironmentInternalError(error.cause)
-+          ? error.cause.detail
-+          : undefined;
-+      return detail === undefined
-+        ? error
-+        : new VoiceTranscriptionError({ code: "transcription-failed", message: detail });
-+    }),
-+  );
++  }).pipe(Effect.mapError(externalServerDetail));
++
++/** The models a transcription server offers, as the environment that would use it sees them. */
++export const getExternalSpeechServerModels = (
++  prepared: PreparedConnection,
++  server: { readonly url: string; readonly apiKey?: string },
++) =>
++  request({
++    group: "voice",
++    prepared,
++    method: "POST",
++    path: (urls) => urls.externalServerModels(),
++    run: ({ client, headers }) =>
++      client.externalServerModels({
++        headers,
++        payload: {
++          url: server.url,
++          ...(server.apiKey ? { apiKey: Redacted.make(server.apiKey) } : {}),
++        },
++      }),
++  }).pipe(Effect.mapError(externalServerDetail));
  
  /** Sends the transcript and draft context to a provider on `prepared`; a separate opt-in. */
  export const postProcessEnvironmentTranscript = (
+diff --git a/packages/client-runtime/src/voice-input/index.ts b/packages/client-runtime/src/voice-input/index.ts
+index e0c6e335ba..56ffe4f7fd 100644
+--- a/packages/client-runtime/src/voice-input/index.ts
++++ b/packages/client-runtime/src/voice-input/index.ts
+@@ -17,6 +17,7 @@ export {
+   cancelEnvironmentSpeechModelDownload,
+   downloadEnvironmentSpeechModel,
+   getEnvironmentSpeechModels,
++  getExternalSpeechServerModels,
+   getCloudSpeechKeys,
+   getCloudSpeechModels,
+   requireCloudSpeechKey,
+diff --git a/packages/contracts/src/environmentHttp.ts b/packages/contracts/src/environmentHttp.ts
+index a8677ce035..6077e2b33b 100644
+--- a/packages/contracts/src/environmentHttp.ts
++++ b/packages/contracts/src/environmentHttp.ts
+@@ -11,7 +11,11 @@ import {
+   SpeechSynthesisTimings,
+   SpeechSynthesisTimingsRequest,
+ } from "./readAloud.ts";
+-import { BrowserLinkTarget } from "./settings.ts";
++import {
++  BrowserLinkTarget,
++  ExternalSpeechServerModels,
++  ExternalSpeechServerModelsRequest,
++} from "./settings.ts";
+ import * as Context from "effect/Context";
+ import type * as DateTime from "effect/DateTime";
+ import * as Schema from "effect/Schema";
+@@ -1057,6 +1061,14 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
+       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+     }).middleware(EnvironmentAuthenticatedAuth),
+   )
++  .add(
++    HttpApiEndpoint.post("externalServerModels", "/api/voice/external-server/models", {
++      headers: OptionalBearerHeaders,
++      payload: ExternalSpeechServerModelsRequest,
++      success: ExternalSpeechServerModels,
++      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
++    }).middleware(EnvironmentAuthenticatedAuth),
++  )
+   .add(
+     HttpApiEndpoint.post("cancelModelDownload", "/api/voice/models/cancel", {
+       headers: OptionalBearerHeaders,
 diff --git a/packages/contracts/src/server.test.ts b/packages/contracts/src/server.test.ts
 index 38cd2f82b5..142bd0362e 100644
 --- a/packages/contracts/src/server.test.ts
@@ -1841,7 +2260,7 @@ index 38cd2f82b5..142bd0362e 100644
          "sourceControlWritingStyle",
          "storageCleanup",
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 647d825fd7..fde047cbd9 100644
+index 647d825fd7..902ed208c3 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
 @@ -1104,7 +1104,7 @@ export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
@@ -1862,7 +2281,7 @@ index 647d825fd7..fde047cbd9 100644
    apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed("")), secretSetting),
    enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
  });
-@@ -1136,6 +1136,23 @@ export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
+@@ -1136,6 +1136,34 @@ export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
  export const TextGeneratorUpdate = Schema.Struct({ update: TextGeneratorConfig });
  export type TextGeneratorUpdate = typeof TextGeneratorUpdate.Type;
  
@@ -1883,10 +2302,21 @@ index 647d825fd7..fde047cbd9 100644
 +});
 +export type ExternalSpeechServer = typeof ExternalSpeechServer.Type;
 +
++/** Asks what a transcription server offers before it is saved. No key means the saved one, which
++ * only ever goes to the address it was saved with. */
++export const ExternalSpeechServerModelsRequest = Schema.Struct({
++  url: HttpServiceUrl,
++  apiKey: Schema.optionalKey(Schema.RedactedFromValue(TrimmedNonEmptyString)),
++});
++export type ExternalSpeechServerModelsRequest = typeof ExternalSpeechServerModelsRequest.Type;
++
++export const ExternalSpeechServerModels = Schema.Struct({ models: Schema.Array(Schema.String) });
++export type ExternalSpeechServerModels = typeof ExternalSpeechServerModels.Type;
++
  export const TextGeneratorModel = Schema.Struct({
    id: TrimmedNonEmptyString,
    name: TrimmedNonEmptyString,
-@@ -1612,6 +1629,7 @@ export const ServerSettings = Schema.Struct({
+@@ -1612,6 +1640,7 @@ export const ServerSettings = Schema.Struct({
        Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
      ),
    ),
@@ -1894,7 +2324,7 @@ index 647d825fd7..fde047cbd9 100644
    speechModelId: Schema.String.pipe(
      Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
    ),
-@@ -1889,6 +1907,7 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+@@ -1889,6 +1918,7 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
    "storageCleanup",
    "agentFeedback",
    "cloudSpeechCredentials",
@@ -1902,7 +2332,7 @@ index 647d825fd7..fde047cbd9 100644
    "observability",
    "sourceControlWritingStyle",
  ]);
-@@ -2427,6 +2446,15 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2427,6 +2457,15 @@ export const ServerSettingsPatch = Schema.Struct({
        elevenlabs: Schema.optionalKey(SettingsSecretValue),
      }),
    ),
