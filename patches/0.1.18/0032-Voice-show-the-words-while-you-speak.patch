@@ -1,0 +1,1032 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: acqxi <55319775+acqxi@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 00:00:41 +0800
+Subject: [PATCH] Voice: show the words while you speak
+
+The words heard so far appear above the composer during a recording, also
+when it goes to your own transcription server. When you stop, the whole
+recording is transcribed as before and that text joins the draft, so the
+live words can be wrong or missing without harm to it.
+
+An OpenAI-compatible server only takes whole files. The environment
+therefore splits the live audio at pauses and sends the open stretch
+again every 1.2 seconds as it grows; a pause of three seconds, or 28
+seconds of speech, settles it. Silence sends nothing. The client keeps
+the recording and uploads it whole, so losing the live connection or the
+server during a recording neither ends nor shortens it.
+
+Streaming transcription in Settings > Voice turns this off. A local model
+that streams now shows its words above the composer too.
+---
+ apps/server/src/speech/SpeechService.test.ts  |   4 -
+ apps/server/src/speech/SpeechService.ts       |  88 ++++++-
+ apps/server/src/speech/http.test.ts           |  34 +++
+ apps/server/src/speech/liveSegments.test.ts   | 132 +++++++++++
+ apps/server/src/speech/liveSegments.ts        | 218 ++++++++++++++++++
+ apps/web/src/components/chat/ChatComposer.tsx |   5 +-
+ .../ComposerDictationText.browser.test.tsx    |  40 ++++
+ .../components/chat/ComposerSpeechButton.tsx  |  28 +++
+ .../settings/VoiceSettingsPanel.tsx           |   5 +-
+ apps/web/src/speech/browserPcmCapture.ts      |  18 ++
+ .../speech/browserVoiceInput.browser.test.ts  | 102 ++++++++
+ apps/web/src/speech/browserVoiceInput.ts      |  38 ++-
+ .../src/speech/useEnvironmentSpeechInput.ts   |   4 +-
+ packages/contracts/src/speech.ts              |   5 +
+ 14 files changed, 695 insertions(+), 26 deletions(-)
+ create mode 100644 apps/server/src/speech/liveSegments.test.ts
+ create mode 100644 apps/server/src/speech/liveSegments.ts
+ create mode 100644 apps/web/src/components/chat/ComposerDictationText.browser.test.tsx
+
+diff --git a/apps/server/src/speech/SpeechService.test.ts b/apps/server/src/speech/SpeechService.test.ts
+index 0f8d6d6189..5cd39830a2 100644
+--- a/apps/server/src/speech/SpeechService.test.ts
++++ b/apps/server/src/speech/SpeechService.test.ts
+@@ -864,10 +864,6 @@ it.effect(
+       yield* speech.selectModel(FALLBACK_MODEL_ID);
+       expect(yield* enabled).toBe(true);
+       expect(yield* speech.status).toMatchObject({ modelId: FALLBACK_MODEL_ID });
+-      const live = yield* Effect.result(
+-        speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS).pipe(Effect.scoped, inOwnApp),
+-      );
+-      expect(Result.isFailure(live) && live.failure).toMatchObject({ _tag: "SpeechBusyError" });
+       yield* speech.selectModel(PRIMARY_MODEL_ID).pipe(inOwnApp);
+       expect(yield* enabled).toBe(false);
+     }).pipe(Effect.provide(layer));
+diff --git a/apps/server/src/speech/SpeechService.ts b/apps/server/src/speech/SpeechService.ts
+index 20122e0b5f..e1eee84269 100644
+--- a/apps/server/src/speech/SpeechService.ts
++++ b/apps/server/src/speech/SpeechService.ts
+@@ -50,6 +50,7 @@ import {
+   transcribeWithExternalServer,
+ } from "./externalServer.ts";
+ import { removeSpeechFillerWords } from "./fillerWords.ts";
++import { createLiveSegments } from "./liveSegments.ts";
+ import {
+   DEFAULT_SPEECH_MODEL_ID,
+   effectiveSpeechLanguage,
+@@ -631,7 +632,7 @@ const make = Effect.gen(function* () {
+       modelLoadState: activeOperation || loading ? "busy" : model ? "loaded" : "unloaded",
+       gpuDevices,
+       supportsExternalServer: true,
+-      // Clients upload the whole recording once it ends; the server takes no live audio.
++      // Clients upload the whole recording once it ends; live audio only previews its words.
+       ...(server
+         ? {
+             state: "ready",
+@@ -640,6 +641,7 @@ const make = Effect.gen(function* () {
+             size: 0,
+             supportsStreaming: false,
+             supportsBufferedStreaming: false,
++            supportsLivePreview: true,
+             supportsTranslation: false,
+             ...cloudSpeechLanguages,
+           }
+@@ -832,11 +834,9 @@ const make = Effect.gen(function* () {
+   // It runs elsewhere, so it takes no turn on the local engine and needs no supported platform.
+   const transcribeExternally = Effect.fn("SpeechService.transcribeExternally")(function* (
+     server: SettingsSnapshot["externalSpeechServer"],
+-    audioBytes: Uint8Array,
++    pcm: Float32Array,
+     options: SpeechTranscriptionOptions,
+-    encoding: SpeechAudioEncoding | "m4a",
+   ) {
+-    const pcm = yield* pcmSamples(audioBytes, encoding);
+     if (pcm.length === 0) return "";
+     const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
+     const text = yield* transcribeWithExternalServer(server, encodeSpeechWav(pcm), language).pipe(
+@@ -856,7 +856,12 @@ const make = Effect.gen(function* () {
+     function* (audioBytes, options, encoding = "float32") {
+       const settings = yield* readSettings("transcription");
+       const server = yield* activeServer(settings);
+-      if (server) return yield* transcribeExternally(server, audioBytes, options, encoding);
++      if (server)
++        return yield* transcribeExternally(
++          server,
++          yield* pcmSamples(audioBytes, encoding),
++          options,
++        );
+       return yield* exclusive(
+         "transcription",
+         Effect.gen(function* () {
+@@ -965,15 +970,82 @@ const make = Effect.gen(function* () {
+     },
+   );
+ 
++  /**
++   * The server only takes whole files, so what was said so far is sent again as it grows. That
++   * only previews the words: a failed request shows nothing new, and the finished recording is
++   * transcribed as a whole.
++   */
++  const openExternalStream = Effect.fnUntraced(function* (
++    server: SettingsSnapshot["externalSpeechServer"],
++    options: SpeechTranscriptionOptions,
++    wire: SpeechStreamWire,
++  ) {
++    const operation = "streaming transcription";
++    const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
++    const customWords = normalizeSpeechCustomWords(options.speechCustomWords).terms;
++    const correct = makeSpeechTextCorrector(customWords, options.speechCustomWords);
++    const live = createLiveSegments();
++    const heard = yield* Queue.sliding<void>(1);
++    const received: Float32Array[] = [];
++    let revision = 0;
++    let sent = "";
++    const preview = Effect.gen(function* () {
++      const request = live.next();
++      if (!request) return yield* Queue.take(heard);
++      yield* transcribeWithExternalServer(server, encodeSpeechWav(request.pcm), language).pipe(
++        Effect.timeout("15 seconds"),
++        Effect.provideService(HttpClient.HttpClient, http),
++        Effect.matchEffect({
++          onSuccess: (text) => Effect.sync(() => request.complete(correct(text))),
++          onFailure: (cause) =>
++            Effect.logDebug("live words from the transcription server failed", { cause }).pipe(
++              Effect.andThen(Effect.sync(request.fail)),
++              Effect.andThen(Effect.sleep("2500 millis")),
++            ),
++        }),
++      );
++    });
++    const previews = wire.partialText
++      ? yield* Effect.forever(preview).pipe(Effect.forkScoped)
++      : undefined;
++    return {
++      feed: (bytes: Uint8Array) =>
++        Effect.try({
++          try: () => {
++            const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
++            received.push(pcm);
++            if (!previews) return { revision, text: null };
++            live.append(pcm);
++            Queue.offerUnsafe(heard, undefined);
++            const text = live.text();
++            const key = JSON.stringify(text);
++            if (key === sent) return { revision, text: null };
++            sent = key;
++            return { revision: ++revision, text };
++          },
++          catch: (cause) => speechError(operation, cause),
++        }),
++      finish: Effect.gen(function* () {
++        if (previews) yield* Fiber.interrupt(previews);
++        const recording = new Float32Array(received.reduce((sum, { length }) => sum + length, 0));
++        let offset = 0;
++        for (const chunk of received) {
++          recording.set(chunk, offset);
++          offset += chunk.length;
++        }
++        return yield* transcribeExternally(server, recording, options);
++      }),
++    };
++  });
++
+   // Stream setup shares the public startStream span.
+   const openStream = Effect.fnUntraced(function* (
+     options: SpeechTranscriptionOptions,
+     wire: SpeechStreamWire,
+   ) {
+     const operation = "streaming transcription";
+-    // Status offers no streaming then, so this only meets a server turned on mid-recording.
+-    if (yield* readSettings(operation).pipe(Effect.flatMap(activeServer)))
+-      return yield* new SpeechBusyError({ operation });
++    const server = yield* readSettings(operation).pipe(Effect.flatMap(activeServer));
++    if (server) return yield* openExternalStream(server, options, wire);
+     yield* requireSupported;
+     const released = Promise.withResolvers<void>();
+     // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Stream cancellation must abort native work independently of the caller fiber.
+diff --git a/apps/server/src/speech/http.test.ts b/apps/server/src/speech/http.test.ts
+index 1aa989f65a..f46a09684e 100644
+--- a/apps/server/src/speech/http.test.ts
++++ b/apps/server/src/speech/http.test.ts
+@@ -882,6 +882,7 @@ effectIt.live(
+         model: "acme-transcribe",
+         supportsStreaming: false,
+         supportsBufferedStreaming: false,
++        supportsLivePreview: true,
+       });
+       expect(yield* transcribe()).toEqual({ status: 200, body: { text: "hello Bob" } });
+       expect(received[0]?.authorization).toBe("Bearer fixture");
+@@ -893,6 +894,39 @@ effectIt.live(
+       yield* transcribe({ speechLanguage: "zh" });
+       expect(received[1]?.form.get("language")).toBe("zh");
+ 
++      // While someone speaks, their words so far are previewed; the end transcribes it all.
++      const speaking = Float32Array.from({ length: 3 * 16_000 }, (_, i) => Math.sin(i / 5) / 5);
++      yield* Effect.gen(function* () {
++        const speech = yield* SpeechService.SpeechService;
++        const live = yield* speech.startStream({
++          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
++          speechCustomWords: [{ term: "Bob", aliases: ["Robert"] }],
++        });
++        const pcm = new Uint8Array(speaking.buffer);
++        const words: string[] = [];
++        reply = () => HttpServerResponse.empty({ status: 503 });
++        yield* live.feed(pcm.subarray(0, 64_000));
++        yield* Effect.sleep("100 millis");
++        reply = () => HttpServerResponse.jsonUnsafe({ text: "hello Robert." });
++        for (let at = 64_000; at < pcm.length; at += 6_400) {
++          const { text } = yield* live.feed(pcm.subarray(at, at + 6_400));
++          if (text) words.push(text.committed + text.tentative);
++          yield* Effect.sleep("250 millis");
++        }
++        // The refused request cost some words, not the recording.
++        expect(words).toEqual(["hello Bob"]);
++        expect(yield* live.finish).toBe("hello Bob.");
++      }).pipe(
++        Effect.scoped,
++        Effect.provideService(SpeechService.SpeechRequester, { ownApp: true }),
++        Effect.provide(speechLayer),
++      );
++      const whole = yield* Effect.promise(() =>
++        (received.at(-1)?.form.get("file") as File).bytes(),
++      );
++      expect(whole).toHaveLength(44 + speaking.length * 2);
++      received.length = 2;
++
+       // Asked for its models, a server gets the saved key only at the address it was saved with.
+       const modelsAt = (payload: { readonly url: string; readonly apiKey?: string }) =>
+         call("external-server/models", {
+diff --git a/apps/server/src/speech/liveSegments.test.ts b/apps/server/src/speech/liveSegments.test.ts
+new file mode 100644
+index 0000000000..b21037345d
+--- /dev/null
++++ b/apps/server/src/speech/liveSegments.test.ts
+@@ -0,0 +1,132 @@
++import { expect, it } from "vite-plus/test";
++import { createLiveSegments, joinTranscripts } from "./liveSegments.ts";
++
++const RATE = 16_000;
++const CHUNK = 1_600;
++
++/** A steady hum in a room that is never quite silent. */
++const sound = (seconds: number, amplitude: number) =>
++  Float32Array.from(
++    { length: seconds * RATE },
++    (_, i) => Math.sin(i / 5) * amplitude + Math.sin(i / 3) * 0.0005,
++  );
++const speech = (seconds: number) => sound(seconds, 0.2);
++const silence = (seconds: number) => sound(seconds, 0);
++
++/** Plays audio in the recorder's 100 ms chunks and answers each request as it comes. */
++function play(live: ReturnType<typeof createLiveSegments>, pcm: Float32Array, say: () => string) {
++  const requests: number[] = [];
++  for (let at = 0; at < pcm.length; at += CHUNK) {
++    live.append(pcm.subarray(at, at + CHUNK));
++    for (let request = live.next(); request; request = live.next()) {
++      requests.push(request.pcm.length / RATE);
++      request.complete(say());
++    }
++  }
++  return requests;
++}
++
++it("shows words while they are spoken and settles them at a pause", () => {
++  const live = createLiveSegments();
++  expect(play(live, silence(5), () => "noise")).toEqual([]);
++  expect(live.text()).toEqual({ committed: "", tentative: "" });
++
++  const drafts = play(live, speech(4), () => "你好。");
++  expect(drafts.length).toBeGreaterThanOrEqual(3);
++  expect(drafts.length).toBeLessThanOrEqual(6);
++  expect(drafts).toEqual([...drafts].sort((a, b) => a - b));
++  expect(drafts[0]).toBeGreaterThanOrEqual(1.6);
++  // The full stop of a draft is only where the audio ended so far.
++  expect(live.text()).toEqual({ committed: "", tentative: "你好" });
++
++  play(live, silence(4), () => "你好，世界。");
++  expect(live.text()).toEqual({ committed: "你好，世界。", tentative: "" });
++
++  play(live, speech(2), () => "next");
++  expect(live.text()).toEqual({ committed: "你好，世界。", tentative: "next" });
++});
++
++it("asks nothing more while the speaker is silent", () => {
++  const live = createLiveSegments();
++  play(live, speech(2), () => "one");
++  play(live, silence(4), () => "one");
++  expect(play(live, silence(20), () => "noise")).toEqual([]);
++  expect(live.text()).toEqual({ committed: "one", tentative: "" });
++});
++
++it("cuts speech that never pauses at its quietest spot, losing no audio", () => {
++  const live = createLiveSegments();
++  const whole = new Float32Array(35 * RATE);
++  whole.set(speech(24));
++  whole.set(silence(0.5), 24 * RATE);
++  whole.set(speech(10.5), 24.5 * RATE);
++  const requests = play(live, whole, () => "word");
++  const longest = Math.max(...requests);
++  expect(longest).toBeLessThanOrEqual(28.1);
++  // The first segment is sent once more when it is cut, in the middle of the short pause.
++  const settled = requests[requests.indexOf(longest) + 1]!;
++  expect(settled).toBeGreaterThan(24);
++  expect(settled).toBeLessThan(24.6);
++  expect(settled + requests.at(-1)!).toBeGreaterThan(34);
++  expect(live.text()).toEqual({ committed: "word", tentative: " word" });
++});
++
++it("waits past a hesitation for enough speech to tell its language, but not for a short answer", () => {
++  const live = createLiveSegments();
++  play(live, silence(1), () => "");
++  expect(play(live, speech(0.5), () => "Yeah")).toEqual([]);
++  expect(play(live, silence(0.6), () => "Yeah")).toEqual([]);
++  expect(play(live, speech(2), () => "好的我們")[0]).toBeGreaterThanOrEqual(1.6);
++  expect(live.text().tentative).toBe("好的我們");
++
++  const answer = createLiveSegments();
++  play(answer, silence(1), () => "");
++  play(answer, speech(0.5), () => "好");
++  expect(play(answer, silence(1.2), () => "好")).toHaveLength(1);
++  expect(answer.text().tentative).toBe("好");
++});
++
++it("keeps words on screen when a stretch is cut in the middle of a sentence", () => {
++  const live = createLiveSegments();
++  play(live, speech(27.5), () => "we are going to the. ");
++  while (!live.next()) live.append(speech(0.1));
++  live.append(speech(2));
++  expect(live.text()).toEqual({ committed: "", tentative: "we are going to the" });
++  // The part before the cut is settled first; the words after it have not been heard again yet.
++  live.next()!.complete("we are going.");
++  expect(live.text()).toEqual({ committed: "", tentative: "we are going to the" });
++  live.next()!.complete("to the shop.");
++  expect(live.text()).toEqual({ committed: "we are going", tentative: " to the shop" });
++});
++
++it("hears speech that is not much louder than the room", () => {
++  const live = createLiveSegments();
++  const room = (seconds: number, voice: number) =>
++    sound(seconds, voice).map((sample, i) => sample + Math.sin(i * i) * 0.014);
++  play(live, room(3, 0), () => "");
++  const requests = play(live, room(6, 0.028), () => "word");
++  expect(requests.length).toBeGreaterThanOrEqual(4);
++  expect(live.text().tentative).toBe("word");
++});
++
++it("gives up on a stretch the server keeps refusing and keeps its last draft", () => {
++  const live = createLiveSegments();
++  play(live, speech(2), () => "draft");
++  live.append(silence(4));
++  live.append(speech(2));
++  live.next()!.fail();
++  expect(live.text()).toEqual({ committed: "", tentative: "draft" });
++  live.next()!.fail();
++  live.next()!.complete("after");
++  expect(live.text()).toEqual({ committed: "draft", tentative: " after" });
++});
++
++it.each([
++  [["今天", "開會"], "今天開會"],
++  [["hello", "world"], "hello world"],
++  [["用", "Codex", "寫"], "用Codex寫"],
++  [["안녕", "하세요"], "안녕 하세요"],
++  [["", " one ", ""], "one"],
++])("joins %j", (texts, joined) => {
++  expect(joinTranscripts(texts)).toBe(joined);
++});
+diff --git a/apps/server/src/speech/liveSegments.ts b/apps/server/src/speech/liveSegments.ts
+new file mode 100644
+index 0000000000..b53effb73a
+--- /dev/null
++++ b/apps/server/src/speech/liveSegments.ts
+@@ -0,0 +1,218 @@
++import type { SpeechStreamText } from "@t3tools/contracts/speech";
++
++const RATE = 16_000;
++/** 32 ms, the step in which loudness is judged. */
++const FRAME = 512;
++const seconds = (value: number) => Math.round(value * RATE);
++const frames = (value: number) => Math.round(seconds(value) / FRAME);
++
++/** Kept before the first loud frame and after the last one, so no syllable is cut. */
++const LEAD = seconds(0.5);
++const TAIL = seconds(0.4);
++/** Silence that ends a segment, and the longest segment a request carries. */
++const PAUSE = seconds(3);
++const MAX_SEGMENT = seconds(28);
++/** A segment that never pauses is cut at its quietest spot within this last stretch. */
++const CUT_WINDOW = frames(10);
++/** A shorter opening is often taken for another language, so it waits unless that was all. */
++const FIRST_DRAFT = seconds(1.6);
++const FIRST_DRAFT_QUIET = seconds(1);
++/** New speech worth asking about again, and the smaller amount once the speaker stops. */
++const DRAFT_STEP = seconds(1.2);
++const DRAFT_STEP_QUIET = seconds(0.4);
++/**
++ * Background noise is the quiet tenth of the last ten seconds; speech is this much louder. Noise
++ * taken for speech costs a request, while speech taken for noise is missing from the live words.
++ */
++const NOISE_WINDOW = 320;
++const SPEECH_OVER_NOISE_DB = 6;
++const HYSTERESIS_DB = 3;
++
++type Segment = {
++  /** Set once the stretch has ended, and dropped once its words are settled. */
++  pcm: Float32Array | undefined;
++  /** What the server last heard while the stretch was open, and its answer to all of it. */
++  draft: string | undefined;
++  text: string | undefined;
++  /** Ended by length alone, so the next stretch carries on mid-sentence. */
++  cut: boolean;
++  /** Where the last speech ended, and how much audio the last request carried, in samples. */
++  speechEnd: number;
++  asked: number;
++  settled: boolean;
++  failures: number;
++};
++
++export type LiveSegmentRequest = {
++  readonly pcm: Float32Array;
++  readonly complete: (text: string) => void;
++  readonly fail: () => void;
++};
++
++const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
++
++/** Joins what two stretches of speech said; Chinese and Japanese take no space between them. */
++export function joinTranscripts(texts: ReadonlyArray<string>) {
++  let joined = "";
++  for (const text of texts.map((part) => part.trim())) {
++    if (!text) continue;
++    const spaced = joined && !CJK.test(joined.at(-1)!) && !CJK.test(text[0]!);
++    joined += (spaced ? " " : "") + text;
++  }
++  return joined;
++}
++
++/** What follows usually replaces the full stop a server puts where unfinished speech ends. */
++const withoutFullStop = (text: string) => text.trim().replace(/[。.]$/u, "");
++
++const decibels = (pcm: Float32Array) => {
++  let energy = 0;
++  for (const sample of pcm) energy += sample ** 2;
++  return 10 * Math.log10(energy / pcm.length + 1e-12);
++};
++
++/**
++ * Splits live audio into stretches of speech, for a server that only transcribes whole files.
++ * The open stretch is transcribed again and again as it grows, so its words appear while they are
++ * spoken and are corrected by what follows. A pause, or 28 seconds, ends it and starts the next.
++ */
++export function createLiveSegments() {
++  const segments: Segment[] = [];
++  let open: Segment | undefined;
++  // The open segment's audio, or the lead-in to the next one.
++  const audio = new Float32Array(MAX_SEGMENT + FRAME);
++  let length = 0;
++  let levels: number[] = [];
++  let remainder = new Float32Array(0);
++  const noise: number[] = [];
++  let threshold = -50;
++  let sinceTuned = 0;
++  let recentLoud: boolean[] = [];
++
++  const begin = (speechEnd: number) => {
++    open = {
++      pcm: undefined,
++      draft: undefined,
++      text: undefined,
++      cut: false,
++      speechEnd,
++      asked: 0,
++      settled: false,
++      failures: 0,
++    };
++    segments.push(open);
++  };
++  const dropBefore = (at: number) => {
++    audio.copyWithin(0, at, length);
++    length -= at;
++    levels = levels.slice(at / FRAME);
++  };
++  /** The middle of the longest quiet run near the end, else the quietest frame there. */
++  const quietestCut = () => {
++    const first = levels.length - CUT_WINDOW;
++    let longest = { frames: 0, middle: 0 };
++    let run = 0;
++    let quietest = first;
++    for (let i = first; i < levels.length; i++) {
++      if (levels[i]! < levels[quietest]!) quietest = i;
++      run = levels[i]! < threshold - HYSTERESIS_DB ? run + 1 : 0;
++      if (run > longest.frames) longest = { frames: run, middle: i - Math.floor(run / 2) };
++    }
++    return (longest.frames >= 5 ? longest.middle : quietest) * FRAME;
++  };
++  const hear = (frame: Float32Array) => {
++    const level = decibels(frame);
++    noise.push(level);
++    if (noise.length > NOISE_WINDOW) noise.shift();
++    if (++sinceTuned >= 8) {
++      sinceTuned = 0;
++      const floor = [...noise].sort((a, b) => a - b)[Math.floor(noise.length / 10)]!;
++      threshold = Math.min(-28, Math.max(-65, floor + SPEECH_OVER_NOISE_DB));
++    }
++    recentLoud = [...recentLoud, level > threshold - (open ? HYSTERESIS_DB : 0)].slice(-3);
++    const speech = recentLoud.filter(Boolean).length >= 2;
++    audio.set(frame, length);
++    length += FRAME;
++    levels.push(level);
++    if (!open) {
++      if (speech) begin(length);
++      else if (length > LEAD) dropBefore(FRAME);
++      return;
++    }
++    if (speech) open.speechEnd = length;
++    if (length - open.speechEnd >= PAUSE) {
++      open.pcm = audio.slice(0, open.speechEnd + TAIL);
++      open = undefined;
++      dropBefore(length - Math.floor(LEAD / FRAME) * FRAME);
++    } else if (length >= MAX_SEGMENT) {
++      const cut = quietestCut();
++      const { speechEnd } = open;
++      open.pcm = audio.slice(0, cut);
++      open.cut = true;
++      dropBefore(cut);
++      begin(Math.max(0, speechEnd - cut));
++    }
++  };
++  const settle = (segment: Segment) => {
++    segment.settled = true;
++    segment.pcm = undefined;
++  };
++
++  return {
++    append(pcm: Float32Array) {
++      const input = new Float32Array(remainder.length + pcm.length);
++      input.set(remainder);
++      input.set(pcm, remainder.length);
++      let at = 0;
++      for (; at + FRAME <= input.length; at += FRAME) hear(input.subarray(at, at + FRAME));
++      remainder = input.slice(at);
++    },
++    /** The next stretch worth sending, oldest first; undefined until there is more to hear. */
++    next(): LiveSegmentRequest | undefined {
++      const segment = segments.find(({ settled }) => !settled);
++      if (!segment) return undefined;
++      if (segment.pcm)
++        return {
++          pcm: segment.pcm,
++          complete: (text) => {
++            segment.text = segment.cut ? withoutFullStop(text) : text;
++            settle(segment);
++          },
++          // The finished recording is transcribed again as a whole, so a stretch the server keeps
++          // refusing stays with its last draft instead of holding up what follows.
++          fail: () => {
++            if (++segment.failures >= 2) settle(segment);
++          },
++        };
++      const heard = Math.min(length, segment.speechEnd + TAIL);
++      const quiet = length - segment.speechEnd;
++      if (segment.asked === 0 && heard < FIRST_DRAFT && quiet < FIRST_DRAFT_QUIET) return undefined;
++      if (heard - segment.asked < (quiet >= TAIL ? DRAFT_STEP_QUIET : DRAFT_STEP)) return undefined;
++      segment.asked = heard;
++      return {
++        pcm: audio.slice(0, heard),
++        complete: (text) => {
++          segment.draft = withoutFullStop(text);
++        },
++        fail: () => {},
++      };
++    },
++    /** Words that no longer change, and those that still may. */
++    text(): SpeechStreamText {
++      // A cut stretch's draft also holds the words after the cut, so it stays up until the next
++      // stretch has said them itself.
++      const holds = ({ cut }: Segment, next: Segment | undefined) =>
++        cut && next?.draft === undefined && next?.text === undefined && !next?.settled;
++      const unsettled = segments.findIndex(
++        (segment, i) => !segment.settled || holds(segment, segments[i + 1]),
++      );
++      const texts = segments.map((segment, i) =>
++        holds(segment, segments[i + 1])
++          ? (segment.draft ?? segment.text ?? "")
++          : (segment.text ?? segment.draft ?? ""),
++      );
++      const committed = joinTranscripts(unsettled === -1 ? texts : texts.slice(0, unsettled));
++      return { committed, tentative: joinTranscripts(texts).slice(committed.length) };
++    },
++  };
++}
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 8a26f45822..37ed3ace94 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -215,6 +215,7 @@ import {
+ } from "../../speech/useEnvironmentSpeechInput";
+ import {
+   ComposerDictationLevelPill,
++  ComposerDictationText,
+   ComposerSpeechControls,
+   ComposerSpeechNotice,
+ } from "./ComposerSpeechButton";
+@@ -2441,6 +2442,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     presented: !hiddenThread,
+     allowDraftEdits: true,
+     readsActivity: false,
++    showsLiveText: true,
+     offerSetup: false,
+     inlineSetup: true,
+     persistentDraft: questionAttachmentTarget
+@@ -2572,11 +2574,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     <div
+       data-chat-composer-dictation-pill="true"
+       className={cn(
+-        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center",
++        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex flex-col items-center gap-2",
+         // Both sit centered above the composer, so the pill moves above the button.
+         props.scrollToEndShown && !composerSuggestionsVisible ? "mb-12" : "mb-2",
+       )}
+     >
++      <ComposerDictationText ownerKey={questionAttachmentTarget ?? composerDraftTargetKey} />
+       <ComposerDictationLevelPill
+         ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+         live={speechInput.state.phase === "recording"}
+diff --git a/apps/web/src/components/chat/ComposerDictationText.browser.test.tsx b/apps/web/src/components/chat/ComposerDictationText.browser.test.tsx
+new file mode 100644
+index 0000000000..c490d2fab2
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerDictationText.browser.test.tsx
+@@ -0,0 +1,40 @@
++import "../../index.css";
++
++import type { SpeechStreamText } from "@t3tools/contracts/speech";
++import { expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import { render } from "../../../test/render";
++import { ComposerDictationText } from "./ComposerSpeechButton";
++
++const activity = vi.hoisted(() => ({ preview: null as unknown }));
++vi.mock("~/speech/useEnvironmentSpeechInput", () => ({
++  useVoiceTranscriptionDestination: () => ({}),
++}));
++vi.mock("~/speech/voiceInputSession", async (original) => ({
++  ...(await original<typeof import("~/speech/voiceInputSession")>()),
++  useRetainedVoiceInputSession: () => ({ session: null, destinationSession: null }),
++  useVoiceInputSessionActivity: (_: unknown, __: unknown, select: (value: unknown) => unknown) =>
++    select(activity),
++}));
++
++const show = (preview: SpeechStreamText | null) => {
++  activity.preview = preview;
++  return render(<ComposerDictationText ownerKey="draft" />);
++};
++
++it("shows the words heard so far, and nothing before there are any", async () => {
++  await show(null);
++  expect(document.querySelector("[data-chat-composer-dictation-text]")).toBeNull();
++  const shown = await show({ committed: "你好，", tentative: "世界" });
++  await expect.element(page.getByText("你好，世界")).toBeVisible();
++  await shown.unmount();
++});
++
++it("keeps the newest words in view when they outgrow the box", async () => {
++  await show({ committed: "第一句話。".repeat(80), tentative: "最後" });
++  const newest = page.getByText("最後", { exact: true }).element().getBoundingClientRect();
++  const box = document.querySelector("[data-chat-composer-dictation-text]")!;
++  expect(newest.bottom).toBeLessThanOrEqual(box.getBoundingClientRect().bottom);
++  expect(box.getBoundingClientRect().height).toBeLessThanOrEqual(96);
++});
+diff --git a/apps/web/src/components/chat/ComposerSpeechButton.tsx b/apps/web/src/components/chat/ComposerSpeechButton.tsx
+index 818c91296e..3c0643adb9 100644
+--- a/apps/web/src/components/chat/ComposerSpeechButton.tsx
++++ b/apps/web/src/components/chat/ComposerSpeechButton.tsx
+@@ -14,7 +14,9 @@ import {
+   IDLE_VOICE_STATE,
+   SILENT_LEVEL_HISTORY,
+   useRetainedVoiceInputSession,
++  useVoiceInputSessionActivity,
+   useVoiceInputSessionSnapshot,
++  type VoiceInputSessionActivity,
+ } from "~/speech/voiceInputSession";
+ import { Button } from "../ui/button";
+ import { Spinner } from "../ui/spinner";
+@@ -305,6 +307,32 @@ export function ComposerDictationLevelPill(props: { ownerKey: string; live: bool
+   );
+ }
+ 
++const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
++
++/**
++ * What has been heard so far, above the meter, until the finished transcript joins the draft.
++ * It keeps the newest lines in view. Subscribing here spares the editor a render per update.
++ */
++export function ComposerDictationText(props: { ownerKey: string }) {
++  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
++  const preview = useVoiceInputSessionActivity(session, props.ownerKey, selectPreview);
++  if (!preview?.committed && !preview?.tentative) return null;
++  return (
++    <div
++      data-chat-composer-dictation-text="true"
++      className={cn(
++        VOICE_LEVEL_PILL_SURFACE,
++        "flex max-h-24 max-w-full flex-col justify-end overflow-hidden rounded-2xl px-3.5 py-2 text-sm leading-5",
++      )}
++    >
++      <p className="whitespace-pre-wrap wrap-break-word">
++        {preview.committed}
++        <span className="text-muted-foreground">{preview.tentative}</span>
++      </p>
++    </div>
++  );
++}
++
+ /**
+  * Silence is not a failure: its note is quiet and clears itself. True while `state` is that note,
+  * which `onDismiss` ends after a moment.
+diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
+index 1cf9d93ca0..fd4557c756 100644
+--- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
++++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
+@@ -900,6 +900,7 @@ function SpeechEngineRows({
+   const { run, controlsDisabled, status } = catalog;
+   if (!status?.supported) return null;
+   const supported = status;
++  const transcribesLive = supported.supportsStreaming || supported.supportsLivePreview === true;
+   return (
+     <>
+       <SettingsRow
+@@ -907,14 +908,14 @@ function SpeechEngineRows({
+         title={gt`Streaming transcription`}
+         devicePreference
+         description={
+-          supported.supportsStreaming
++          transcribesLive
+             ? gt`Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.`
+             : gt`This model doesn’t support native streaming.`
+         }
+         control={
+           <Switch
+             aria-label={gt`Streaming transcription`}
+-            disabled={!supported.supportsStreaming}
++            disabled={!transcribesLive}
+             checked={settings.speechStreaming}
+             onCheckedChange={(checked) => void updateClientSettings({ speechStreaming: checked })}
+           />
+diff --git a/apps/web/src/speech/browserPcmCapture.ts b/apps/web/src/speech/browserPcmCapture.ts
+index 55d4aed75f..630c08e4be 100644
+--- a/apps/web/src/speech/browserPcmCapture.ts
++++ b/apps/web/src/speech/browserPcmCapture.ts
+@@ -21,8 +21,16 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+ /** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
+ const MUTE_GRACE_MS = 1_000;
+ 
++/** Hears the recording alongside its capture; the recording is kept and transcribed as usual. */
++export type RecordingListener = {
++  readonly feed: (pcm: Float32Array) => void;
++  readonly cancel: () => void;
++};
++
+ type PreparedBrowserTranscription = PreparedVoiceTranscription & {
+   readonly streaming?: VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void };
++  /** Resolves without a listener when there is none to be had; it never holds up the recording. */
++  readonly preview?: Promise<RecordingListener | undefined>;
+ };
+ 
+ export function createBrowserPcmCapture(
+@@ -46,6 +54,7 @@ export function createBrowserPcmCapture(
+   let signal: AbortSignal | undefined;
+   let stopAcceptingAudio: (() => void) | undefined;
+   let feed: ((pcm: Float32Array) => void) | undefined;
++  let preview: RecordingListener | undefined;
+   let recordingStarted: (() => void) | undefined;
+   let muteTimeout: ReturnType<typeof setTimeout> | undefined;
+   let stopped:
+@@ -68,6 +77,8 @@ export function createBrowserPcmCapture(
+     stopAcceptingAudio?.();
+     stopAcceptingAudio = undefined;
+     feed = undefined;
++    preview?.cancel();
++    preview = undefined;
+     recordingStarted?.();
+     recordingStarted = undefined;
+     input.onLevel(0);
+@@ -152,6 +163,7 @@ export function createBrowserPcmCapture(
+           }
+           if (feed) feed(data);
+           else chunks.push(data);
++          preview?.feed(data);
+         };
+         node.onprocessorerror = () => {
+           const error = translatableError(msg("Microphone processing failed."));
+@@ -240,6 +252,12 @@ export function createBrowserPcmCapture(
+               for (const chunk of chunks) feed(chunk);
+               chunks = [];
+             }
++            void prepared.preview?.then((listener) => {
++              if (!listener) return;
++              if (!canStream()) return listener.cancel();
++              preview = listener;
++              for (const chunk of chunks) listener.feed(chunk);
++            });
+             return prepared;
+           })
+           .catch((cause: unknown) => {
+diff --git a/apps/web/src/speech/browserVoiceInput.browser.test.ts b/apps/web/src/speech/browserVoiceInput.browser.test.ts
+index f66fdd2f55..a8aff1df23 100644
+--- a/apps/web/src/speech/browserVoiceInput.browser.test.ts
++++ b/apps/web/src/speech/browserVoiceInput.browser.test.ts
+@@ -311,3 +311,105 @@ it.each([
+     );
+   },
+ );
++
++it.each([
++  { live: "works", shown: [{ committed: "", tentative: "bon" }] },
++  { live: "drops", shown: [] },
++  { live: "is off", shown: [] },
++])(
++  "previews a recording it still uploads whole, when the preview $live",
++  async ({ live, shown }) => {
++    using microphone = capture();
++    const sockets: EventTarget[] = [];
++    const heard: number[] = [];
++    const closed = vi.fn();
++    using _socket = stubGlobal(
++      "WebSocket",
++      class extends EventTarget {
++        constructor() {
++          super();
++          sockets.push(this);
++          queueMicrotask(() => {
++            this.dispatchEvent(new Event(live === "drops" ? "error" : "open"));
++          });
++        }
++        reply(event: object) {
++          this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(event) }));
++        }
++        send(data: string | Uint8Array) {
++          if (typeof data === "string") return this.reply({ type: "ready" });
++          heard.push(data.byteLength);
++          this.reply({
++            type: "update",
++            revision: heard.length,
++            text: heard.length === 1 ? { committed: "", tentative: "bon" } : null,
++          });
++        }
++        close() {
++          closed();
++        }
++      },
++    );
++    const uploads: Uint8Array[] = [];
++    using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
++      const request = new Request(input, init);
++      if (request.url.startsWith("blob:")) return new Response(await blobs.get(request.url)!);
++      if (request.url.endsWith("/api/voice/status"))
++        return Response.json({
++          ...status,
++          supportsStreaming: false,
++          supportsBufferedStreaming: false,
++          supportsLivePreview: true,
++        });
++      if (request.url.includes("/api/auth/websocket-ticket/"))
++        return Response.json({ ticket: "stream-ticket", expiresAt: "2030-01-01T00:00:00.000Z" });
++      if (request.url.endsWith("/api/voice/transcribe")) {
++        uploads.push(decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer())).pcm);
++        return Response.json({ text: "bonjour" });
++      }
++      throw new Error(`Unexpected request: ${request.url}`);
++    });
++    const blobs = new Map<string, Promise<ArrayBuffer>>();
++    const createObjectURL = URL.createObjectURL;
++    using _urls = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
++      const url = createObjectURL.call(URL, blob);
++      blobs.set(url, (blob as Blob).arrayBuffer());
++      return url;
++    });
++    const onError = vi.fn();
++    const onText = vi.fn();
++    const abort = new AbortController();
++    const platform = createBrowserVoiceInputPlatform({
++      prepared,
++      hasAudioConsent: () => true,
++      getStreamingEnabled: () => live !== "is off",
++      getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
++      getMicrophoneId: () => "",
++      onLevel() {},
++      onText,
++      onError,
++    });
++    using _abort = {
++      [Symbol.dispose]: () => {
++        abort.abort();
++        platform.cancelRecording();
++      },
++    };
++    const transcription = await platform.transcriber.prepare({ signal: abort.signal });
++    await platform.recorder.prepareToRecordAsync(abort.signal);
++    platform.recorder.record();
++    microphone.feed(new Float32Array([0.1, 0.2]));
++    await vi.waitFor(() => expect(sockets).toHaveLength(live === "is off" ? 0 : 1));
++    if (live === "works") await vi.waitFor(() => expect(heard).toHaveLength(1));
++    microphone.feed(new Float32Array([0.3]));
++    expect(transcription.streaming).toBeUndefined();
++    await platform.recorder.stop();
++    if (live === "works") expect(closed).toHaveBeenCalledOnce();
++    await expect(
++      transcription.transcribe(platform.recorder.uri!, { signal: abort.signal }),
++    ).resolves.toBe("bonjour");
++    expect(uploads.map((pcm) => pcm.byteLength)).toEqual([12]);
++    expect(onText.mock.calls.map(([text]) => text)).toEqual(shown);
++    expect(onError).not.toHaveBeenCalled();
++  },
++);
+diff --git a/apps/web/src/speech/browserVoiceInput.ts b/apps/web/src/speech/browserVoiceInput.ts
+index d471982804..f72e04becd 100644
+--- a/apps/web/src/speech/browserVoiceInput.ts
++++ b/apps/web/src/speech/browserVoiceInput.ts
+@@ -136,6 +136,31 @@ export function createBrowserVoiceInputPlatform(input: {
+     const batchLocale =
+       status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
+     const batch = { locale: batchLocale, transcribe: transcribeRecording };
++    const openStream = (url: string, partialText: boolean, onError: (error: Error) => void) =>
++      openSpeechStream({
++        url,
++        canSend: input.hasAudioConsent,
++        options: recordingOptions,
++        audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
++        partialText,
++        signal: options.signal,
++        onText: input.onText,
++        onError,
++      });
++    if (status.supportsLivePreview) {
++      if (!streamingEnabled || input.getPartialText?.() === false) return batch;
++      const openPreview = async () => {
++        await recording;
++        if (!canStream()) return undefined;
++        const url = await runEnvironmentSpeech(
++          getEnvironmentSpeechStreamUrl(input.prepared),
++          options,
++        );
++        // Losing the preview costs only the live words, so it never ends the recording.
++        return canStream() ? openStream(url, true, () => undefined) : undefined;
++      };
++      return { ...batch, preview: openPreview().catch(() => undefined) };
++    }
+     if (
+       !canStream() ||
+       (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
+@@ -151,16 +176,9 @@ export function createBrowserVoiceInputPlatform(input: {
+     return {
+       locale: nativeStreaming ? language : batchLocale,
+       transcribe: transcribeRecording,
+-      streaming: openSpeechStream({
+-        url,
+-        canSend: input.hasAudioConsent,
+-        options: recordingOptions,
+-        audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
+-        partialText: input.getPartialText?.() ?? true,
+-        signal: options.signal,
+-        onText: input.onText,
+-        onError: (error) => input.onError(messageFromError(error)),
+-      }),
++      streaming: openStream(url, input.getPartialText?.() ?? true, (error) =>
++        input.onError(messageFromError(error)),
++      ),
+     };
+   });
+ }
+diff --git a/apps/web/src/speech/useEnvironmentSpeechInput.ts b/apps/web/src/speech/useEnvironmentSpeechInput.ts
+index a97083ed7b..069c2d16d7 100644
+--- a/apps/web/src/speech/useEnvironmentSpeechInput.ts
++++ b/apps/web/src/speech/useEnvironmentSpeechInput.ts
+@@ -134,6 +134,8 @@ type HookInput = {
+   readonly inlineSetup?: boolean | undefined;
+   /** False for editors that do not show live text, sparing them its updates and the stream's partial text. */
+   readonly readsActivity?: boolean | undefined;
++  /** True for an editor whose live text is drawn by a component that reads the session itself. */
++  readonly showsLiveText?: boolean | undefined;
+   readonly allowDraftEdits?: boolean;
+   /** True for editors that draw the microphone level from this hook; each level re-renders them. */
+   readonly readsLevel?: boolean | undefined;
+@@ -423,7 +425,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
+         clientSettings: getClientSettings(),
+         cleanup: current.input.cleanup !== false,
+         cleanupPrepared: current.cleanupPrepared,
+-        partialText: current.input.readsActivity !== false,
++        partialText: current.input.showsLiveText ?? current.input.readsActivity !== false,
+       };
+     };
+     // Once this editor shows another draft, its environment and cleanup must not see this one.
+diff --git a/packages/contracts/src/speech.ts b/packages/contracts/src/speech.ts
+index 602e214adf..987357c58e 100644
+--- a/packages/contracts/src/speech.ts
++++ b/packages/contracts/src/speech.ts
+@@ -301,6 +301,11 @@ const SupportedSpeechStatus = Schema.Struct({
+   supportsConcurrentPreparation: Schema.optionalKey(Schema.Boolean),
+   /** The environment can send recordings to a transcription server of the person's own. */
+   supportsExternalServer: Schema.optionalKey(Schema.Boolean),
++  /**
++   * The `SPEECH_STREAM_PATH` socket shows the words of a recording while it runs, though only the
++   * uploaded recording gives the transcript.
++   */
++  supportsLivePreview: Schema.optionalKey(Schema.Boolean),
+   supportsTranslation: Schema.Boolean,
+   languages: Schema.optionalKey(Schema.Array(Schema.String)),
+   supportsLanguageDetection: Schema.optionalKey(Schema.Boolean),
+-- 
+2.43.0
+

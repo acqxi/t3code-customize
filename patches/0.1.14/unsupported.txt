@@ -1,0 +1,2 @@
+0030-Voice-use-your-own-transcription-server-and-share-it.patch needs the voice code of T3 Code 0.1.18
+0032-Voice-show-the-words-while-you-speak.patch needs the voice code of T3 Code 0.1.18
